@@ -1,0 +1,456 @@
+//! Preferencias de la aplicación persistidas en `settings.json`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::core::storage::{load_json, save_json};
+
+/// Ancho de la columna de lectura al 100 %, en puntos lógicos.
+pub const PAGE_BASE_WIDTH: f32 = 900.0;
+pub const DEFAULT_READER_ZOOM: f32 = 0.80;
+pub const MIN_READER_ZOOM: f32 = 0.50;
+pub const MAX_READER_ZOOM: f32 = 2.00;
+/// Pasos de zoom en porcentaje (5 %): 50 %, 55 %, …, 200 %.
+pub const READER_ZOOM_STEP: f32 = 0.05;
+
+/// Paso de desplazamiento del lector: fracción de la ventana que avanzan
+/// `J`/`K`/flechas.
+pub const DEFAULT_SCROLL_STEP: f32 = 0.85;
+pub const MIN_SCROLL_STEP: f32 = 0.25;
+pub const MAX_SCROLL_STEP: f32 = 1.00;
+
+/// Fracción de la ventana que avanza cada muesca de la rueda del mouse.
+pub const DEFAULT_WHEEL_STEP: f32 = 0.15;
+pub const MIN_WHEEL_STEP: f32 = 0.05;
+pub const MAX_WHEEL_STEP: f32 = 0.50;
+
+/// Limita el zoom al rango válido y lo cuantiza a pasos de 5 % para mostrar
+/// siempre un porcentaje claro (por ejemplo 80 %, nunca 58 %).
+pub fn normalize_reader_zoom(zoom: f32) -> f32 {
+    if !zoom.is_finite() {
+        return DEFAULT_READER_ZOOM;
+    }
+    let clamped = zoom.clamp(MIN_READER_ZOOM, MAX_READER_ZOOM);
+    let percent = ((clamped * 100.0) / 5.0).round() * 5.0;
+    (percent / 100.0).clamp(MIN_READER_ZOOM, MAX_READER_ZOOM)
+}
+
+/// Ajuste de página en modo paginado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PageFit {
+    #[default]
+    Height,
+    Width,
+}
+
+/// Preferencias de lectura paginada de una serie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PagedPrefs {
+    /// Derecha a izquierda (manga).
+    pub rtl: bool,
+    pub double: bool,
+    pub fit: PageFit,
+}
+
+impl Default for PagedPrefs {
+    fn default() -> Self {
+        Self {
+            rtl: true,
+            double: false,
+            fit: PageFit::Height,
+        }
+    }
+}
+
+/// Orden de la biblioteca.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum LibrarySort {
+    Title,
+    Recent,
+    /// También recibe valores de otra versión sin invalidar `settings.json`.
+    #[default]
+    #[serde(other)]
+    Default,
+}
+
+impl LibrarySort {
+    pub const ALL: [Self; 3] = [Self::Default, Self::Title, Self::Recent];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Default => lang.pick("Predeterminado", "Default"),
+            Self::Title => lang.pick("Título", "Title"),
+            Self::Recent => lang.pick("Leídos hace poco", "Recently read"),
+        }
+    }
+}
+
+/// Idioma de la interfaz.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum Language {
+    #[default]
+    Es,
+    En,
+}
+
+impl Language {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Es => "es",
+            Self::En => "en",
+        }
+    }
+
+    /// Nombre del idioma en su propia lengua (siempre legible en el wizard).
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Self::Es => "Español",
+            Self::En => "English",
+        }
+    }
+
+    /// Elige el texto según el idioma activo.
+    pub fn pick<'a>(self, es: &'a str, en: &'a str) -> &'a str {
+        match self {
+            Self::Es => es,
+            Self::En => en,
+        }
+    }
+}
+
+/// Preferencia de tema visual.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemePreference {
+    Light,
+    Dark,
+    #[default]
+    System,
+}
+
+impl ThemePreference {
+    pub fn label(self, lang: Language) -> &'static str {
+        match (self, lang) {
+            (Self::Light, Language::Es) => "Claro",
+            (Self::Light, Language::En) => "Light",
+            (Self::Dark, Language::Es) => "Oscuro",
+            (Self::Dark, Language::En) => "Dark",
+            (Self::System, Language::Es) => "Sistema",
+            (Self::System, Language::En) => "System",
+        }
+    }
+}
+
+/// Color de acento de la interfaz. Los tonos de cada tema viven en `ui::theme`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AccentColor {
+    Blue,
+    Teal,
+    Green,
+    Orange,
+    Pink,
+    /// También recibe los nombres desconocidos: un acento de otra versión no
+    /// debe invalidar todo `settings.json`.
+    #[default]
+    #[serde(other)]
+    Indigo,
+}
+
+impl AccentColor {
+    pub const ALL: [Self; 6] = [
+        Self::Indigo,
+        Self::Blue,
+        Self::Teal,
+        Self::Green,
+        Self::Orange,
+        Self::Pink,
+    ];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Indigo => lang.pick("Índigo", "Indigo"),
+            Self::Blue => lang.pick("Azul", "Blue"),
+            Self::Teal => lang.pick("Turquesa", "Teal"),
+            Self::Green => lang.pick("Verde", "Green"),
+            Self::Orange => lang.pick("Naranja", "Orange"),
+            Self::Pink => lang.pick("Rosa", "Pink"),
+        }
+    }
+}
+
+/// Configuración de la interfaz y preferencias de catálogo del usuario.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub language: Language,
+    pub theme: ThemePreference,
+    pub accent: AccentColor,
+    /// `false` en el primer arranque: muestra el asistente inicial.
+    pub onboarding_done: bool,
+    /// Idiomas adicionales preferidos (códigos BCP 47 cortos: `en`, `es`, `ja`...).
+    pub preferred_languages: Vec<String>,
+    /// Permite mostrar extensiones/fuentes marcadas como NSFW o mixtas.
+    pub show_adult: bool,
+    /// Explorar: `true` = grilla (por defecto), `false` = lista.
+    pub explore_grid: bool,
+    /// Zoom del lector sobre `PAGE_BASE_WIDTH` (0.50..=2.00; 0.80 por defecto).
+    /// El antiguo `reader_zoom` (porcentaje de la ventana) se ignora.
+    pub reader_page_zoom: f32,
+    /// Paso de scroll del lector (0.25..=1.00; 0.85 por defecto).
+    pub reader_scroll_step: f32,
+    /// Avance de la rueda (0.05..=0.50; 0.15 por defecto).
+    pub reader_wheel_step: f32,
+    /// Series que se leen paginadas; las demás usan lectura continua.
+    pub paged_series: BTreeMap<String, PagedPrefs>,
+    /// Grupo de traducción elegido por serie remota (`servidor|id`).
+    pub chapter_groups: BTreeMap<String, String>,
+    pub library_sort: LibrarySort,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            language: Language::Es,
+            theme: ThemePreference::System,
+            accent: AccentColor::Indigo,
+            onboarding_done: false,
+            preferred_languages: Vec::new(),
+            show_adult: false,
+            explore_grid: true,
+            reader_page_zoom: DEFAULT_READER_ZOOM,
+            reader_scroll_step: DEFAULT_SCROLL_STEP,
+            reader_wheel_step: DEFAULT_WHEEL_STEP,
+            paged_series: BTreeMap::new(),
+            chapter_groups: BTreeMap::new(),
+            library_sort: LibrarySort::Default,
+        }
+    }
+}
+
+impl AppSettings {
+    /// Normaliza códigos de idioma, duplicados y zoom.
+    pub fn normalize(&mut self) {
+        let mut languages = Vec::new();
+        for raw in &self.preferred_languages {
+            let code = raw.trim().to_lowercase();
+            if code.is_empty()
+                || code.len() > 16
+                || !code.chars().all(|character| {
+                    character.is_ascii_alphanumeric() || character == '-' || character == '_'
+                })
+            {
+                continue;
+            }
+            if code != self.language.code() && !languages.contains(&code) {
+                languages.push(code);
+            }
+        }
+        self.preferred_languages = languages;
+        self.reader_page_zoom = normalize_reader_zoom(self.reader_page_zoom);
+        self.reader_wheel_step = if self.reader_wheel_step.is_finite() {
+            self.reader_wheel_step.clamp(MIN_WHEEL_STEP, MAX_WHEEL_STEP)
+        } else {
+            DEFAULT_WHEEL_STEP
+        };
+        self.reader_scroll_step = if self.reader_scroll_step.is_finite() {
+            self.reader_scroll_step
+                .clamp(MIN_SCROLL_STEP, MAX_SCROLL_STEP)
+        } else {
+            DEFAULT_SCROLL_STEP
+        };
+    }
+
+    /// Idioma de la interfaz primero y luego los idiomas preferidos.
+    pub fn effective_languages(&self) -> Vec<String> {
+        let mut languages = vec![self.language.code().to_owned()];
+        for language in &self.preferred_languages {
+            let code = language.to_lowercase();
+            if !languages.contains(&code) {
+                languages.push(code);
+            }
+        }
+        languages
+    }
+
+    /// Posición de un idioma entre los preferidos. Uno regional (`pt-BR`)
+    /// cuenta como su idioma base si no se eligió la variante exacta.
+    pub fn language_rank(&self, code: &str) -> Option<usize> {
+        let code = code.to_lowercase();
+        let languages = self.effective_languages();
+        let position = |code: &str| languages.iter().position(|language| language == code);
+        position(&code).or_else(|| position(code.split('-').next()?))
+    }
+
+    pub fn add_preferred_language(&mut self, raw: &str) -> bool {
+        let code = raw.trim().to_lowercase();
+        if code.is_empty()
+            || code == self.language.code()
+            || self.preferred_languages.contains(&code)
+        {
+            return false;
+        }
+        self.preferred_languages.push(code);
+        self.normalize();
+        true
+    }
+
+    pub fn remove_preferred_language(&mut self, code: &str) -> bool {
+        let before = self.preferred_languages.len();
+        self.preferred_languages.retain(|item| item != code);
+        before != self.preferred_languages.len()
+    }
+}
+
+/// Carga `settings.json`. Si no existe o está corrupto devuelve los valores por
+/// defecto (y el error en el segundo caso) para no bloquear el arranque.
+pub fn load_settings(path: &Path) -> (AppSettings, Option<String>) {
+    let mut settings = match load_json::<AppSettings>(path) {
+        Ok(Some(settings)) => settings,
+        Ok(None) => AppSettings::default(),
+        Err(error) => return (AppSettings::default(), Some(error)),
+    };
+    settings.normalize();
+    (settings, None)
+}
+
+pub fn save_settings(path: &Path, settings: &AppSettings) -> Result<(), String> {
+    save_json(path, settings)
+}
+
+/// Nombre legible de un código de idioma (para chips y filtros).
+pub fn language_label(code: &str, lang: Language) -> String {
+    match code.to_lowercase().as_str() {
+        "es" => "Español".to_owned(),
+        "en" => "English".to_owned(),
+        "ja" => lang.pick("Japonés", "Japanese").to_owned(),
+        "ko" => lang.pick("Coreano", "Korean").to_owned(),
+        "zh" => lang.pick("Chino", "Chinese").to_owned(),
+        "pt" => lang.pick("Portugués", "Portuguese").to_owned(),
+        "fr" => lang.pick("Francés", "French").to_owned(),
+        "de" => lang.pick("Alemán", "German").to_owned(),
+        "it" => lang.pick("Italiano", "Italian").to_owned(),
+        "ru" => lang.pick("Ruso", "Russian").to_owned(),
+        "ar" => lang.pick("Árabe", "Arabic").to_owned(),
+        "id" => lang.pick("Indonesio", "Indonesian").to_owned(),
+        "th" => lang.pick("Tailandés", "Thai").to_owned(),
+        "vi" => lang.pick("Vietnamita", "Vietnamese").to_owned(),
+        "tr" => lang.pick("Turco", "Turkish").to_owned(),
+        "pl" => lang.pick("Polaco", "Polish").to_owned(),
+        "multi" | "all" => lang.pick("Multi", "Multi").to_owned(),
+        other => other.to_uppercase(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "koma-settings-{name}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
+
+    #[test]
+    fn defaults_target_spanish_system_and_grid() {
+        let settings = AppSettings::default();
+        assert_eq!(settings.language, Language::Es);
+        assert_eq!(settings.theme, ThemePreference::System);
+        assert!(!settings.onboarding_done);
+        assert!(settings.explore_grid);
+        assert!(!settings.show_adult);
+        assert!((settings.reader_page_zoom - 0.80).abs() < f32::EPSILON);
+        assert_eq!(settings.effective_languages(), vec!["es"]);
+    }
+
+    #[test]
+    fn preferred_languages_are_normalized_and_ordered() {
+        let mut settings = AppSettings {
+            language: Language::En,
+            preferred_languages: vec![" ES ".into(), "es".into(), "ja".into(), "bad code!".into()],
+            reader_page_zoom: 5.0,
+            ..Default::default()
+        };
+        settings.normalize();
+        assert_eq!(settings.preferred_languages, vec!["es", "ja"]);
+        assert_eq!(settings.effective_languages(), vec!["en", "es", "ja"]);
+        assert_eq!(settings.reader_page_zoom, 2.0);
+        assert!(!settings.add_preferred_language("en"));
+        assert!(settings.add_preferred_language("PT"));
+        assert!(settings.remove_preferred_language("pt"));
+
+        // Porcentajes siempre en pasos de 5 %.
+        assert_eq!(normalize_reader_zoom(0.58), 0.60);
+        assert_eq!(normalize_reader_zoom(0.80), 0.80);
+        assert_eq!(normalize_reader_zoom(0.01), 0.50);
+        assert_eq!(normalize_reader_zoom(9.0), 2.00);
+        assert_eq!(normalize_reader_zoom(f32::NAN), DEFAULT_READER_ZOOM);
+
+        settings.reader_scroll_step = 9.0;
+        settings.normalize();
+        assert_eq!(settings.reader_scroll_step, MAX_SCROLL_STEP);
+    }
+
+    #[test]
+    fn settings_roundtrip_is_atomic_and_legacy_json_loads() {
+        let path = temp_path("roundtrip");
+        let mut settings = AppSettings {
+            language: Language::En,
+            theme: ThemePreference::Light,
+            accent: AccentColor::Teal,
+            onboarding_done: true,
+            preferred_languages: vec!["es".into()],
+            show_adult: true,
+            explore_grid: false,
+            reader_page_zoom: 0.65,
+            reader_scroll_step: 0.50,
+            reader_wheel_step: 0.25,
+            paged_series: BTreeMap::from([("local:/x".into(), PagedPrefs::default())]),
+            chapter_groups: BTreeMap::from([("s|1".into(), "Grupo".into())]),
+            library_sort: LibrarySort::Title,
+        };
+        settings.normalize();
+        save_settings(&path, &settings).unwrap();
+        assert!(!path.with_file_name(".settings.json.tmp").exists());
+        let (loaded, error) = load_settings(&path);
+        assert!(error.is_none());
+        assert_eq!(loaded, settings);
+
+        fs::write(&path, r#"{"language":"en","accent":"ultravioleta"}"#).unwrap();
+        let (unknown_accent, error) = load_settings(&path);
+        assert!(error.is_none());
+        assert_eq!(unknown_accent.language, Language::En);
+        assert_eq!(unknown_accent.accent, AccentColor::Indigo);
+
+        fs::write(&path, r#"{"language":"en","reader_zoom":0.5}"#).unwrap();
+        let (legacy, error) = load_settings(&path);
+        assert!(error.is_none());
+        assert_eq!(legacy.language, Language::En);
+        assert_eq!(legacy.theme, ThemePreference::System);
+        assert!(!legacy.onboarding_done);
+        // El zoom antiguo era relativo a la ventana: no se reinterpreta.
+        assert_eq!(legacy.reader_page_zoom, DEFAULT_READER_ZOOM);
+
+        fs::write(&path, "{ roto").unwrap();
+        let (fallback, error) = load_settings(&path);
+        assert!(error.is_some());
+        assert_eq!(fallback, AppSettings::default());
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+}

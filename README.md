@@ -1,0 +1,155 @@
+# Koma
+
+Lector de escritorio para manga, manhwa y libros de texto en PDF, escrito en Rust. Linux y Windows.
+
+[English below](#english)
+
+> Proyecto en desarrollo. Se usa en Linux; para Windows se comprueba que compile, pero todavía no se probó ejecutándolo.
+
+## Qué hace
+
+**Biblioteca local (sin internet ni servidor)**
+- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y PDF.
+- PDF con campo «Página» e índice.
+- Búsqueda por título, orden y categorías propias.
+- Historial y progreso guardado.
+- Copia de seguridad y restauración en un solo archivo.
+
+**Lector**
+- Lectura continua (webtoon) que encadena el capítulo siguiente.
+- Modo paginado para manga: derecha a izquierda, doble página, ajuste a lo alto o a lo ancho.
+- Zoom, pantalla completa, atajos de teclado y velocidad de scroll configurable.
+
+**En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
+- Explorar y buscar en las fuentes de las extensiones que instales.
+- Seguir series y ver cuántos capítulos nuevos tienen.
+- Elegir grupo de traducción (una sola versión de cada capítulo) y marcar leídos.
+- Descargar capítulos para leerlos sin internet.
+- Administrar extensiones. Koma puede descargar, iniciar y detener el servidor solo.
+
+**Interfaz:** español o inglés, tema claro, oscuro o del sistema, seis colores de acento.
+
+## Frente a otros programas
+
+| | Koma | Mihon | Kavita | Suwayomi-Server |
+|---|---|---|---|---|
+| Qué es | Aplicación de escritorio | Aplicación para Android | Servidor de lectura propio | Servidor compatible con extensiones de Mihon |
+| Cómo se lee | Ventana nativa, sin navegador | En el teléfono o tablet | Navegador u otras apps | Navegador u otros clientes |
+| Libros locales sin servidor | Sí | Sí | No, necesita su servidor | No, necesita su servidor |
+
+Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros PDF, el manga local y las fuentes de Suwayomi.
+
+Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), EPUB y varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña.
+
+## Instalar y ejecutar
+
+Necesitás [Rust](https://rustup.rs) estable reciente (se desarrolla con 1.100).
+
+En Linux, además: un compilador de C, `pkg-config`, los archivos de desarrollo de OpenSSL y `xdg-desktop-portal` (para elegir carpetas y archivos).
+
+```bash
+cargo run --release
+```
+
+Para la parte en línea hace falta Java 21 o superior. La primera vez, Koma descarga Suwayomi-Server (unos 175 MiB). Las extensiones se agregan desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
+
+Koma no incluye ni aloja contenido.
+
+## Si querés modificarlo
+
+```text
+src/
+├── main.rs      arranque y ventana
+├── app.rs       navegación, Biblioteca, Ajustes y asistente inicial
+├── core/        modelos, biblioteca, guardado, PDF, búsqueda y copia de seguridad
+├── reader/      el lector (continuo y paginado)
+├── explore/     Explorar, detalle de series, novedades y descargas
+├── repos/       Suwayomi: cliente, proceso y extensiones
+└── ui/          colores, fuentes y piezas de interfaz
+```
+
+- Los textos de la interfaz van en los dos idiomas: `lang.pick("español", "english")`.
+- El hilo de la interfaz nunca espera a la red ni al disco lento: eso va en hilos aparte.
+- Antes de un cambio:
+
+```bash
+cargo fmt --check && cargo clippy --all-targets && cargo test
+```
+
+El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Licencia
+
+[MIT con Commons Clause](LICENSE): podés usarlo, copiarlo y modificarlo, pero no venderlo. No es «open source» en sentido estricto.
+
+---
+
+<a id="english"></a>
+
+# Koma (English)
+
+A desktop reader for manga, manhwa and PDF textbooks, written in Rust. Linux and Windows.
+
+> Work in progress. It is used on Linux; the Windows build is compile-checked but has not been run yet.
+
+## Features
+
+**Local library (no internet, no server)**
+- Reads image folders (JPG, PNG, WebP), `.cbz` files and PDF.
+- PDF with page field and table of contents.
+- Title search, sorting and your own categories.
+- History and saved progress.
+- Backup and restore in a single file.
+
+**Reader**
+- Continuous (webtoon) reading that chains the next chapter.
+- Paged mode for manga: right to left, double page, fit height or width.
+- Zoom, fullscreen, keyboard shortcuts and configurable scroll speed.
+
+**Online, through [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
+- Browse and search the sources of the extensions you install.
+- Follow series and see how many new chapters they have.
+- Pick a scanlation group (one version per chapter) and mark chapters as read.
+- Download chapters to read offline.
+- Manage extensions. Koma can download, start and stop the server for you.
+
+**Interface:** Spanish or English, light, dark or system theme, six accent colors.
+
+## Compared with other software
+
+| | Koma | Mihon | Kavita | Suwayomi-Server |
+|---|---|---|---|---|
+| What it is | Desktop app | Android app | Self-hosted reading server | Server compatible with Mihon extensions |
+| How you read | Native window, no browser | On a phone or tablet | Browser or other apps | Browser or other clients |
+| Local books without a server | Yes | Yes | No, needs its server | No, needs its server |
+
+Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts PDF books, local manga and Suwayomi sources in one window.
+
+What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), EPUB and multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support.
+
+## Build and run
+
+You need a recent stable [Rust](https://rustup.rs) (developed with 1.100).
+
+On Linux you also need a C compiler, `pkg-config`, the OpenSSL development files and `xdg-desktop-portal` (for the folder and file pickers).
+
+```bash
+cargo run --release
+```
+
+Online features need Java 21 or newer. On first use Koma downloads Suwayomi-Server (about 175 MiB). Extension repositories are added in Settings; see [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi) (in Spanish).
+
+Koma does not include or host any content.
+
+## Modifying it
+
+The code map above applies: `app.rs` (navigation, library, settings), `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi) and `ui/`.
+
+- Every interface string has both languages: `lang.pick("español", "english")`.
+- The UI thread never waits for the network or slow disk work; that runs on other threads.
+- Before a change: `cargo fmt --check && cargo clippy --all-targets && cargo test`.
+- Code comments, commit messages and [ARCHITECTURE.md](ARCHITECTURE.md) are in Spanish.
+
+## License
+
+[MIT with Commons Clause](LICENSE): you may use, copy and modify it, but not sell it. It is not "open source" in the strict sense.

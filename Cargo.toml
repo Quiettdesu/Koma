@@ -1,0 +1,52 @@
+[package]
+name = "koma"
+version = "0.2.0"
+edition = "2024"
+description = "Lector nativo y liviano de manhwas, mangas y libros con soporte opcional para Suwayomi"
+publish = false
+license-file = "LICENSE"
+
+[dependencies]
+eframe = { version = "0.38.1", default-features = false, features = [
+    "default_fonts",
+    "clipboard",
+    "glow",
+    "wayland",
+    "x11",
+] }
+image = { version = "0.25.10", default-features = false, features = [
+    "jpeg",
+    "png",
+    "webp",
+] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+natord = "1.0.9"
+rfd = "0.18.0"
+chrono = { version = "0.4", features = ["serde"] }
+reqwest = { version = "0.13.6", default-features = false, features = [
+    "blocking",
+    "json",
+    "native-tls",
+] }
+sha2 = "0.10"
+hayro = "0.10.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }
+
+# Sin esto, decodificar imágenes en `cargo run` es ~20 veces más lento.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

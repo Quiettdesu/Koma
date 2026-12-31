@@ -1,0 +1,11 @@
+//! Núcleo de Koma: modelos, biblioteca local y persistencia.
+
+pub mod backup;
+pub mod cache;
+pub mod library;
+pub mod models;
+pub mod pdf;
+pub mod settings;
+pub mod shelf;
+pub mod storage;
+pub mod workers;
