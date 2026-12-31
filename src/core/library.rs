@@ -15,6 +15,7 @@ use crate::reader::epub::EpubDoc;
 
 const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const CBZ_EXTENSION: &str = "cbz";
+const CBR_EXTENSION: &str = "cbr";
 const PDF_EXTENSION: &str = "pdf";
 const EPUB_EXTENSION: &str = "epub";
 /// Abre el código que distingue los PDF bajados de un catálogo: `Título [1a2b3c4d]`.
@@ -68,10 +69,14 @@ pub fn is_supported_image_path(path: &Path) -> bool {
         })
 }
 
+/// Cómic en un solo archivo: `.cbz` o `.cbr`.
 pub fn is_cbz_path(path: &Path) -> bool {
     path.extension()
         .and_then(OsStr::to_str)
-        .is_some_and(|extension| extension.eq_ignore_ascii_case(CBZ_EXTENSION))
+        .is_some_and(|extension| {
+            extension.eq_ignore_ascii_case(CBZ_EXTENSION)
+                || extension.eq_ignore_ascii_case(CBR_EXTENSION)
+        })
 }
 
 pub fn is_pdf_path(path: &Path) -> bool {
@@ -259,6 +264,8 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
     } else if is_pdf_path(path) {
         title = without_book_id(&title).to_owned();
         PdfDoc::new(path.to_owned()).page_count()? as u32
+    } else if crate::core::rar::is_rar(path) {
+        crate::core::rar::list_pages(path)?.len() as u32
     } else {
         count_cbz_pages(path)?
     };

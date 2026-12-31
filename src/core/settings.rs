@@ -104,6 +104,32 @@ impl PageFilter {
     }
 }
 
+/// Fondo de lectura: alrededor de las páginas y papel de los libros.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Background {
+    Black,
+    Gray,
+    Sepia,
+    /// Oscuro para páginas; los libros siguen el tema de la app.
+    #[default]
+    #[serde(other)]
+    Auto,
+}
+
+impl Background {
+    pub const ALL: [Self; 4] = [Self::Auto, Self::Black, Self::Gray, Self::Sepia];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Auto => lang.pick("Normal", "Default"),
+            Self::Black => lang.pick("Negro", "Black"),
+            Self::Gray => lang.pick("Gris", "Gray"),
+            Self::Sepia => "Sepia",
+        }
+    }
+}
+
 /// Segundos que tarda el avance automático en recorrer una pantalla.
 pub const AUTO_SECONDS: std::ops::RangeInclusive<f32> = 2.0..=60.0;
 
@@ -112,6 +138,7 @@ pub const AUTO_SECONDS: std::ops::RangeInclusive<f32> = 2.0..=60.0;
 #[serde(default)]
 pub struct ReaderView {
     pub filter: PageFilter,
+    pub background: Background,
     pub auto_seconds: f32,
 }
 
@@ -119,6 +146,7 @@ impl Default for ReaderView {
     fn default() -> Self {
         Self {
             filter: PageFilter::Off,
+            background: Background::Auto,
             auto_seconds: 12.0,
         }
     }
@@ -257,12 +285,38 @@ impl AccentColor {
 
 pub const BOOK_FONT_SIZES: std::ops::RangeInclusive<f32> = 13.0..=34.0;
 pub const BOOK_LINE_SPACINGS: std::ops::RangeInclusive<f32> = 1.2..=2.2;
+/// Ancho de la columna en letras «m»; a menos ancho, más margen.
+pub const BOOK_WIDTHS: std::ops::RangeInclusive<f32> = 22.0..=62.0;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BookFont {
+    Serif,
+    Mono,
+    #[default]
+    #[serde(other)]
+    Sans,
+}
+
+impl BookFont {
+    pub const ALL: [Self; 3] = [Self::Sans, Self::Serif, Self::Mono];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Sans => "Sans",
+            Self::Serif => "Serif",
+            Self::Mono => lang.pick("Fija", "Mono"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BookStyle {
     pub font_size: f32,
     pub line_spacing: f32,
+    pub width: f32,
+    pub font: BookFont,
 }
 
 impl Default for BookStyle {
@@ -270,6 +324,9 @@ impl Default for BookStyle {
         Self {
             font_size: 19.0,
             line_spacing: 1.6,
+            // Unos 65–70 caracteres por renglón.
+            width: 34.0,
+            font: BookFont::Sans,
         }
     }
 }
@@ -285,6 +342,9 @@ impl BookStyle {
         self.line_spacing = ((clean(self.line_spacing, default.line_spacing) * 10.0).round()
             / 10.0)
             .clamp(*BOOK_LINE_SPACINGS.start(), *BOOK_LINE_SPACINGS.end());
+        self.width = clean(self.width, default.width)
+            .round()
+            .clamp(*BOOK_WIDTHS.start(), *BOOK_WIDTHS.end());
     }
 }
 
@@ -504,6 +564,7 @@ mod tests {
             book_style: BookStyle {
                 font_size: 99.0,
                 line_spacing: f32::NAN,
+                ..BookStyle::default()
             },
             reader_view: ReaderView {
                 auto_seconds: f32::NAN,
@@ -555,10 +616,12 @@ mod tests {
             book_style: BookStyle {
                 font_size: 24.0,
                 line_spacing: 1.8,
+                ..BookStyle::default()
             },
             reader_view: ReaderView {
                 filter: PageFilter::Invert,
                 auto_seconds: 20.0,
+                ..ReaderView::default()
             },
             cropped_series: BTreeSet::from(["local:/x".into()]),
         };

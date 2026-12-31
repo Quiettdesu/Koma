@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use crate::core::settings::BookFont;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
     self, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, RichText, TextFormat, Ui,
@@ -13,6 +14,26 @@ use crate::ui::theme::Palette;
 /// Familia personalizada para negritas (se apoya en una fuente bold del
 /// sistema si existe; si no, usa la proporcional normal como fallback).
 pub const BOLD_FAMILY: &str = "koma_bold";
+
+const SERIF_FAMILY: &str = "koma_serif";
+const SERIF_BOLD_FAMILY: &str = "koma_serif_bold";
+
+/// Letra del texto de un libro.
+pub fn book_font(font: BookFont, size: f32, bold: bool) -> FontId {
+    match font {
+        BookFont::Sans if bold => bold_font(size),
+        BookFont::Sans => FontId::proportional(size),
+        BookFont::Mono => FontId::monospace(size),
+        BookFont::Serif => {
+            let family = if bold {
+                SERIF_BOLD_FAMILY
+            } else {
+                SERIF_FAMILY
+            };
+            FontId::new(size, FontFamily::Name(family.into()))
+        }
+    }
+}
 
 pub fn bold_font(size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(BOLD_FAMILY.into()))
@@ -67,6 +88,39 @@ fn font_candidates() -> Vec<(&'static str, &'static str)> {
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         Vec::new()
+    }
+}
+
+/// Primera serif instalada, para el texto de los libros: normal y negrita.
+fn serif_candidates() -> Vec<(&'static str, &'static str)> {
+    if cfg!(windows) {
+        vec![(
+            r"C:\Windows\Fonts\georgia.ttf",
+            r"C:\Windows\Fonts\georgiab.ttf",
+        )]
+    } else {
+        vec![
+            (
+                "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf",
+                "/usr/share/fonts/liberation/LiberationSerif-Bold.ttf",
+            ),
+            (
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+            ),
+            (
+                "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+                "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
+            ),
+            (
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+            ),
+            (
+                "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
+                "/usr/share/fonts/noto/NotoSerif-Bold.ttf",
+            ),
+        ]
     }
 }
 
@@ -151,6 +205,29 @@ pub fn configure_fonts(ctx: &Context) {
             }
         }
     }
+    let serif = serif_candidates().into_iter().find_map(|(regular, bold)| {
+        Some((std::fs::read(regular).ok()?, std::fs::read(bold).ok()?))
+    });
+    // Sin serif instalada, «Serif» se ve como la de siempre.
+    let (mut regular, mut bold) = (default_proportional.clone(), bold_family.clone());
+    if let Some((regular_bytes, bold_bytes)) = serif {
+        for (family, key, bytes) in [
+            (&mut regular, "koma_serif", regular_bytes),
+            (&mut bold, "koma_serif_bold", bold_bytes),
+        ] {
+            fonts
+                .font_data
+                .insert(key.to_owned(), Arc::new(FontData::from_owned(bytes)));
+            family.insert(0, key.to_owned());
+        }
+    }
+    regular.extend(fallback_keys.iter().cloned());
+    fonts
+        .families
+        .insert(FontFamily::Name(SERIF_FAMILY.into()), regular);
+    fonts
+        .families
+        .insert(FontFamily::Name(SERIF_BOLD_FAMILY.into()), bold);
     fonts.families.insert(
         FontFamily::Name(BOLD_FAMILY.into()),
         if bold_family.is_empty() {

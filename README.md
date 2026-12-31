@@ -9,8 +9,9 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 ## Qué hace
 
 **Biblioteca local (sin internet ni servidor)**
-- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz`, EPUB y PDF.
-- EPUB con índice, tamaño de letra e interlineado a elección; recuerda el punto exacto donde quedaste.
+- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y `.cbr`, EPUB y PDF.
+- Archivos sueltos con «Abrir archivo», por línea de comandos (`koma tomo.cbz`) o arrastrándolos a la ventana (en Wayland todavía no).
+- EPUB con índice y letra a elección (sans, serif o fija, tamaño, interlineado y ancho de línea); recuerda el punto exacto donde quedaste.
 - PDF con campo «Página» e índice.
 - Búsqueda por título, orden y categorías propias.
 - Historial y progreso guardado.
@@ -22,6 +23,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
 - Controles ocultos mientras leés: aparecen al llevar el mouse arriba o abajo (`H` los deja fijos), con barra para saltar de página.
 - Recorte de bordes lisos, por serie.
+- Fondo normal, negro, gris o sepia.
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
 - Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
 - Zoom, pantalla completa y velocidad de scroll configurable.
@@ -50,13 +52,13 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
 
-Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
+Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
 
 ## Instalar y ejecutar
 
 Necesitás [Rust](https://rustup.rs) estable reciente (se desarrolla con 1.100).
 
-En Linux, además: un compilador de C, `pkg-config`, los archivos de desarrollo de OpenSSL y `xdg-desktop-portal` (para elegir carpetas y archivos).
+En Linux, además: un compilador de C, `pkg-config`, los archivos de desarrollo de OpenSSL, `xdg-desktop-portal` (para elegir carpetas y archivos) y `bsdtar`, del paquete `libarchive`, para los `.cbr` (en Windows 10 o más ya viene).
 
 ```bash
 cargo run --release
@@ -106,8 +108,9 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 ## Features
 
 **Local library (no internet, no server)**
-- Reads image folders (JPG, PNG, WebP), `.cbz` files, EPUB and PDF.
-- EPUB with table of contents, adjustable font size and line spacing; it remembers exactly where you stopped.
+- Reads image folders (JPG, PNG, WebP), `.cbz` and `.cbr` files, EPUB and PDF.
+- Single files with «Open file», from the command line (`koma volume.cbz`) or by dropping them on the window (not on Wayland yet).
+- EPUB with table of contents and adjustable type (sans, serif or mono, size, line spacing and line width); it remembers exactly where you stopped.
 - PDF with page field and table of contents.
 - Title search, sorting and your own categories.
 - History and saved progress.
@@ -119,6 +122,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Reopening in continuous mode returns to the same height inside the page.
 - Controls stay out of the way while you read: move the mouse to the top or bottom (`H` pins them), with a bar to jump between pages.
 - Crops blank page borders, per series.
+- Default, black, gray or sepia background.
 - Night filters: dim, warm or inverted (artwork keeps its hues).
 - Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
 - Zoom, fullscreen and configurable scroll speed.
@@ -147,13 +151,13 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts EPUB and PDF books, local manga, OPDS catalogs and Suwayomi sources in one window.
 
-What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
+What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
 
 ## Build and run
 
 You need a recent stable [Rust](https://rustup.rs) (developed with 1.100).
 
-On Linux you also need a C compiler, `pkg-config`, the OpenSSL development files and `xdg-desktop-portal` (for the folder and file pickers).
+On Linux you also need a C compiler, `pkg-config`, the OpenSSL development files and `xdg-desktop-portal` (for the folder and file pickers). CBR files also need `bsdtar`, from the `libarchive` package (Windows 10 and later already ship it).
 
 ```bash
 cargo run --release

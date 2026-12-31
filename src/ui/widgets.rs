@@ -250,6 +250,8 @@ pub fn segmented_track(
     let inner_rect = outer_rect.shrink(4.0);
     let mut child_ui = ui.new_child(
         egui::UiBuilder::new()
+            // Dos pistas en el mismo menú no comparten indicador.
+            .id_salt(labels)
             .max_rect(inner_rect)
             .layout(Layout::left_to_right(Align::Center)),
     );

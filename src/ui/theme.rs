@@ -7,7 +7,7 @@ use eframe::egui::{
     Visuals,
 };
 
-use crate::core::settings::{AccentColor, ThemePreference};
+use crate::core::settings::{AccentColor, Background, ThemePreference};
 
 /// Radios concéntricos: el interior es el exterior menos la separación. Tarjeta
 /// 14 con margen 6 deja la portada en 8; pista 12 con margen 4 deja la pestaña en 8.
@@ -27,6 +27,30 @@ pub const READER_ERROR_PLACEHOLDER: Color32 = Color32::from_rgb(24, 25, 32);
 pub const READER_TEXT: Color32 = Color32::from_rgb(205, 207, 215);
 pub const READER_MUTED: Color32 = Color32::from_rgb(135, 140, 156);
 pub const READER_RULE: Color32 = Color32::from_rgb(38, 40, 50);
+
+/// Fondo y tintas de un fondo de lectura elegido.
+#[derive(Debug, Clone, Copy)]
+pub struct Paper {
+    pub bg: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+}
+
+/// `None` en «Normal»: cada lector usa sus colores de siempre.
+pub fn paper(background: Background) -> Option<Paper> {
+    let rgb = |[r, g, b]: [u8; 3]| Color32::from_rgb(r, g, b);
+    let (bg, text, muted) = match background {
+        Background::Auto => return None,
+        Background::Black => ([0, 0, 0], [205, 207, 215], [135, 140, 156]),
+        Background::Gray => ([44, 44, 48], [218, 219, 223], [168, 170, 180]),
+        Background::Sepia => ([238, 226, 201], [58, 46, 34], [108, 90, 66]),
+    };
+    Some(Paper {
+        bg: rgb(bg),
+        text: rgb(text),
+        muted: rgb(muted),
+    })
+}
 
 /// Interpola dos colores (`t` en 0..=1). Para `t <= 0` devuelve `a` exacto.
 pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {

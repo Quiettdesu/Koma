@@ -15,7 +15,8 @@ use eframe::egui::{
 use crate::core::backup::{Backup, read_backup, write_backup};
 use crate::core::cache::DiskCache;
 use crate::core::library::{
-    ScanOutcome, merge_scan, normalize_loaded_library, scan_root, series_siblings, sync_root,
+    ScanOutcome, is_book_path, is_cbz_path, merge_scan, normalize_loaded_library, scan_archive,
+    scan_root, series_siblings, sync_root,
 };
 use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
@@ -231,6 +232,8 @@ pub struct KomaApp {
     confirm_remove_category: bool,
     /// Copia elegida, a la espera de confirmar la restauración.
     pending_restore: Option<Box<Backup>>,
+    /// Rutas que llegaron por línea de comandos y todavía no se sumaron.
+    pending_import: Vec<PathBuf>,
 }
 
 impl KomaApp {
@@ -326,6 +329,8 @@ impl KomaApp {
             category_menu: CategoryMenu::default(),
             confirm_remove_category: false,
             pending_restore: None,
+            // `koma archivo.cbz` o «Abrir con» del administrador de archivos.
+            pending_import: std::env::args_os().skip(1).map(PathBuf::from).collect(),
         }
     }
 
@@ -973,6 +978,7 @@ impl KomaApp {
         let lang = self.settings.language;
 
         let mut choose_folder = false;
+        let mut open_files = false;
         let mut rescan = false;
         let mut remove_local: Option<(String, bool)> = None;
         let mut open_item_id: Option<String> = None;
@@ -1015,6 +1021,19 @@ impl KomaApp {
                 let label = lang.pick("Elegir carpeta", "Choose folder");
                 if !empty && primary_button_sized(ui, label, Some(152.0), &palette).clicked() {
                     choose_folder = true;
+                }
+                if ui
+                    .add(secondary_button(
+                        lang.pick("Abrir archivo", "Open file"),
+                        &palette,
+                    ))
+                    .on_hover_text(lang.pick(
+                        "Suma un .cbz, .cbr, .pdf o .epub sin elegir su carpeta.",
+                        "Adds a .cbz, .cbr, .pdf or .epub without choosing its folder.",
+                    ))
+                    .clicked()
+                {
+                    open_files = true;
                 }
                 if !self.library.library_roots.is_empty()
                     && ui
@@ -1135,8 +1154,8 @@ impl KomaApp {
                         &palette,
                         lang.pick("Tu biblioteca local está vacía", "Your local library is empty"),
                         lang.pick(
-                            "Elegí una carpeta con subcarpetas de imágenes (JPG, PNG, WebP) o archivos .cbz, .pdf y .epub. Koma detecta la portada y ordena las páginas.",
-                            "Choose a folder with image subfolders (JPG, PNG, WebP) or .cbz, .pdf and .epub files. Koma detects covers and sorts pages.",
+                            "Elegí una carpeta con subcarpetas de imágenes (JPG, PNG, WebP) o archivos .cbz, .cbr, .pdf y .epub. Koma detecta la portada y ordena las páginas.",
+                            "Choose a folder with image subfolders (JPG, PNG, WebP) or .cbz, .cbr, .pdf and .epub files. Koma detects covers and sorts pages.",
                         ),
                         Some(lang.pick("Elegir carpeta", "Choose folder")),
                     ) {
@@ -1371,6 +1390,9 @@ impl KomaApp {
                 lang.pick("Quitados de la biblioteca", "Removed from the library")
             ));
         }
+        if open_files {
+            self.pick_files(&ctx);
+        }
         if choose_folder {
             self.pick_and_scan(&ctx);
         }
@@ -1549,6 +1571,64 @@ impl KomaApp {
         self.scan_folders(ctx, vec![folder]);
     }
 
+    /// Suma archivos y carpetas sueltos (soltados, elegidos o por línea de
+    /// comandos). Un único archivo además se abre.
+    fn import_paths(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
+        let lang = self.settings.language;
+        // Por línea de comandos pueden venir relativas y la biblioteca guarda la ruta.
+        let (folders, files): (Vec<_>, Vec<_>) = paths
+            .into_iter()
+            .map(|path| std::path::absolute(&path).unwrap_or(path))
+            .partition(|path| path.is_dir());
+        if !folders.is_empty() {
+            self.scan_folders(ctx, folders);
+        }
+        if files.is_empty() {
+            return;
+        }
+        let mut outcome = ScanOutcome::default();
+        for file in &files {
+            if !(is_cbz_path(file) || is_book_path(file)) {
+                self.toasts.warn(format!(
+                    "{}: {}",
+                    lang.pick(
+                        "Solo se abren .cbz, .cbr, .pdf, .epub y carpetas",
+                        "Only .cbz, .cbr, .pdf, .epub and folders can be opened",
+                    ),
+                    file.display()
+                ));
+                continue;
+            }
+            match scan_archive(file) {
+                Ok(item) => outcome.items.push(item),
+                Err(error) => self.toasts.error(format!("{}: {error}", file.display())),
+            }
+        }
+        if outcome.items.is_empty() {
+            return;
+        }
+        merge_scan(&mut self.library, &outcome);
+        self.library_dirty = true;
+        self.save_due = None;
+        self.save_library(ctx);
+        if let [item] = outcome.items.as_slice() {
+            self.open_reader(ctx, &item.id);
+        }
+        ctx.request_repaint();
+    }
+
+    fn pick_files(&mut self, ctx: &Context) {
+        let lang = self.settings.language;
+        let extensions = ["cbz", "cbr", "pdf", "epub"];
+        if let Some(files) = rfd::FileDialog::new()
+            .set_title(lang.pick("Abrir archivos", "Open files"))
+            .add_filter("Koma", &extensions)
+            .pick_files()
+        {
+            self.import_paths(ctx, files);
+        }
+    }
+
     fn scan_folders(&mut self, ctx: &Context, folders: Vec<PathBuf>) {
         let lang = self.settings.language;
         let (mut found, mut added, mut updated, mut removed) = (0, 0, 0, 0);
@@ -1566,8 +1646,8 @@ impl KomaApp {
 
         if found == 0 {
             self.toasts.warn(lang.pick(
-                "No se encontraron carpetas con imágenes ni archivos .cbz, .pdf o .epub compatibles.",
-                "No folders with images or compatible .cbz, .pdf or .epub files were found.",
+                "No se encontraron carpetas con imágenes ni archivos .cbz, .cbr, .pdf o .epub compatibles.",
+                "No folders with images or compatible .cbz, .cbr, .pdf or .epub files were found.",
             ));
         } else if lang == Language::Es {
             self.toasts.success(format!(
@@ -1855,9 +1935,9 @@ impl KomaApp {
             self.settings.reader_wheel_step,
         );
         let style = &mut self.settings.book_style;
-        book.auto_seconds = self.settings.reader_view.auto_seconds;
+        book.view = self.settings.reader_view;
         let outcome = book.show(ui, style, steps, back_label, lang, &self.palette);
-        self.settings.reader_view.auto_seconds = book.auto_seconds;
+        self.settings.reader_view = book.view;
         let mut items = self.library.items.iter_mut();
         if let Some((chapter, total, permille)) = outcome.progress
             && let Some(item) = items.find(|item| item.id == book.item_id())
@@ -1915,6 +1995,22 @@ impl eframe::App for KomaApp {
         let ctx = ui.ctx().clone();
         self.suwayomi.poll(&ctx);
         self.image_cache.poll(&ctx);
+        // Con un lector abierto no se cambia de libro por soltar algo encima.
+        if self.reader.is_none() && self.book.is_none() {
+            let mut paths = std::mem::take(&mut self.pending_import);
+            ctx.input(|input| {
+                paths.extend(
+                    input
+                        .raw
+                        .dropped_files
+                        .iter()
+                        .map(|file| file.path().to_path_buf()),
+                );
+            });
+            if !paths.is_empty() {
+                self.import_paths(&ctx, paths);
+            }
+        }
         self.poll_opening(&ctx);
         self.poll_updates(&ctx);
         self.poll_downloads(&ctx);

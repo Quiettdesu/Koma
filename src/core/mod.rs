@@ -5,6 +5,7 @@ pub mod cache;
 pub mod library;
 pub mod models;
 pub mod pdf;
+pub mod rar;
 pub mod settings;
 pub mod shelf;
 pub mod storage;

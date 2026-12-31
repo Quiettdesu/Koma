@@ -22,14 +22,14 @@ use crate::core::settings::{
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
-use crate::reader::options::{AutoScroll, Controls, overlay, view_menu};
+use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::page_image::{FULL_PAGE, PageImage};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
 use crate::repos::suwayomi::{SuwayomiClient, get_absolute_bytes, image_client};
 use crate::ui::Palette;
 use crate::ui::theme::{
-    READER_BG, READER_ERROR_PLACEHOLDER, READER_MUTED, READER_PAGE_PLACEHOLDER, READER_RULE,
-    READER_TEXT,
+    Paper, READER_BG, READER_ERROR_PLACEHOLDER, READER_MUTED, READER_PAGE_PLACEHOLDER, READER_RULE,
+    READER_TEXT, paper,
 };
 use crate::ui::widgets::{compact_button, secondary_button};
 
@@ -1314,7 +1314,7 @@ impl ReaderState {
         let default_zoom = zoom_percent(DEFAULT_READER_ZOOM);
         // La página ocupa toda la ventana; los controles flotan encima.
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(READER_BG))
+            .frame(egui::Frame::new().fill(self.paper().bg))
             .show(ui, |ui| {
                 // Sin sombras en los bordes: se ve la página y nada más.
                 ui.spacing_mut().scroll.fade.strength = 0.0;
@@ -1357,7 +1357,8 @@ impl ReaderState {
                             palette,
                             &mut self.auto,
                             &mut self.view.auto_seconds,
-                            Some((&mut crop, &mut self.view.filter)),
+                            &mut self.view.background,
+                            ViewExtras::Pages(&mut crop, &mut self.view.filter),
                         );
                         // El título se queda con lo que sobra.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2258,6 +2259,7 @@ impl ReaderState {
                             &painter,
                             rect,
                             &self.chapter_name(*next_chapter_pos),
+                            self.paper(),
                             lang,
                         );
                     }
@@ -2281,6 +2283,7 @@ impl ReaderState {
                             &name,
                             pending,
                             error.as_deref(),
+                            self.paper(),
                             lang,
                             response.hovered(),
                         );
@@ -2420,6 +2423,15 @@ impl ReaderState {
         // páginas alrededor de la activa.
         self.cache
             .evict(key.saturating_sub(1), key.saturating_add(1));
+    }
+
+    /// Colores alrededor de las páginas.
+    fn paper(&self) -> Paper {
+        paper(self.view.background).unwrap_or(Paper {
+            bg: READER_BG,
+            text: READER_TEXT,
+            muted: READER_MUTED,
+        })
     }
 
     /// Dibuja la página del ítem, o su estado de carga o error.
@@ -2684,6 +2696,7 @@ fn draw_between_separator(
     painter: &egui::Painter,
     rect: Rect,
     next_chapter_name: &str,
+    paper: Paper,
     lang: Language,
 ) {
     let y = rect.center().y;
@@ -2693,7 +2706,7 @@ fn draw_between_separator(
         truncate_chars(next_chapter_name, 46)
     );
     let font = egui::FontId::proportional(12.0);
-    let galley = painter.layout_no_wrap(label.clone(), font, READER_MUTED);
+    let galley = painter.layout_no_wrap(label.clone(), font, paper.muted);
     let text_width = galley.size().x.min(rect.width() * 0.82);
     let gap = 14.0;
     let line_y = y;
@@ -2724,7 +2737,7 @@ fn draw_between_separator(
         egui::Align2::CENTER_CENTER,
         label.clone(),
         egui::FontId::proportional(12.0),
-        READER_MUTED,
+        paper.muted,
     );
 }
 
@@ -2735,6 +2748,7 @@ fn draw_next_separator(
     next_chapter_name: &str,
     pending: bool,
     error: Option<&str>,
+    paper: Paper,
     lang: Language,
     hovered: bool,
 ) {
@@ -2767,7 +2781,7 @@ fn draw_next_separator(
                 lang.pick("Cargando", "Loading"),
                 truncate_chars(next_chapter_name, 40)
             ),
-            READER_MUTED,
+            paper.muted,
         )
     } else {
         (
@@ -2776,14 +2790,14 @@ fn draw_next_separator(
                 lang.pick("Seguir con", "Continue with"),
                 truncate_chars(next_chapter_name, 44)
             ),
-            if hovered { READER_TEXT } else { READER_MUTED },
+            if hovered { paper.text } else { paper.muted },
         )
     };
 
     let galley = painter.layout_no_wrap(label, egui::FontId::proportional(12.5), color);
     let text_rect =
         egui::Rect::from_center_size(rect.center(), galley.size() + egui::vec2(18.0, 6.0));
-    painter.rect_filled(text_rect, 6.0, READER_BG);
+    painter.rect_filled(text_rect, 6.0, paper.bg);
     painter.galley(
         egui::pos2(
             rect.center().x - galley.size().x * 0.5,

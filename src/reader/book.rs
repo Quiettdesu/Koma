@@ -18,14 +18,12 @@ use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Lang
 use crate::core::storage::path_from_storage;
 use crate::core::workers::BgPool;
 use crate::reader::epub::{Block, Chapter, EpubDoc, TextKind};
-use crate::reader::options::{AutoScroll, Controls, overlay, view_menu};
+use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::view::{truncate_chars, wheel_multiplier};
-use crate::ui::text::bold_font;
-use crate::ui::theme::Palette;
+use crate::ui::text::{bold_font, book_font};
+use crate::ui::theme::{Palette, paper};
 use crate::ui::widgets::{compact_button, secondary_button, stepper};
 
-/// Ancho de la columna en letras «m»: unos 65–70 caracteres por renglón.
-const COLUMN_EMS: f32 = 34.0;
 const SIDE_MARGIN: f32 = 24.0;
 /// Espacio arriba del capítulo, y abajo con el botón del siguiente.
 const TOP_MARGIN: f32 = 40.0;
@@ -114,7 +112,8 @@ pub struct BookReader {
     auto: AutoScroll,
     controls: Controls,
     /// Segundos por pantalla del avance automático; la app los guarda.
-    pub auto_seconds: f32,
+    /// Opciones de vista comunes con el lector de páginas.
+    pub view: ReaderView,
     /// Frames que lleva abierto el índice: al abrirse muestra el capítulo actual.
     toc_frames: u8,
     /// Descarta capítulos pedidos antes que el actual.
@@ -151,7 +150,7 @@ impl BookReader {
             zoom_accum: 0.0,
             auto: AutoScroll::default(),
             controls: Controls::default(),
-            auto_seconds: ReaderView::default().auto_seconds,
+            view: ReaderView::default(),
             toc_frames: 0,
             generation: 0,
             pool,
@@ -289,12 +288,19 @@ impl BookReader {
         self.poll(&ctx, &mut outcome);
         self.handle_keys(&ctx, style, steps.0, &mut outcome);
         // El texto ocupa toda la ventana; los controles flotan encima.
+        // El fondo elegido solo cambia la hoja; las barras siguen el tema.
+        let sheet = paper(self.view.background).map_or(*palette, |paper| Palette {
+            panel_bg: paper.bg,
+            text: paper.text,
+            muted: paper.muted,
+            ..*palette
+        });
         egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(palette.panel_bg))
+            .frame(egui::Frame::new().fill(sheet.panel_bg))
             .show(ui, |ui| {
                 // Sin sombras en los bordes: se ve la página y nada más.
                 ui.spacing_mut().scroll.fade.strength = 0.0;
-                self.show_chapter(ui, *style, steps.1, lang, palette)
+                self.show_chapter(ui, *style, steps.1, lang, &sheet)
             });
         if self.controls.update(&ctx, false) {
             self.show_bar(&ctx, style, back_label, lang, palette, &mut outcome);
@@ -352,7 +358,7 @@ impl BookReader {
         if pressed(Modifiers::NONE, &[Key::F]) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
         }
-        self.auto.handle_keys(ctx, &mut self.auto_seconds);
+        self.auto.handle_keys(ctx, &mut self.view.auto_seconds);
         // Con el menú abierto, Escape solo lo cierra.
         if !egui::Popup::is_any_open(ctx) && pressed(Modifiers::NONE, &[Key::Escape]) {
             if fullscreen {
@@ -421,8 +427,9 @@ impl BookReader {
                         lang,
                         palette,
                         &mut self.auto,
-                        &mut self.auto_seconds,
-                        None,
+                        &mut self.view.auto_seconds,
+                        &mut self.view.background,
+                        ViewExtras::Book(style),
                     );
                     // El título se queda con lo que sobra.
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -579,7 +586,7 @@ impl BookReader {
         };
         let available = ui.available_size();
         self.viewport_height = available.y;
-        let column = (style.font_size * COLUMN_EMS).min(available.x - 2.0 * SIDE_MARGIN);
+        let column = (style.font_size * style.width).min(available.x - 2.0 * SIDE_MARGIN);
         let column = column.max(80.0).round();
         let max_image = (available.y * 0.9).max(100.0).round();
         let key = Some((
@@ -632,11 +639,13 @@ impl BookReader {
         if self.auto.on {
             let offset = jump.unwrap_or(self.offset);
             if offset < self.max_offset - 1.0 {
-                jump = Some(offset + self.auto.glide(&ctx, available.y, self.auto_seconds));
+                jump = Some(offset + self.auto.glide(&ctx, available.y, self.view.auto_seconds));
             } else if last {
                 self.auto.on = false;
             } else {
-                turn = self.auto.rest(&ctx, (self.chapter, 0), self.auto_seconds);
+                turn = self
+                    .auto
+                    .rest(&ctx, (self.chapter, 0), self.view.auto_seconds);
             }
         }
 
@@ -797,7 +806,7 @@ fn inset(indent: u8, style: BookStyle) -> f32 {
 
 fn body_format(style: BookStyle, color: Color32) -> TextFormat {
     TextFormat {
-        font_id: FontId::proportional(style.font_size),
+        font_id: book_font(style.font, style.font_size, false),
         line_height: Some(style.font_size * style.line_spacing),
         color,
         ..Default::default()
@@ -824,9 +833,8 @@ fn text_job(block: &Block, style: BookStyle, width: f32, palette: &Palette) -> L
         format.line_height = Some(size * style.line_spacing);
         format.font_id = match kind {
             TextKind::Preformatted => FontId::monospace(size),
-            TextKind::Heading(_) => bold_font(size),
-            _ if span.bold => bold_font(size),
-            _ => FontId::proportional(size),
+            TextKind::Heading(_) => book_font(style.font, size, true),
+            _ => book_font(style.font, size, span.bold),
         };
         if matches!(kind, TextKind::Heading(_)) {
             // Un título de varios renglones necesita menos aire que el texto.
@@ -984,7 +992,7 @@ mod tests {
         frame(&ctx, &mut reader, key(egui::Key::P));
         frame(&ctx, &mut reader, key(egui::Key::Home));
         settle(&ctx, &mut reader);
-        reader.auto_seconds = 2.0;
+        reader.view.auto_seconds = 2.0;
         frame(&ctx, &mut reader, key(egui::Key::A));
         let deadline = Instant::now() + Duration::from_secs(20);
         while reader.auto.on {

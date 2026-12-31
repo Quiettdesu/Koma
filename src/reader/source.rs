@@ -1,4 +1,4 @@
-//! Fuentes de páginas: carpetas de imágenes, archivos `.cbz` y PDF.
+//! Fuentes de páginas: carpetas de imágenes, archivos `.cbz`/`.cbr` y PDF.
 
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
@@ -11,6 +11,7 @@ use zip::ZipArchive;
 use crate::core::library::{is_cbz_path, is_pdf_path, is_supported_image_path, zip_entry_is_page};
 use crate::core::models::LibraryItem;
 use crate::core::pdf::{PAGE_WIDTH, PdfDoc};
+use crate::core::rar;
 use crate::core::storage::path_from_storage;
 
 /// Límite de seguridad para una página ya descomprimida (256 MiB).
@@ -38,6 +39,11 @@ pub enum PageSource {
         pages: Vec<ZipPage>,
     },
     Pdf(Arc<PdfDoc>),
+    /// CBR (o un `.cbz` que en realidad es RAR).
+    Rar {
+        archive_path: PathBuf,
+        pages: Vec<String>,
+    },
     /// Páginas de un capítulo remoto de Suwayomi. Las URLs ya están resueltas
     /// contra la base del servidor.
     Remote {
@@ -78,6 +84,13 @@ impl PageSource {
             if !is_cbz_path(&path) {
                 return Err("la ruta no es una carpeta ni un archivo .cbz o .pdf".to_owned());
             }
+            if rar::is_rar(&path) {
+                let pages = rar::list_pages(&path)?;
+                return Ok(Self::Rar {
+                    archive_path: path,
+                    pages,
+                });
+            }
             let pages = list_zip_pages(&path)?;
             return Ok(Self::Cbz {
                 archive_path: path,
@@ -93,6 +106,7 @@ impl PageSource {
             Self::Folder { pages } => pages.len(),
             Self::Cbz { pages, .. } => pages.len(),
             Self::Pdf(doc) => doc.page_count().unwrap_or(0),
+            Self::Rar { pages, .. } => pages.len(),
             Self::Remote { pages } => pages.len(),
         }
     }
@@ -111,6 +125,9 @@ impl PageSource {
             }
             Self::Cbz { archive_path, .. } => {
                 format!("cbz:{}:{}", item.id, file_stamp(archive_path))
+            }
+            Self::Rar { archive_path, .. } => {
+                format!("cbr:{}:{}", item.id, file_stamp(archive_path))
             }
             Self::Pdf(doc) => format!("pdf:{}:{}", item.id, file_stamp(&doc.path)),
             Self::Remote { pages } => format!(
@@ -168,6 +185,15 @@ impl PageSource {
                 read_limited(entry, MAX_PAGE_BYTES, &zip_page.name)
             }
             Self::Pdf(_) => Err("un PDF no tiene imágenes sueltas".to_owned()),
+            Self::Rar {
+                archive_path,
+                pages,
+            } => {
+                let name = pages
+                    .get(page)
+                    .ok_or_else(|| format!("página {page} fuera de rango"))?;
+                rar::read_page(archive_path, name, MAX_PAGE_BYTES)
+            }
             Self::Remote { pages } => {
                 let url = pages
                     .get(page)
@@ -245,7 +271,7 @@ impl PageSource {
                     .ok_or_else(|| "cabecera de imagen inválida o formato no soportado".to_owned())
             }
             Self::Pdf(doc) => doc.dimensions(page),
-            Self::Remote { .. } => {
+            Self::Rar { .. } | Self::Remote { .. } => {
                 // Las páginas remotas se abren de forma asíncrona en el lector;
                 // esta ruta bloqueante queda para usos puntuales (tests, portada).
                 let bytes = self.read_bytes(page)?;

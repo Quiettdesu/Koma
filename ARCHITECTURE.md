@@ -80,6 +80,7 @@ src/
 │   │                    cuantizado
 │   ├── library.rs       escaneo, CBZ, tipo inferido, fusión y normalización
 │   ├── pdf.rs           PdfDoc: páginas, dibujo e índice de un PDF
+│   ├── rar.rs           CBR: lista y lee páginas con `bsdtar`
 │   ├── xml.rs           ayudas de XML: codificación, atributos y entidades
 │   ├── shelf.rs         búsqueda, orden y filtro por categoría de la biblioteca
 │   ├── backup.rs        copia de seguridad en un solo JSON
@@ -95,7 +96,7 @@ src/
 │   └── widgets.rs       portadas 2:3 crop-to-fill, placeholder ajustado, chips,
 │                        barras de progreso
 ├── reader/
-│   ├── source.rs        PageSource (Folder | Cbz | Pdf | Remote), dimensiones, huella
+│   ├── source.rs        PageSource (Folder | Cbz | Rar | Pdf | Remote), dimensiones, huella
 │   │                    de portada y decodificación
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
@@ -305,7 +306,10 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   `MIXED` en Explorar y en extensiones disponibles; por defecto está oculto.
 - `explore_grid`: `true` = grilla (por defecto), `false` = lista.
 - `explore_books`: `true` abre Explorar en Libros; por defecto, `false` (Manga).
-- `book_style`: `font_size` (13–34) y `line_spacing` (1.2–2.2) de los EPUB.
+- `book_style`: `font_size` (13–34), `line_spacing` (1.2–2.2), `width` (22–62
+  letras «m», por defecto 34) y `font` (`sans` | `serif` | `mono`) de los EPUB.
+  La serif es la primera instalada (Liberation, DejaVu o Noto; Georgia en
+  Windows); si no hay, se ve como sans.
 - `reader_page_zoom`: zoom de columna en `0.50..=2.00`, cuantizado a pasos de
   5 %, por defecto `0.80`. El 100 % son 900 puntos lógicos, limitados al ancho
   de la ventana. El antiguo `reader_zoom` (porcentaje de la ventana) se ignora.
@@ -324,7 +328,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `cropped_series`: series que se muestran sin sus bordes lisos, con las mismas
   claves que `paged_series`.
 - `reader_view`: `filter` (`off` | `dim` | `warm` | `invert`; un nombre
-  desconocido se lee como `off`) y `auto_seconds` (`2..=60`, por defecto 12).
+  desconocido se lee como `off`), `background` (`auto` | `black` | `gray` |
+  `sepia`: alrededor de las páginas y hoja de los libros) y `auto_seconds` (`2..=60`, por defecto 12).
 - `chapter_groups`: grupo de traducción elegido por serie (`<servidor>|<manga_id>`).
   Sin elección se usa el grupo con más capítulos; donde el elegido no tiene un
   capítulo se usa otro. Se lista una sola versión por número y la lectura
@@ -370,8 +375,15 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 ## Biblioteca local
 
 - `rfd::FileDialog::pick_folder()` elige la raíz.
+- Además de carpetas se suman archivos sueltos: «Abrir archivo», argumentos de la
+  línea de comandos o soltarlos en la ventana sin un lector abierto (winit no
+  avisa de eso en Wayland). Los tres pasan por `import_paths`; un único archivo
+  además se abre.
+- Que un cómic sea ZIP o RAR lo decide su cabecera, no la extensión. Los RAR se
+  leen sin extraerlos, con un proceso `bsdtar` (en Windows, `tar.exe`) por
+  página.
 - El escaneo es recursivo sin seguir symlinks. Cada carpeta con imágenes
-  directas es un ítem; cada `.cbz`, `.epub` o `.pdf` encontrado es otro ítem. Se ignoran nombres
+  directas es un ítem; cada `.cbz`, `.cbr`, `.epub` o `.pdf` encontrado es otro ítem. Se ignoran nombres
   ocultos y `__MACOSX`.
 - Imágenes soportadas: `.jpg`, `.jpeg`, `.png`, `.webp` (sin distinguir
   mayúsculas). Páginas de carpeta y entradas de CBZ se ordenan con

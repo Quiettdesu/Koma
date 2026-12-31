@@ -5,7 +5,9 @@ use eframe::egui::{
     containers::menu::{MenuButton, MenuConfig},
 };
 
-use crate::core::settings::{AUTO_SECONDS, Language, PageFilter};
+use crate::core::settings::{
+    AUTO_SECONDS, BOOK_WIDTHS, Background, BookFont, BookStyle, Language, PageFilter,
+};
 use crate::ui::Palette;
 use crate::ui::widgets::{
     compact_button, paint_bar_edges, segmented_tab, segmented_track, stepper,
@@ -60,37 +62,97 @@ impl AutoScroll {
     }
 }
 
+/// Lo que cambia del menú según lo que se lee.
+pub enum ViewExtras<'a> {
+    Pages(&'a mut bool, &'a mut PageFilter),
+    Book(&'a mut BookStyle),
+}
+
+/// Fila de opciones excluyentes con su nombre arriba.
+fn choice<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui,
+    title: &str,
+    options: [(T, &str); N],
+    value: &mut T,
+    palette: &Palette,
+) {
+    ui.label(RichText::new(title).size(11.5).color(palette.muted));
+    let labels = options.map(|(_, label)| label);
+    segmented_track(ui, &labels, palette, |ui| {
+        for (option, label) in options {
+            if segmented_tab(ui, label, *value == option, palette).clicked() {
+                *value = option;
+            }
+        }
+    });
+}
+
 /// Botón «Vista» con sus opciones y, si el avance automático está prendido, el
-/// botón que lo detiene. `pages`: recorte y filtro, solo para páginas.
+/// botón que lo detiene.
 pub fn view_menu(
     ui: &mut Ui,
     lang: Language,
     palette: &Palette,
     auto: &mut AutoScroll,
     seconds: &mut f32,
-    pages: Option<(&mut bool, &mut PageFilter)>,
+    background: &mut Background,
+    extras: ViewExtras<'_>,
 ) {
-    let is_book = pages.is_none();
+    let is_book = matches!(extras, ViewExtras::Book(_));
     MenuButton::from_button(compact_button(lang.pick("Vista", "View"), palette))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
             ui.set_width(300.0);
             ui.spacing_mut().item_spacing.y = 8.0;
-            if let Some((crop, filter)) = pages {
-                ui.checkbox(crop, lang.pick("Recortar bordes", "Crop borders"));
-                ui.label(
-                    RichText::new(lang.pick("Filtro nocturno", "Night filter"))
-                        .size(11.5)
-                        .color(palette.muted),
-                );
-                let labels = PageFilter::ALL.map(|option| option.label(lang));
-                segmented_track(ui, &labels, palette, |ui| {
-                    for (option, label) in PageFilter::ALL.into_iter().zip(labels) {
-                        if segmented_tab(ui, label, *filter == option, palette).clicked() {
-                            *filter = option;
-                        }
-                    }
-                });
+            choice(
+                ui,
+                lang.pick("Fondo", "Background"),
+                Background::ALL.map(|option| (option, option.label(lang))),
+                background,
+                palette,
+            );
+            match extras {
+                ViewExtras::Pages(crop, filter) => {
+                    ui.checkbox(crop, lang.pick("Recortar bordes", "Crop borders"));
+                    choice(
+                        ui,
+                        lang.pick("Filtro nocturno", "Night filter"),
+                        PageFilter::ALL.map(|option| (option, option.label(lang))),
+                        filter,
+                        palette,
+                    );
+                }
+                ViewExtras::Book(style) => {
+                    choice(
+                        ui,
+                        lang.pick("Letra", "Font"),
+                        BookFont::ALL.map(|option| (option, option.label(lang))),
+                        &mut style.font,
+                        palette,
+                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(lang.pick("Ancho de línea", "Line width"))
+                                .size(11.5)
+                                .color(palette.muted),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            stepper(
+                                ui,
+                                &mut style.width,
+                                BOOK_WIDTHS,
+                                4.0,
+                                |value| format!("{value:.0}"),
+                                [
+                                    "",
+                                    lang.pick("Más angosto", "Narrower"),
+                                    lang.pick("Más ancho", "Wider"),
+                                ],
+                                palette,
+                            );
+                        });
+                    });
+                }
             }
             ui.checkbox(
                 &mut auto.on,
