@@ -207,6 +207,21 @@ pub struct LibraryData {
     /// Carpetas elegidas, para poder reescanearlas.
     #[serde(default)]
     pub library_roots: Vec<String>,
+    /// Marcadores por id de ítem. Quedan si se quita el título, así vuelven al
+    /// agregarlo de nuevo.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks: BTreeMap<String, Vec<Mark>>,
+}
+
+/// Un punto marcado de un título, con su nota.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Mark {
+    /// Página, o capítulo en un EPUB, desde 0.
+    pub page: u32,
+    #[serde(default)]
+    pub permille: u16,
+    #[serde(default)]
+    pub note: String,
 }
 
 pub fn local_key(item_id: &str) -> String {
@@ -219,6 +234,24 @@ pub fn remote_key(server: &str, manga_id: i64) -> String {
 
 impl LibraryData {
     /// Pone o saca claves de una categoría; al poner, la crea si no existe.
+    /// `false` si ese punto ya estaba marcado.
+    pub fn add_mark(&mut self, item_id: &str, page: u32, permille: u16) -> bool {
+        let marks = self.marks.entry(item_id.to_owned()).or_default();
+        if marks
+            .iter()
+            .any(|mark| mark.page == page && mark.permille.abs_diff(permille) <= 20)
+        {
+            return false;
+        }
+        marks.push(Mark {
+            page,
+            permille,
+            note: String::new(),
+        });
+        marks.sort_by_key(|mark| (mark.page, mark.permille));
+        true
+    }
+
     pub fn set_category(&mut self, name: &str, keys: &[String], on: bool) -> bool {
         let name = name.trim();
         if name.is_empty() {
@@ -878,5 +911,15 @@ mod tests {
         assert!(library.remote_progress.is_empty());
         assert!(library.items[0].opened_at.is_none());
         assert_eq!(library.history_count(), 0);
+    }
+
+    #[test]
+    fn marks_stay_sorted_and_are_not_repeated() {
+        let mut library = LibraryData::default();
+        assert!(library.add_mark("a", 4, 0));
+        assert!(library.add_mark("a", 1, 500));
+        assert!(!library.add_mark("a", 1, 510));
+        let pages: Vec<u32> = library.marks["a"].iter().map(|mark| mark.page).collect();
+        assert_eq!(pages, [1, 4]);
     }
 }

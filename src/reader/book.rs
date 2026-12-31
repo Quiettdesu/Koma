@@ -262,7 +262,12 @@ impl BookReader {
         })
     }
 
-    fn progress(&self) -> Option<(u32, u32, u16)> {
+    pub fn go_to_mark(&mut self, ctx: &Context, chapter: u32, permille: u16) {
+        let chapter = (chapter as usize).min(self.chapter_count().saturating_sub(1));
+        self.go_to(ctx, chapter, Target::Fraction(f32::from(permille) / 1000.0));
+    }
+
+    pub fn progress(&self) -> Option<(u32, u32, u16)> {
         if self.target.is_some() || !matches!(self.content, Some(Ok(_))) {
             return None;
         }
@@ -444,6 +449,7 @@ impl BookReader {
                         &mut self.view.auto_seconds,
                         &mut self.view.background,
                         ViewExtras::Book(style),
+                        true,
                     );
                     // El título se queda con lo que sobra.
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

@@ -104,12 +104,7 @@ impl Help {
             }
         }
         let mut close = false;
-        // Opaco: detrás hay una página y el texto se mezclaría.
-        let frame = egui::Frame::popup(&ctx.global_style())
-            .fill(palette.panel_bg.to_opaque())
-            .inner_margin(20);
-        let id = egui::Id::unique("koma_shortcuts_modal");
-        let modal = egui::Modal::new(id).frame(frame).show(ctx, |ui| {
+        let modal = sheet(ctx, "koma_shortcuts_modal", palette).show(ctx, |ui| {
             ui.set_width(380.0);
             ui.label(
                 RichText::new(lang.pick("Atajos del lector", "Reader shortcuts"))
@@ -188,6 +183,14 @@ impl Help {
             self.close();
         }
     }
+}
+
+/// Ventana encima del lector. Opaca: detrás hay una página y el texto se mezclaría.
+pub fn sheet(ctx: &Context, id: &str, palette: &Palette) -> egui::Modal {
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .fill(palette.panel_bg.to_opaque())
+        .inner_margin(20);
+    egui::Modal::new(egui::Id::unique(id)).frame(frame)
 }
 
 /// Las que no se cambian.

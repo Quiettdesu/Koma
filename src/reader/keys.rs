@@ -45,6 +45,8 @@ actions! {
     Filter: "filter", B, "Cambiar filtro nocturno", "Change night filter";
     Paged: "paged", M, "Continuo o paginado", "Continuous or paged";
     Shift: "shift_pages", O, "Correr doble página", "Shift double page";
+    Mark: "bookmark", D, "Marcar la página", "Bookmark this page";
+    Marks: "bookmarks", L, "Ver marcadores", "Show bookmarks";
 }
 
 /// Teclas con un uso fijo: no se pueden asignar a otra cosa.

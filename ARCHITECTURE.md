@@ -104,6 +104,7 @@ src/
 │   ├── options.rs       Avance automático y menú «Vista»
 │   ├── keys.rs          Atajos que se pueden cambiar
 │   ├── help.rs          Ayuda de atajos (`?`), donde se cambian
+│   ├── marks.rs         Ventana de marcadores con nota
 │   ├── page_image.rs    Página decodificada: bordes lisos e inversión
 │   ├── cache.rs         PageCache (tiles + evicción), CoverCache (LRU 2:3 con
 │   │                    respaldo opcional en disco)
@@ -271,6 +272,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `merge_scan` y `normalize_loaded_library` preservan `remote_progress`,
   `remote_bookmarks`, `remote_read` y `opened_at`. Los archivos anteriores sin estos campos
   cargan con listas vacías / `opened_at = null`.
+- `marks`: marcadores por id de ítem (página o capítulo, milésimas y nota).
+  Quedan aunque se quite el título y van en la copia de seguridad.
 - `library_roots`: carpetas elegidas con «Elegir carpeta»; «Actualizar» las
   vuelve a escanear.
 

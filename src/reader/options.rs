@@ -7,6 +7,7 @@ use eframe::egui::{
 
 use super::help;
 use super::keys::{Action, Keys};
+use super::marks;
 use crate::core::settings::{
     AUTO_SECONDS, BOOK_WIDTHS, Background, BookFont, BookStyle, Language, PageFilter,
 };
@@ -90,6 +91,7 @@ fn choice<T: Copy + PartialEq, const N: usize>(
 
 /// Botón «Vista» con sus opciones y, si el avance automático está prendido, el
 /// botón que lo detiene.
+#[allow(clippy::too_many_arguments)]
 pub fn view_menu(
     ui: &mut Ui,
     lang: Language,
@@ -98,6 +100,7 @@ pub fn view_menu(
     seconds: &mut f32,
     background: &mut Background,
     extras: ViewExtras<'_>,
+    bookmarks: bool,
 ) {
     MenuButton::from_button(compact_button(lang.pick("Vista", "View"), palette))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
@@ -192,6 +195,16 @@ pub fn view_menu(
                 ui.close();
             }
         });
+    if bookmarks
+        && ui
+            .add(compact_button(
+                lang.pick("Marcadores", "Bookmarks"),
+                palette,
+            ))
+            .clicked()
+    {
+        marks::request(ui.ctx());
+    }
     if auto.on {
         let label = format!("{} ({seconds:.0} s)", lang.pick("Detener", "Stop"));
         if ui

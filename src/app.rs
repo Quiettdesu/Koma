@@ -36,7 +36,8 @@ use crate::reader::cache::{
     COVER_DISK_CACHE_BYTES, COVER_DISK_ENTRY_BYTES, CoverCache, CoverState, DEFAULT_COVER_CAPACITY,
 };
 use crate::reader::help::Help;
-use crate::reader::keys::Keys;
+use crate::reader::keys::{Action, Keys};
+use crate::reader::marks;
 use crate::reader::view::{
     LocalOpening, PAGE_DISK_CACHE_BYTES, PAGE_DISK_ENTRY_BYTES, ReaderProgress, ReaderState,
 };
@@ -204,6 +205,7 @@ pub struct KomaApp {
     book: Option<BookReader>,
     reader_remote: Option<RemoteSession>,
     help: Help,
+    marks_open: bool,
     /// El capítulo remoto abierto se pidió desde Biblioteca.
     reader_from_library: bool,
     /// Ítem local que se está abriendo en segundo plano.
@@ -307,6 +309,7 @@ impl KomaApp {
             reader: None,
             reader_remote: None,
             help: Help::default(),
+            marks_open: false,
             book: None,
             reader_from_library: false,
             opening: None,
@@ -1992,6 +1995,62 @@ impl KomaApp {
         }
     }
 
+    /// Atajos y ventana de marcadores, sobre un libro o un cómic de la biblioteca.
+    fn show_marks(&mut self, ctx: &Context, keys: &Keys, held: Option<Vec<egui::Event>>) {
+        let asked = marks::requested(ctx);
+        // Título abierto y punto actual; los capítulos remotos no tienen marcadores.
+        let spot = if let Some(book) = &self.book {
+            book.progress()
+                .map(|(chapter, _, permille)| (book.item_id().to_owned(), chapter, permille))
+        } else if let Some(reader) = self.reader.as_ref().filter(|reader| !reader.is_remote()) {
+            let progress = reader.current_progress();
+            let permille = if reader.is_paged() {
+                0
+            } else {
+                progress.permille
+            };
+            Some((reader.item_id().to_owned(), progress.page, permille))
+        } else {
+            None
+        };
+        let Some((id, page, permille)) = spot else {
+            self.marks_open = false;
+            return;
+        };
+        let lang = self.settings.language;
+        let mut add = false;
+        if let Some(held) = held {
+            ctx.input_mut(|input| input.events.extend(held));
+        } else if !self.help.open && !ctx.egui_wants_keyboard_input() {
+            add = keys.pressed(ctx, Action::Mark);
+            self.marks_open |= keys.pressed(ctx, Action::Marks) || asked;
+        }
+        if self.marks_open {
+            let list = self.library.marks.entry(id.clone()).or_default();
+            let by_chapter = self.book.is_some();
+            let outcome = marks::show(ctx, list, by_chapter, lang, &self.palette);
+            add |= outcome.add;
+            if outcome.changed {
+                self.mark_library_dirty(ctx, false);
+            }
+            if let Some((page, permille)) = outcome.go {
+                if let Some(book) = self.book.as_mut() {
+                    book.go_to_mark(ctx, page, permille);
+                } else if let Some(reader) = self.reader.as_mut() {
+                    reader.go_to_mark(page, permille);
+                }
+                ctx.request_repaint();
+            }
+            self.marks_open = !outcome.close && outcome.go.is_none();
+        }
+        if add && self.library.add_mark(&id, page, permille) {
+            self.mark_library_dirty(ctx, false);
+            self.toasts
+                .success(lang.pick("Página marcada", "Page bookmarked").to_owned());
+        }
+        self.library.marks.retain(|_, list| !list.is_empty());
+    }
+
     fn save_library(&mut self, ctx: &Context) {
         match save_json(&self.paths.library_file, &self.library) {
             Ok(()) => {
@@ -2012,7 +2071,11 @@ impl eframe::App for KomaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let reading = self.reader.is_some() || self.book.is_some();
-        let help_keys = self.help.take_keys(&ctx, reading);
+        let held = self.marks_open.then(|| marks::hold_keys(&ctx));
+        let help_keys = match held {
+            Some(_) => Vec::new(),
+            None => self.help.take_keys(&ctx, reading),
+        };
         self.suwayomi.poll(&ctx);
         self.image_cache.poll(&ctx);
         // Con un lector abierto no se cambia de libro por soltar algo encima.
@@ -2075,6 +2138,7 @@ impl eframe::App for KomaApp {
         }
 
         let mut keys = Keys::from_settings(&self.settings.shortcuts);
+        self.show_marks(&ctx, &keys, held);
         let before = keys;
         self.help.show(
             &ctx,

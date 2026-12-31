@@ -1363,6 +1363,7 @@ impl ReaderState {
                             &mut self.view.auto_seconds,
                             &mut self.view.background,
                             ViewExtras::Pages(&mut crop, &mut self.view.filter),
+                            !matches!(self.session, ReaderSession::Remote(_)),
                         );
                         // El título se queda con lo que sobra.
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -1865,6 +1866,26 @@ impl ReaderState {
             let delta = self.last_viewport_height.max(100.0) * self.scroll_step;
             self.key_scroll += if scroll_down { delta } else { -delta };
         }
+    }
+
+    /// Vuelve a un punto marcado del capítulo que se está leyendo.
+    pub fn go_to_mark(&mut self, page: u32, permille: u16) {
+        let pages = self.chapter_meta(self.current_chapter_pos).2;
+        let page = (page as usize).min(pages.saturating_sub(1));
+        if self.paged.is_some() {
+            self.jump_to_page(page);
+            return;
+        }
+        self.key_scroll = 0.0;
+        self.pending_scroll = None;
+        self.current_page = page;
+        self.pending_initial_scroll = Some((self.current_chapter_pos, page));
+        self.initialized = false;
+        self.restore_offset(permille);
+    }
+
+    pub fn is_paged(&self) -> bool {
+        self.paged.is_some()
     }
 
     /// Salta a una página (0-based) del capítulo que se está leyendo.
