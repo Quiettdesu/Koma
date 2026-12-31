@@ -29,7 +29,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
 - Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
 - Zoom, pantalla completa y velocidad de scroll configurable.
-- AniList: se conecta en **Ajustes**, se vincula cada serie de Suwayomi desde su detalle y Koma anota en tu lista el último capítulo leído. Nunca baja lo que ya figura allí.
+- AniList: se conecta en **Ajustes** (creás un cliente con la Redirect URL `http://127.0.0.1:7823/callback`, ponés su Client ID y autorizás en el navegador; el Client Secret no se usa), se vincula cada serie de Suwayomi desde su detalle y Koma anota en tu lista el último capítulo leído. Nunca baja lo que ya figura allí.
 - Sincronización del progreso y los marcadores entre computadoras con una carpeta compartida (Syncthing, Dropbox…): se elige en **Ajustes**. Cada cómic se reconoce por su nombre y el de su carpeta contenedora; los PDF y EPUB, con el nombre alcanza.
 - Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
 - Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
@@ -62,7 +62,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
 
-Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
+Lo que todavía **no** tiene y otros sí: sincronización con MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
 
 ## Instalar y ejecutar
 
@@ -138,7 +138,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Night filters: dim, warm or inverted (artwork keeps its hues).
 - Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
 - Zoom, fullscreen and configurable scroll speed.
-- AniList: connect it in **Settings**, link each Suwayomi series from its details page, and Koma records the last chapter you read on your list. It never lowers what is already there.
+- AniList: connect it in **Settings** (create a client with the Redirect URL `http://127.0.0.1:7823/callback`, enter its Client ID and authorize in the browser; the Client Secret is not used), link each Suwayomi series from its details page, and Koma records the last chapter you read on your list. It never lowers what is already there.
 - Progress and bookmarks sync between computers through a shared folder (Syncthing, Dropbox…), chosen in **Settings**. Each comic is matched by its name and its parent folder's name; PDFs and EPUBs by file name alone.
 - Bookmarks with notes in your library's books and comics (`D` bookmarks, `L` opens the list).
 - Highlighter for comics and PDFs: the **Highlight** button in the reader, four colors, three widths, opacity, eraser, and clear by page or chapter. A nearly horizontal stroke is straightened. Saved in your library.
@@ -171,7 +171,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts EPUB and PDF books, local manga, OPDS catalogs and Suwayomi sources in one window.
 
-What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
+What it does **not** have yet and others do: MyAnimeList sync (Mihon), multiple users (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
 
 ## Build and run
 

@@ -6,9 +6,11 @@
 //! capítulo); sumar vínculo por ítem local si hace falta.
 
 use std::collections::HashSet;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{Context, RichText, Ui};
 use serde::{Deserialize, Serialize};
@@ -22,7 +24,11 @@ use crate::ui::widgets::{quiet_button, secondary_button, section_title, text_inp
 
 const API: &str = "https://graphql.anilist.co";
 const DEVELOPER_PAGE: &str = "https://anilist.co/settings/developer";
-const PIN_REDIRECT: &str = "https://anilist.co/api/v2/oauth/pin";
+/// Donde Koma espera la respuesta de AniList. Tiene que coincidir, letra por
+/// letra, con la Redirect URL del cliente.
+const CALLBACK_ADDRESS: &str = "127.0.0.1:7823";
+const CALLBACK_URL: &str = "http://127.0.0.1:7823/callback";
+const CALLBACK_WAIT: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -68,6 +74,8 @@ enum Event {
     },
     /// El sistema no pudo abrir el navegador.
     OpenFailed(String),
+    /// Token recibido del navegador, o el aviso de que se cansó de esperar.
+    Callback(Result<String, &'static str>),
     Found {
         query: String,
         result: Result<Vec<Media>, String>,
@@ -92,6 +100,8 @@ pub struct AniList {
     dirty: bool,
     token_input: String,
     connecting: bool,
+    /// Hay un hilo esperando la respuesta en `CALLBACK_ADDRESS`.
+    listening: bool,
     /// Dirección que se intentó abrir: queda a mano por si la pestaña no se ve.
     opened: Option<String>,
     /// Por qué falló lo último del acceso. Queda en la tarjeta.
@@ -122,6 +132,7 @@ impl AniList {
             dirty: true,
             token_input: String::new(),
             connecting: false,
+            listening: false,
             opened: None,
             problem: None,
             search: None,
@@ -192,6 +203,16 @@ impl AniList {
                 Event::OpenFailed(error) => {
                     self.problem = Some(error.clone());
                     self.errors.push(error);
+                }
+                Event::Callback(received) => {
+                    self.listening = false;
+                    match received {
+                        Ok(token) => self.connect(ctx, token),
+                        Err(expired) if self.store.token.is_empty() => {
+                            self.problem = Some(expired.to_owned());
+                        }
+                        Err(_) => {}
+                    }
                 }
                 Event::Found { query, result } => {
                     if let Some(search) = &mut self.search
@@ -268,6 +289,53 @@ impl AniList {
         });
     }
 
+    /// Comprueba el token contra AniList; el resultado llega como `Connected`.
+    fn connect(&mut self, ctx: &Context, token: String) {
+        self.problem = None;
+        self.connecting = true;
+        self.spawn(ctx, move || Event::Connected {
+            user: viewer(API, &token),
+            token,
+        });
+    }
+
+    /// Empieza a esperar la respuesta del navegador. Si el puerto está ocupado
+    /// lo dice y devuelve `false`: no conviene autorizar.
+    fn listen(&mut self, ctx: &Context, lang: Language) -> bool {
+        if self.listening {
+            return true;
+        }
+        let listener = match TcpListener::bind(CALLBACK_ADDRESS) {
+            Ok(listener) => listener,
+            Err(error) => {
+                self.problem = Some(format!(
+                    "{} {CALLBACK_ADDRESS}: {error}",
+                    lang.pick(
+                        "Koma no pudo usar el puerto (¿hay otro Koma abierto?)",
+                        "Koma could not use the port (is another Koma open?)",
+                    )
+                ));
+                return false;
+            }
+        };
+        self.listening = true;
+        let done = lang.pick("Listo. Volvé a Koma.", "Done. Go back to Koma.");
+        let expired = lang.pick(
+            "No llegó la autorización. Volvé a tocar «Autorizar en el navegador».",
+            "No authorization arrived. Press \"Authorize in the browser\" again.",
+        );
+        let tx = self.tx.clone();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let token = wait_for_token(&listener, Instant::now() + CALLBACK_WAIT, done);
+            // Se libera el puerto antes de avisar, para poder reintentar.
+            drop(listener);
+            let _ = tx.send(Event::Callback(token.ok_or(expired)));
+            ctx.request_repaint();
+        });
+        true
+    }
+
     /// Tarjeta de Ajustes.
     pub fn show_settings(&mut self, ui: &mut Ui, palette: &Palette, lang: Language) {
         let muted = |text: &str| RichText::new(text).color(palette.muted);
@@ -298,10 +366,10 @@ impl AniList {
             "1. On AniList's developer page create a client with this Redirect URL:",
         )));
         ui.horizontal(|ui| {
-            ui.label(PIN_REDIRECT);
+            ui.label(CALLBACK_URL);
             let copy = lang.pick("Copiar", "Copy");
             if ui.add(quiet_button(copy, palette)).clicked() {
-                ui.ctx().copy_text(PIN_REDIRECT.to_owned());
+                ui.ctx().copy_text(CALLBACK_URL.to_owned());
             }
             let open = lang.pick("Abrir la página", "Open the page");
             if ui.add(secondary_button(open, palette)).clicked() {
@@ -323,11 +391,13 @@ impl AniList {
             {
                 self.save();
                 self.problem = None;
-                let url = format!(
-                    "https://anilist.co/api/v2/oauth/authorize?client_id={id}&response_type=token"
-                );
-                self.open(&url);
-                self.opened = Some(url);
+                if self.listen(ui.ctx(), lang) {
+                    let url = format!(
+                        "https://anilist.co/api/v2/oauth/authorize?client_id={id}&response_type=token"
+                    );
+                    self.open(&url);
+                    self.opened = Some(url);
+                }
             }
         });
         let id = self.store.client_id.trim();
@@ -353,8 +423,8 @@ impl AniList {
             });
         }
         ui.label(muted(lang.pick(
-            "3. Autorizar no alcanza: copiá el token que te muestra AniList, pegalo acá y tocá Conectar.",
-            "3. Authorizing is not enough: copy the token AniList shows, paste it here and press Connect.",
+            "3. Al autorizar, Koma se conecta solo. Si no pasa, pegá acá el token o la dirección entera de la página a la que volviste.",
+            "3. Once you authorize, Koma connects by itself. If it does not, paste here the token or the whole address of the page you landed on.",
         )));
         ui.horizontal(|ui| {
             ui.add(
@@ -363,7 +433,8 @@ impl AniList {
                     .desired_width(320.0),
             );
             // Un token copiado en varios renglones llega con espacios en el medio.
-            let token: String = self.token_input.split_whitespace().collect();
+            let pasted: String = self.token_input.split_whitespace().collect();
+            let token = token_in(&pasted).to_owned();
             let ready = !token.is_empty() && !self.connecting;
             let connect = lang.pick("Conectar", "Connect");
             if ui
@@ -371,13 +442,7 @@ impl AniList {
                 .clicked()
             {
                 if looks_like_token(&token) {
-                    self.problem = None;
-                    self.connecting = true;
-                    let ctx = ui.ctx().clone();
-                    self.spawn(&ctx, move || Event::Connected {
-                        user: viewer(API, &token),
-                        token,
-                    });
+                    self.connect(ui.ctx(), token);
                 } else {
                     self.problem = Some(
                         lang.pick(
@@ -551,6 +616,96 @@ impl AniList {
 /// El token de AniList es un JWT: tres partes separadas por puntos.
 fn looks_like_token(text: &str) -> bool {
     text.split('.').filter(|part| !part.is_empty()).count() == 3
+}
+
+/// Lo pegado puede ser el token solo o la dirección que lo trae.
+fn token_in(pasted: &str) -> &str {
+    pasted
+        .split_once("access_token=")
+        .map_or(pasted, |(_, rest)| rest.split('&').next().unwrap_or(rest))
+}
+
+/// AniList manda el token después del `#`, que el navegador no envía al
+/// servidor: esta página lo lee, lo borra de la barra y se lo pasa a Koma.
+fn callback_page(done: &str) -> String {
+    format!(
+        r#"<!doctype html><meta charset="utf-8"><title>Koma</title>
+<p id="m">…</p>
+<script>
+const token = new URLSearchParams(location.hash.slice(1)).get("access_token");
+history.replaceState(null, "", location.pathname);
+const say = (text) => document.getElementById("m").textContent = text;
+if (token) fetch("/token", {{ method: "POST", body: token }})
+  .then((reply) => say(reply.ok ? "{done}" : "Error " + reply.status), (error) => say(error));
+else say("Error: access_token");
+</script>"#
+    )
+}
+
+/// Atiende un pedido del navegador. Devuelve el token si es el que lo trae.
+fn serve_callback(stream: &mut TcpStream, address: &str, done: &str) -> Option<String> {
+    // En Windows el socket aceptado hereda el modo no bloqueante.
+    stream.set_nonblocking(false).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
+    let mut reader = BufReader::new(stream.take(16 * 1024));
+    let mut request = String::new();
+    reader.read_line(&mut request).ok()?;
+    let (mut host, mut origin, mut length) = (String::new(), String::new(), 0);
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).ok()? == 0 || line.trim().is_empty() {
+            break;
+        }
+        if let Some((name, value)) = line.split_once(':') {
+            let value = value.trim();
+            match name.to_ascii_lowercase().as_str() {
+                "host" => host = value.to_owned(),
+                "origin" => origin = value.to_owned(),
+                "content-length" => length = value.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+    let mut token = None;
+    let (status, body) = if request.starts_with("GET /callback") {
+        ("200 OK", callback_page(done))
+    } else if request.starts_with("POST /token ") {
+        // Solo la página que sirvió Koma: otra web no puede mandar un token.
+        let mut sent = vec![0; length.min(8 * 1024)];
+        reader.read_exact(&mut sent).ok()?;
+        let sent = String::from_utf8(sent).ok()?;
+        if host == address && origin == format!("http://{address}") && looks_like_token(&sent) {
+            token = Some(sent);
+            ("200 OK", String::new())
+        } else {
+            ("403 Forbidden", String::new())
+        }
+    } else {
+        ("404 Not Found", String::new())
+    };
+    let _ = write!(
+        reader.into_inner().into_inner(),
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    token
+}
+
+/// Atiende pedidos hasta que llegue el token o se cumpla el plazo.
+fn wait_for_token(listener: &TcpListener, deadline: Instant, done: &str) -> Option<String> {
+    let address = listener.local_addr().ok()?.to_string();
+    listener.set_nonblocking(true).ok()?;
+    while Instant::now() < deadline {
+        match listener.accept() {
+            Ok((mut stream, _)) => {
+                if let Some(token) = serve_callback(&mut stream, &address, done) {
+                    return Some(token);
+                }
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    None
 }
 
 fn rejected_token(error: &str) -> bool {
@@ -734,6 +889,36 @@ mod tests {
         assert_eq!(errors, ["AniList: Invalid token"]);
         assert!(AniList::new(&dir).store.token.is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_browser_hands_the_token_back_only_from_our_own_page() {
+        assert_eq!(token_in("a.b.c"), "a.b.c");
+        let url = format!("{CALLBACK_URL}#access_token=a.b.c&token_type=Bearer");
+        assert_eq!(token_in(&url), "a.b.c");
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap().to_string();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let server = std::thread::spawn(move || wait_for_token(&listener, deadline, "Listo"));
+        let send = |request: String| {
+            let mut stream = TcpStream::connect(&address).unwrap();
+            stream.write_all(request.as_bytes()).unwrap();
+            let mut reply = String::new();
+            stream.read_to_string(&mut reply).unwrap();
+            reply
+        };
+        let post = |origin: &str, token: &str| {
+            send(format!(
+                "POST /token HTTP/1.1\r\nHost: {address}\r\nOrigin: {origin}\r\nContent-Length: {}\r\n\r\n{token}",
+                token.len()
+            ))
+        };
+        let page = send(format!("GET /callback HTTP/1.1\r\nHost: {address}\r\n\r\n"));
+        assert!(page.contains("access_token") && page.contains("Listo"));
+        assert!(post("http://otra.example", "x.y.z").starts_with("HTTP/1.1 403"));
+        assert!(post(&format!("http://{address}"), "a.b.c").starts_with("HTTP/1.1 200"));
+        assert_eq!(server.join().unwrap().as_deref(), Some("a.b.c"));
     }
 
     #[test]
