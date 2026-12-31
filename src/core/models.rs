@@ -156,6 +156,20 @@ pub struct RemoteProgress {
     pub permille: u16,
 }
 
+impl RemoteProgress {
+    /// `title` se guarda como «Serie — Capítulo».
+    pub fn series_title(&self) -> &str {
+        let series = self.title.split_once(" — ");
+        series
+            .map_or(self.title.as_str(), |(series, _)| series)
+            .trim()
+    }
+
+    pub fn chapter_name(&self) -> &str {
+        self.title.split_once(" — ").map_or("", |(_, c)| c).trim()
+    }
+}
+
 /// Serie remota marcada como «Para leer» (bookmark local, no toca el servidor).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteBookmark {

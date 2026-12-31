@@ -4,7 +4,7 @@ use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 use crate::core::models::{
-    ItemType, LibraryData, LibraryItem, RemoteBookmark, local_key, remote_key,
+    ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
 };
 use crate::core::settings::LibrarySort;
 
@@ -93,6 +93,39 @@ impl Shelf<'_> {
     }
 }
 
+/// Una tarjeta de «Manhwa / Manga».
+pub enum Comic<'a> {
+    /// Serie leída en Suwayomi, con su capítulo más reciente.
+    Series(&'a RemoteProgress),
+    File(&'a LibraryItem),
+}
+
+impl Shelf<'_> {
+    /// Junta las series leídas en Suwayomi con `files`, que ya vienen
+    /// filtrados y ordenados por [`Self::local`].
+    pub fn comics<'a>(&self, data: &'a LibraryData, files: Vec<&'a LibraryItem>) -> Vec<Comic<'a>> {
+        let mut series = data.remote_history();
+        series.retain(|p| self.keeps(p.series_title(), &remote_key(&p.server, p.manga_id), data));
+        series.sort_by_key(|p| Reverse(p.updated_at));
+        let mut shown: Vec<_> = series.into_iter().map(Comic::Series).collect();
+        shown.extend(files.into_iter().map(Comic::File));
+        match self.sort {
+            LibrarySort::Default => {}
+            LibrarySort::Title => shown.sort_by_cached_key(|comic| match comic {
+                Comic::Series(p) => fold(p.series_title()),
+                Comic::File(item) => fold(&item.title),
+            }),
+            LibrarySort::Recent => shown.sort_by_key(|comic| {
+                Reverse(match comic {
+                    Comic::Series(p) => Some(p.updated_at),
+                    Comic::File(item) => item.opened_at,
+                })
+            }),
+        }
+        shown
+    }
+}
+
 /// Minúsculas sin acentos, para que «dragon» encuentre «Dragón».
 fn fold(text: &str) -> String {
     text.to_lowercase()
@@ -168,5 +201,44 @@ mod tests {
         assert!(categories_of(&data, &local_key("3")).contains("Leyendo"));
         assert!(data.remove_category("Leyendo"));
         assert!(ids(shelf.local(&data)).is_empty());
+    }
+
+    #[test]
+    fn a_series_read_in_suwayomi_gets_one_card_with_its_latest_chapter() {
+        let mut data = LibraryData {
+            items: vec![item("a", "Berserk")],
+            ..LibraryData::default()
+        };
+        data.set_remote_progress("s", 1, 7, "Solo Leveling — Cap. 1", 0, 10);
+        data.set_remote_progress("s", 2, 7, "Solo Leveling — Cap. 2", 3, 10);
+        let shelf = |query, sort| Shelf {
+            query,
+            category: None,
+            sort,
+        };
+        let names = |query, sort| -> Vec<String> {
+            let shelf = shelf(query, sort);
+            let files = shelf.local(&data);
+            shelf
+                .comics(&data, files)
+                .iter()
+                .map(|comic| match comic {
+                    Comic::Series(p) => format!("{} / {}", p.series_title(), p.chapter_name()),
+                    Comic::File(item) => item.title.clone(),
+                })
+                .collect()
+        };
+        assert_eq!(
+            names("", LibrarySort::Default),
+            ["Solo Leveling / Cap. 2", "Berserk"]
+        );
+        assert_eq!(
+            names("", LibrarySort::Title),
+            ["Berserk", "Solo Leveling / Cap. 2"]
+        );
+        assert_eq!(
+            names("solo", LibrarySort::Default),
+            ["Solo Leveling / Cap. 2"]
+        );
     }
 }

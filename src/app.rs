@@ -26,7 +26,7 @@ use crate::core::settings::{
     AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, PageFilter,
     ThemePreference, load_settings, save_settings,
 };
-use crate::core::shelf::{Kind, Shelf, categories_of};
+use crate::core::shelf::{Comic, Kind, Shelf, categories_of};
 use crate::core::storage::path_from_storage;
 use crate::core::storage::{AppPaths, load_json, save_json};
 use crate::core::sync::{device_id, sync};
@@ -715,18 +715,7 @@ impl KomaApp {
     /// Alt+flechas y los botones laterales del mouse. Se consumen antes de que
     /// el lector los tome como flechas sueltas.
     fn history_keys(&mut self, ctx: &Context) {
-        let (back, forward) = ctx.input_mut(|input| {
-            let alt = egui::Modifiers::ALT;
-            let side = |button| input.pointer.button_clicked(button);
-            let mouse = (
-                side(egui::PointerButton::Extra1),
-                side(egui::PointerButton::Extra2),
-            );
-            (
-                input.consume_key(alt, egui::Key::ArrowLeft) | mouse.0,
-                input.consume_key(alt, egui::Key::ArrowRight) | mouse.1,
-            )
-        });
+        let (back, forward) = ctx.input_mut(history_request);
         if back || forward {
             self.navigate(ctx, forward && !back);
         }
@@ -1295,6 +1284,11 @@ impl KomaApp {
         ));
     }
 
+    /// Sin archivos propios ni series leídas en Suwayomi.
+    fn library_is_empty(&self) -> bool {
+        self.library.items.is_empty() && self.library.remote_progress.is_empty()
+    }
+
     fn show_library(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let palette = self.palette;
@@ -1303,6 +1297,7 @@ impl KomaApp {
         let mut choose_folder = false;
         let mut open_files = false;
         let mut rescan = false;
+        let mut remove_series: Option<(String, i64)> = None;
         let mut remove_local: Option<(String, bool)> = None;
         let mut open_item_id: Option<String> = None;
         let mut remove_bookmark: Option<(String, i64)> = None;
@@ -1339,8 +1334,7 @@ impl KomaApp {
             ui.heading(lang.pick("Biblioteca", "Library"));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 // Con la biblioteca vacía, el botón principal es el del aviso.
-                let empty =
-                    self.library_tab == LibraryTab::Library && self.library.items.is_empty();
+                let empty = self.library_tab == LibraryTab::Library && self.library_is_empty();
                 let label = lang.pick("Elegir carpeta", "Choose folder");
                 if !empty && primary_button_sized(ui, label, Some(152.0), &palette).clicked() {
                     choose_folder = true;
@@ -1394,7 +1388,7 @@ impl KomaApp {
                 format!(
                     "{} ({})",
                     lang.pick("Biblioteca", "Library"),
-                    self.library.items.len()
+                    self.library.items.len() + self.library.remote_history().len()
                 ),
             ),
             (
@@ -1439,7 +1433,7 @@ impl KomaApp {
         ui.add_space(12.0);
 
         let filterable = match self.library_tab {
-            LibraryTab::Library => !self.library.items.is_empty(),
+            LibraryTab::Library => !self.library_is_empty(),
             LibraryTab::Bookmarks => !self.library.remote_bookmarks.is_empty(),
             LibraryTab::History | LibraryTab::Downloads => false,
         };
@@ -1471,7 +1465,7 @@ impl KomaApp {
                 }
             }
             LibraryTab::Library => {
-                if self.library.items.is_empty() {
+                if self.library_is_empty() {
                     if empty_state(
                         ui,
                         &palette,
@@ -1492,18 +1486,27 @@ impl KomaApp {
                     };
                     let all = shelf.local(&self.library);
                     let kind = self.library_kind;
-                    let (books, comics): (Vec<_>, Vec<_>) = all
+                    let (books, files): (Vec<_>, Vec<_>) = all
                         .into_iter()
                         .filter(|item| kind.keeps(item))
                         .partition(|item| item.item_type == ItemType::Book);
+                    let comics = if kind == Kind::Books {
+                        Vec::new()
+                    } else {
+                        shelf.comics(&self.library, files)
+                    };
                     if books.is_empty() && comics.is_empty() {
                         no_matches(ui, &palette, lang);
                     }
                     let mut sections = Vec::new();
                     for (title, items) in [
-                        (lang.pick("Libros", "Books"), books),
+                        (
+                            lang.pick("Libros", "Books"),
+                            books.into_iter().map(Comic::File).collect(),
+                        ),
                         ("Manhwa / Manga", comics),
                     ] {
+                        let items: Vec<_> = items;
                         if !items.is_empty() {
                             sections.push((title, items));
                         }
@@ -1520,6 +1523,9 @@ impl KomaApp {
                         &mut open_item_id,
                         &mut open_local_detail,
                         &mut remove_local,
+                        &mut self.image_cache,
+                        &mut remote_action,
+                        &mut remove_series,
                     );
                 }
             }
@@ -1641,8 +1647,8 @@ impl KomaApp {
                                 ui.horizontal_wrapped(|ui| {
                                     ui.label(
                                         RichText::new(lang.pick(
-                                            "¿Borrar todo el historial? También se borra el progreso remoto guardado.",
-                                            "Delete all history? Saved remote progress will also be removed.",
+                                            "¿Borrar todo el historial? Se borra el progreso de Suwayomi y esas series salen de Biblioteca.",
+                                            "Delete all history? Suwayomi progress is removed and those series leave the Library.",
                                         ))
                                         .color(palette.text),
                                     );
@@ -1717,6 +1723,13 @@ impl KomaApp {
             let roots = self.library.library_roots.iter();
             let roots = roots.map(|root| path_from_storage(root)).collect();
             self.scan_folders(&ctx, roots);
+        }
+        if let Some((server, manga_id)) = remove_series
+            && self.library.remove_remote_history(&server, manga_id) > 0
+        {
+            self.mark_library_dirty(&ctx, true);
+            self.toasts
+                .info(lang.pick("Quitada de la biblioteca.", "Removed from the library."));
         }
         if let Some((id, whole_folder)) = remove_local {
             let removed = self.library.remove_local(&id, whole_folder);
@@ -2648,7 +2661,7 @@ fn render_library_grid(
     ui: &mut Ui,
     ctx: &Context,
     cache: &mut CoverCache,
-    sections: &[(&str, Vec<&LibraryItem>)],
+    sections: &[(&str, Vec<Comic>)],
     library: &LibraryData,
     menu: &mut CategoryMenu,
     palette: &Palette,
@@ -2656,6 +2669,9 @@ fn render_library_grid(
     open_item: &mut Option<String>,
     open_detail: &mut Option<String>,
     remove_local: &mut Option<(String, bool)>,
+    remote_covers: &mut RemoteImageCache,
+    remote_action: &mut Option<LibraryRemoteAction>,
+    remove_series: &mut Option<(String, i64)>,
 ) {
     let (columns, cell_width) = grid_metrics(ui.available_width());
     let cover_width = (cell_width - CARD_PADDING * 2.0 - 2.0).max(72.0);
@@ -2700,11 +2716,39 @@ fn render_library_grid(
                             Ok(items) => {
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = GRID_GAP;
-                                    for item in items.iter().copied() {
+                                    for comic in items.iter() {
                                         ui.allocate_ui_with_layout(
                                             egui::vec2(cell_width, card_height),
                                             Layout::top_down(Align::LEFT),
                                             |ui| {
+                                                let item = match comic {
+                                                    Comic::File(item) => *item,
+                                                    Comic::Series(progress) => {
+                                                        let (read, details) = show_series_card(
+                                                            ui,
+                                                            remote_covers,
+                                                            progress,
+                                                            library,
+                                                            menu,
+                                                            cover,
+                                                            cell_width,
+                                                            palette,
+                                                            lang,
+                                                            remove_series,
+                                                        );
+                                                        if read {
+                                                            *remote_action =
+                                                                Some(LibraryRemoteAction::Resume(
+                                                                    (*progress).clone(),
+                                                                ));
+                                                        } else if details {
+                                                            *remote_action = Some(history_detail(
+                                                                library, progress,
+                                                            ));
+                                                        }
+                                                        return;
+                                                    }
+                                                };
                                                 let (read, details) = show_library_card(
                                                     ui,
                                                     ctx,
@@ -2812,61 +2856,35 @@ fn show_library_card(
                 paint_cover_skeleton(ui, cover_rect, palette);
             }
 
-            ui.add_space(8.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(&item.title)
-                        .font(bold_font(13.0))
-                        .color(palette.text),
-                )
-                .truncate(),
-            )
-            .on_hover_text(&item.title);
-
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {}/{}",
-                            if item.is_epub() {
-                                lang.pick("Cap.", "Ch.")
-                            } else {
-                                lang.pick("Pág.", "Page")
-                            },
-                            item.display_page(),
-                            item.total_pages.max(1)
-                        ))
-                        .size(11.5)
-                        .color(palette.muted),
-                    );
-                });
-            });
-
-            ui.add_space(6.0);
             let fraction = item.fraction();
-            progress_bar(ui, fraction, cover_size.x, palette);
-
-            ui.add_space(10.0);
-            let action_label = if item.started() {
+            let action = if item.started() {
                 lang.pick("Continuar", "Continue")
             } else {
                 lang.pick("Leer", "Read")
             };
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 4.0;
-                ui.spacing_mut().interact_size.y = 28.0;
-                let button_size = egui::vec2((cover_size.x - 4.0) / 2.0, 28.0);
-                if ui
-                    .add_sized(button_size, compact_button(action_label, palette))
-                    .clicked()
-                {
-                    button_clicked = true;
-                }
-                let label = lang.pick("Opciones", "Options");
-                options_menu(compact_button(label, palette).min_size(button_size)).ui(ui, |ui| {
+            let page = format!(
+                "{} {}/{}",
+                if item.is_epub() {
+                    lang.pick("Cap.", "Ch.")
+                } else {
+                    lang.pick("Pág.", "Page")
+                },
+                item.display_page(),
+                item.total_pages.max(1)
+            );
+            button_clicked = card_body(
+                ui,
+                &item.title,
+                |ui| {
+                    crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
+                },
+                &page,
+                fraction,
+                action,
+                cover_size.x,
+                palette,
+                lang,
+                |ui| {
                     let folder = item.series_key();
                     let siblings = || {
                         library
@@ -2914,11 +2932,162 @@ fn show_library_card(
                         ui.close();
                     }
                     ui.label(lang.pick("Los archivos no se borran.", "Files are not deleted."));
-                });
-            });
+                },
+            );
         });
 
     (button_clicked, card_response.clicked())
+}
+
+/// Título, una línea de datos, progreso y botones de una tarjeta. Devuelve si
+/// se tocó el botón de leer.
+#[allow(clippy::too_many_arguments)]
+fn card_body(
+    ui: &mut Ui,
+    title: &str,
+    meta: impl FnOnce(&mut Ui),
+    page: &str,
+    fraction: f32,
+    action: &str,
+    width: f32,
+    palette: &Palette,
+    lang: Language,
+    menu: impl FnOnce(&mut Ui),
+) -> bool {
+    ui.add_space(8.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(title)
+                .font(bold_font(13.0))
+                .color(palette.text),
+        )
+        .truncate(),
+    )
+    .on_hover_text(title);
+
+    ui.add_space(4.0);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(RichText::new(page).size(11.5).color(palette.muted));
+            ui.with_layout(Layout::left_to_right(Align::Center), meta);
+        });
+    });
+
+    ui.add_space(6.0);
+    progress_bar(ui, fraction, width, palette);
+
+    ui.add_space(10.0);
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().interact_size.y = 28.0;
+        let size = egui::vec2((width - 4.0) / 2.0, 28.0);
+        clicked = ui
+            .add_sized(size, compact_button(action, palette))
+            .clicked();
+        let label = lang.pick("Opciones", "Options");
+        options_menu(compact_button(label, palette).min_size(size)).ui(ui, menu);
+    });
+    clicked
+}
+
+/// Tarjeta de una serie leída en Suwayomi. Devuelve (leer, abrir detalle).
+#[allow(clippy::too_many_arguments)]
+fn show_series_card(
+    ui: &mut Ui,
+    covers: &mut RemoteImageCache,
+    progress: &RemoteProgress,
+    library: &LibraryData,
+    menu: &mut CategoryMenu,
+    cover: egui::Vec2,
+    cell_width: f32,
+    palette: &Palette,
+    lang: Language,
+    remove_series: &mut Option<(String, i64)>,
+) -> (bool, bool) {
+    let card_height = cover.y + CARD_FIXED_EXTRA;
+    let card_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(cell_width, card_height));
+    // Antes que los hijos, para que los botones reciban su clic.
+    let card = ui
+        .interact(
+            card_rect,
+            ui.make_persistent_id(("koma_series_card", &progress.server, progress.manga_id)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let t = ui
+        .ctx()
+        .animate_bool_with_time(card.id.with("hover_t"), card.hovered(), MOTION);
+    paint_shadow(ui.painter(), card_rect, palette, t);
+    let mut read = false;
+    egui::Frame::new()
+        .fill(lerp_color(palette.card_bg, palette.card_hover, t))
+        .stroke(Stroke::new(
+            1.0,
+            lerp_color(palette.border, palette.accent, t * 0.6),
+        ))
+        .corner_radius(RADIUS_CARD)
+        .inner_margin(Margin::same(CARD_PADDING as i8))
+        .show(ui, |ui| {
+            ui.set_width(cover.x);
+            ui.set_height(card_height - CARD_PADDING * 2.0 - 2.0);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            remote_cover(
+                ui,
+                covers,
+                &progress.server,
+                // Por ID: casi ninguna serie leída tiene marcador.
+                Some(&thumbnail_path(progress.manga_id)),
+                cover,
+                260,
+                palette,
+                lang,
+                Sense::hover(),
+            );
+            let total = progress.total_pages.max(1);
+            let page = progress.last_page.saturating_add(1).min(total);
+            let title = match progress.series_title() {
+                "" => lang.pick("Serie remota", "Remote series"),
+                title => title,
+            };
+            read = card_body(
+                ui,
+                title,
+                |ui| {
+                    let chapter = progress.chapter_name();
+                    ui.add(
+                        egui::Label::new(RichText::new(chapter).size(11.5).color(palette.muted))
+                            .truncate(),
+                    )
+                    .on_hover_text(chapter);
+                },
+                &format!("{page}/{total}"),
+                page as f32 / total as f32,
+                lang.pick("Continuar", "Continue"),
+                cover.x,
+                palette,
+                lang,
+                |ui| {
+                    let key = remote_key(&progress.server, progress.manga_id);
+                    let keys = |_| vec![key.clone()];
+                    menu.show(ui, library, &key, keys, palette, lang);
+                    ui.separator();
+                    if ui
+                        .button(lang.pick("Quitar de la biblioteca", "Remove from the library"))
+                        .clicked()
+                    {
+                        *remove_series = Some((progress.server.clone(), progress.manga_id));
+                        ui.close();
+                    }
+                    ui.label(lang.pick(
+                        "Se borra su progreso y sale del Historial.",
+                        "Its progress is deleted and it leaves History.",
+                    ));
+                },
+            );
+        });
+    (read, card.clicked())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3493,6 +3662,22 @@ fn render_history(
         });
 }
 
+/// Si este frame se pidió ir atrás o adelante.
+fn history_request(input: &mut egui::InputState) -> (bool, bool) {
+    let alt = egui::Modifiers::ALT;
+    // Al apretar, no al soltar: un «clic» se cancela si el mouse se mueve unos
+    // píxeles, y con el pulgar en el botón lateral se mueve seguido.
+    let side = |button| input.pointer.button_pressed(button);
+    let mouse = (
+        side(egui::PointerButton::Extra1),
+        side(egui::PointerButton::Extra2),
+    );
+    (
+        input.consume_key(alt, egui::Key::ArrowLeft) | mouse.0,
+        input.consume_key(alt, egui::Key::ArrowRight) | mouse.1,
+    )
+}
+
 fn split_progress_title(title: &str) -> (String, String) {
     if let Some((manga, chapter)) = title.split_once(" — ") {
         (manga.trim().to_owned(), chapter.trim().to_owned())
@@ -3653,4 +3838,43 @@ fn show_local_detail(
             }
         });
     (back, read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn side_buttons_navigate_even_if_the_mouse_moves_while_pressed() {
+        use egui::{Event, PointerButton, pos2};
+        for (button, expected) in [
+            (PointerButton::Extra1, (true, false)),
+            (PointerButton::Extra2, (false, true)),
+        ] {
+            let ctx = Context::default();
+            let press = |pos, pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            let start = pos2(10.0, 10.0);
+            let mut asked = Vec::new();
+            for events in [
+                vec![Event::PointerMoved(start), press(start, true)],
+                vec![Event::PointerMoved(pos2(60.0, 10.0))],
+                vec![press(pos2(60.0, 10.0), false)],
+            ] {
+                let input = egui::RawInput {
+                    events,
+                    ..egui::RawInput::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    asked.push(ui.ctx().input_mut(history_request));
+                });
+                output.textures_delta.clear();
+            }
+            assert_eq!(asked, [expected, (false, false), (false, false)]);
+        }
+    }
 }

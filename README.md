@@ -35,7 +35,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
 - En los EPUB el mismo botón resalta el texto que arrastrás; la marca sigue en su lugar aunque cambies la letra. Borrador y limpieza por capítulo.
 - Filtros nocturnos con intensidad de 0 a 100 %, y barras del lector translúcidas (u opacas, en Ajustes).
-- Biblioteca en una sola pestaña, con secciones de Libros y de Manhwa/Manga y filtro rápido.
+- Biblioteca en una sola pestaña, con secciones de Libros y de Manhwa/Manga y filtro rápido. Las series que leés en Suwayomi aparecen solas, con su último capítulo y progreso.
 - Atrás y Adelante entre vistas y lecturas (`Alt + ←` / `Alt + →`, o los botones laterales del mouse).
 - Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
 
@@ -144,7 +144,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Highlighter for comics and PDFs: the **Highlight** button in the reader, four colors, three widths, opacity, eraser, and clear by page or chapter. A nearly horizontal stroke is straightened. Saved in your library.
 - In EPUBs the same button highlights the text you drag over; the mark stays put when you change the font. Eraser and clear by chapter.
 - Night filters with 0–100 % strength, and translucent reader bars (or opaque, from Settings).
-- One Library tab with Books and Manhwa/Manga sections and a quick filter.
+- One Library tab with Books and Manhwa/Manga sections and a quick filter. Series you read through Suwayomi show up on their own, with the latest chapter and progress.
 - Back and Forward through views and reading (`Alt + ←` / `Alt + →`, or the mouse side buttons).
 - Keyboard shortcuts for all of the above: `?` opens the help, where you can change them (also from Settings).
 
