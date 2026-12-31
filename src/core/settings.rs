@@ -53,6 +53,8 @@ pub struct PagedPrefs {
     /// Derecha a izquierda (manga).
     pub rtl: bool,
     pub double: bool,
+    /// En doble página, la portada también va en pareja (corre los pliegos).
+    pub shift: bool,
     pub fit: PageFit,
 }
 
@@ -61,6 +63,7 @@ impl Default for PagedPrefs {
         Self {
             rtl: true,
             double: false,
+            shift: false,
             fit: PageFit::Height,
         }
     }

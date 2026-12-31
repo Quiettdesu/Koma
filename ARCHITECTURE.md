@@ -285,7 +285,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   "reader_scroll_step": 0.85,
   "reader_wheel_step": 0.15,
   "paged_series": {
-    "local:/ruta/a/la/serie": { "rtl": true, "double": false, "fit": "height" }
+    "local:/ruta/a/la/serie": { "rtl": true, "double": false, "fit": "height", "shift": false }
   }
 }
 ```
@@ -494,8 +494,15 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   `F` alterna pantalla completa (`ViewportCommand::Fullscreen`); `Esc` sale de
   pantalla completa; sin pantalla completa, guarda y vuelve a Biblioteca (local)
   o a Explorar (remoto).
-- Progreso local: al cambiar la página visible se actualiza el ítem en memoria
-  y se programa el guardado a 600 ms; al volver o cerrar la aplicación se guarda
+- Controles: flotan sobre la página (`options::Controls`), así mostrarlos no
+  mueve el texto. Se ven 3 s al abrir, con el mouse cerca del borde superior o
+  inferior, con un menú abierto o fijados con `H`. Abajo hay una barra para
+  saltar de página (en EPUB no).
+- Posición exacta: además de la página se guarda qué milésima de ella quedó
+  arriba (`chapter_permille` local, `permille` remoto). Al reabrir se vuelve a
+  ese punto cuando la página terminó de cargar, salvo que ya te hayas movido.
+- Progreso local: al cambiar la posición se actualiza el ítem en memoria
+  y se programa el guardado a 600 ms (sin postergarlo mientras seguís leyendo); al volver o cerrar la aplicación se guarda
   de inmediato. La primera lectura también reporta progreso para registrar el
   historial.
 
@@ -525,7 +532,9 @@ local o remota. Se muestra un pliego por pantalla, sin zoom.
   mitad de la pantalla siguen la dirección. `J`/`↓`/`Espacio`/`AvPág` siempre
   avanzan y `K`/`↑`/`RePág` siempre retroceden. `Inicio`/`Fin` van a la primera
   y última página del capítulo.
-- **Doble página:** la portada y las páginas apaisadas van solas.
+- **Doble página:** la portada y las páginas apaisadas van solas. `O` (o el
+  botón «Portada sola») pone la portada en pareja para corregir el emparejado;
+  se recuerda por serie.
 - **Ajuste:** a lo alto (nunca desborda a lo ancho) o a lo ancho; en este caso
   la rueda y las teclas de avance desplazan la página y pasan al llegar al borde.
 - Al pasar el final del capítulo se abre el siguiente; al retroceder desde la

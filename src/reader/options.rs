@@ -1,4 +1,4 @@
-//! Avance automático y menú «Vista», comunes al lector de páginas y al de libros.
+//! Avance automático, menú «Vista» y controles escondidos, comunes al lector de páginas y al de libros.
 
 use eframe::egui::{
     self, Context, RichText, Ui,
@@ -7,7 +7,9 @@ use eframe::egui::{
 
 use crate::core::settings::{AUTO_SECONDS, Language, PageFilter};
 use crate::ui::Palette;
-use crate::ui::widgets::{compact_button, segmented_tab, segmented_track, stepper};
+use crate::ui::widgets::{
+    compact_button, paint_bar_edges, segmented_tab, segmented_track, stepper,
+};
 
 /// Lugar donde espera el avance automático: capítulo y página.
 type Place = (usize, usize);
@@ -139,8 +141,10 @@ fn shortcuts(ui: &mut Ui, lang: Language, palette: &Palette, is_book: bool) {
             lang.pick("Cambiar filtro nocturno", "Change night filter"),
         ),
         ("M", lang.pick("Continuo o paginado", "Continuous or paged")),
+        ("O", lang.pick("Correr doble página", "Shift double page")),
     ];
     let common = [
+        ("H", lang.pick("Fijar controles", "Keep controls visible")),
         ("A", lang.pick("Avance automático", "Automatic scrolling")),
         (", .", lang.pick("Más lento, más rápido", "Slower, faster")),
         ("J K", lang.pick("Bajar, subir", "Down, up")),
@@ -181,4 +185,122 @@ fn shortcuts(ui: &mut Ui, lang: Language, palette: &Palette, is_book: bool) {
                 ui.end_row();
             }
         });
+}
+
+/// Segundos que los controles se ven al abrir, para saber que están.
+const INTRO_SECONDS: f64 = 3.0;
+/// Franjas de los bordes que los muestran; la de arriba cubre la barra entera.
+const TOP_ZONE: f32 = 100.0;
+const BOTTOM_ZONE: f32 = 64.0;
+
+/// Controles del lector: escondidos mientras se lee.
+#[derive(Debug, Default)]
+pub struct Controls {
+    /// Fijados con `H`.
+    pinned: bool,
+    intro_until: Option<f64>,
+}
+
+impl Controls {
+    /// Si hay que dibujarlos: mouse en un borde, `H`, un menú abierto o `hold`.
+    pub fn update(&mut self, ctx: &Context, hold: bool) -> bool {
+        let now = ctx.input(|input| input.time);
+        let mut until = *self.intro_until.get_or_insert(now + INTRO_SECONDS);
+        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+            self.pinned = !self.pinned;
+            until = now;
+            self.intro_until = Some(now);
+        }
+        let screen = ctx.content_rect();
+        let near = ctx
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|pointer| {
+                pointer.y < screen.top() + TOP_ZONE || pointer.y > screen.bottom() - BOTTOM_ZONE
+            });
+        if now < until {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
+        }
+        self.pinned || near || hold || now < until || egui::Popup::is_any_open(ctx)
+    }
+}
+
+/// Barra flotante sobre la página: aparecer no la mueve.
+pub fn overlay(
+    ctx: &Context,
+    id: &str,
+    bottom: bool,
+    palette: &Palette,
+    add: impl FnOnce(&mut Ui),
+) {
+    let align = if bottom {
+        egui::Align2::LEFT_BOTTOM
+    } else {
+        egui::Align2::LEFT_TOP
+    };
+    let width = ctx.content_rect().width();
+    let area = egui::Area::new(egui::Id::unique(id))
+        .order(egui::Order::Foreground)
+        .anchor(align, egui::Vec2::ZERO)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(palette.bar_bg())
+                .inner_margin(egui::Margin::symmetric(16, 8))
+                .show(ui, |ui| {
+                    ui.set_width(width - 32.0);
+                    add(ui);
+                });
+        });
+    paint_bar_edges(
+        &ctx.layer_painter(area.response.layer_id),
+        area.response.rect,
+        palette,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn controls_hide_while_reading_and_come_back_at_the_edges_or_with_h() {
+        let ctx = Context::default();
+        let mut controls = Controls::default();
+        let mut time = 0.0;
+        let mut at = |events: Vec<egui::Event>, after: f64| {
+            time += after;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(900.0, 700.0),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut visible = false;
+            let mut output = ctx.run_ui(input, |ui| visible = controls.update(ui.ctx(), false));
+            output.textures_delta.clear();
+            visible
+        };
+        let pointer = |y| vec![egui::Event::PointerMoved(egui::pos2(400.0, y))];
+        let h = || {
+            vec![egui::Event::Key {
+                key: egui::Key::H,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }]
+        };
+
+        assert!(at(Vec::new(), 0.1), "se presentan al abrir");
+        assert!(!at(pointer(350.0), INTRO_SECONDS), "después se esconden");
+        assert!(at(pointer(20.0), 0.1));
+        assert!(at(pointer(680.0), 0.1));
+        assert!(!at(pointer(350.0), 0.1));
+        assert!(at(h(), 0.1));
+        assert!(at(Vec::new(), 10.0), "quedan fijos");
+        assert!(!at(h(), 0.1));
+    }
 }

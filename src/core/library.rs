@@ -694,6 +694,7 @@ mod tests {
                     last_page: 99,
                     total_pages: 0,
                     updated_at: DateTime::from_timestamp(10, 0).unwrap(),
+                    permille: 0,
                 },
                 RemoteProgress {
                     server: "http://127.0.0.1:4567".into(),
@@ -703,6 +704,7 @@ mod tests {
                     last_page: 2,
                     total_pages: 8,
                     updated_at: DateTime::from_timestamp(20, 0).unwrap(),
+                    permille: 0,
                 },
             ],
         };
@@ -725,6 +727,7 @@ mod tests {
                 last_page: 50,
                 total_pages: 0,
                 updated_at: DateTime::from_timestamp(1, 0).unwrap(),
+                permille: 0,
             }],
         };
         normalize_loaded_library(&mut single);

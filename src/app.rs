@@ -1701,6 +1701,7 @@ impl KomaApp {
             Some(Arc::clone(&self.page_disk_cache)),
         ) {
             Ok(mut reader) => {
+                reader.restore_offset(saved.as_ref().map_or(0, |progress| progress.permille));
                 let key = remote_mode_key(&session);
                 reader.set_paged(self.paged_prefs(&key));
                 reader.set_crop(self.settings.cropped_series.contains(&key));
@@ -1739,7 +1740,7 @@ impl KomaApp {
                 return false;
             };
             let title = format!("{} — {}", remote.manga_title, progress.chapter_name);
-            return self.library.set_remote_progress(
+            let turned = self.library.set_remote_progress(
                 &remote.server,
                 chapter_id,
                 remote.manga_id,
@@ -1747,6 +1748,10 @@ impl KomaApp {
                 progress.page,
                 progress.total_pages,
             );
+            return self
+                .library
+                .set_remote_permille(&remote.server, chapter_id, progress.permille)
+                || turned;
         }
         let Some(item_id) = self
             .reader
@@ -1763,7 +1768,8 @@ impl KomaApp {
         {
             // Al encadenar capítulos, el que se está leyendo pasa al historial.
             let touched = item.touch_history();
-            return item.set_progress(progress.page, progress.total_pages) || touched;
+            return item.set_book_progress(progress.page, progress.total_pages, progress.permille)
+                || touched;
         }
         false
     }
@@ -1812,7 +1818,10 @@ impl KomaApp {
         }
         if progress_changed {
             self.library_dirty = true;
-            self.save_due = Some(Instant::now() + SAVE_DEBOUNCE);
+            // Sin correr el plazo: un scroll continuo no puede postergar el
+            // guardado para siempre.
+            self.save_due
+                .get_or_insert_with(|| Instant::now() + SAVE_DEBOUNCE);
             ctx.request_repaint_after(SAVE_DEBOUNCE);
         }
 

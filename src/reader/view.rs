@@ -22,7 +22,7 @@ use crate::core::settings::{
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
-use crate::reader::options::{AutoScroll, view_menu};
+use crate::reader::options::{AutoScroll, Controls, overlay, view_menu};
 use crate::reader::page_image::{FULL_PAGE, PageImage};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
 use crate::repos::suwayomi::{SuwayomiClient, get_absolute_bytes, image_client};
@@ -31,7 +31,7 @@ use crate::ui::theme::{
     READER_BG, READER_ERROR_PLACEHOLDER, READER_MUTED, READER_PAGE_PLACEHOLDER, READER_RULE,
     READER_TEXT,
 };
-use crate::ui::widgets::{compact_button, paint_bar_edges, secondary_button};
+use crate::ui::widgets::{compact_button, secondary_button};
 
 mod paged;
 
@@ -94,6 +94,8 @@ pub struct ReaderProgress {
     /// Página actual 0-based dentro del capítulo.
     pub page: u32,
     pub total_pages: u32,
+    /// Milésimas de la página que quedaron arriba del borde (solo cascada).
+    pub permille: u16,
 }
 
 /// Lo que el lector comunica a la aplicación tras dibujar un frame.
@@ -640,6 +642,49 @@ fn decode_remote_page(bytes: &[u8]) -> Result<(RgbaImage, (u32, u32)), String> {
     Ok((image, dimensions))
 }
 
+/// Rueda, tecla o botón del mouse en este frame.
+fn user_moved(ctx: &Context) -> bool {
+    ctx.input(|input| {
+        input.pointer.any_down()
+            || input.events.iter().any(|event| {
+                matches!(
+                    event,
+                    egui::Event::MouseWheel { .. } | egui::Event::Key { pressed: true, .. }
+                )
+            })
+    })
+}
+
+/// Barra para saltar dentro del capítulo. Devuelve la página pedida (0-based).
+fn progress_bar(
+    ui: &mut Ui,
+    progress: &ReaderProgress,
+    rtl: bool,
+    palette: &Palette,
+) -> Option<usize> {
+    let total = progress.total_pages.max(1);
+    let mut number = progress.page + 1;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("{number} / {total}"))
+                .monospace()
+                .size(12.5)
+                .color(palette.text),
+        );
+        ui.spacing_mut().slider_width = (ui.available_width() - 8.0).max(80.0);
+        // En manga la primera página queda a la derecha.
+        let range = if rtl { total..=1 } else { 1..=total };
+        ui.add(
+            egui::Slider::new(&mut number, range)
+                .show_value(false)
+                .trailing_fill(!rtl),
+        )
+    })
+    .inner
+    .changed()
+    .then(|| number.saturating_sub(1) as usize)
+}
+
 /// Estado completo de una sesión de lectura.
 pub struct ReaderState {
     /// Un capítulo remoto abierto con «Continuar» vuelve a Biblioteca.
@@ -656,6 +701,7 @@ pub struct ReaderState {
     layout: ReaderLayout,
     cache: PageCache,
     failed_pages: HashMap<usize, String>,
+    controls: Controls,
     /// Filtro nocturno y ritmo del avance automático; la app los guarda.
     pub view: ReaderView,
     auto: AutoScroll,
@@ -683,7 +729,12 @@ pub struct ReaderState {
     current_chapter_pos: usize,
     current_page: usize,
     current_item: Option<usize>,
-    last_reported: Option<(usize, usize, usize)>,
+    last_reported: Option<(usize, usize, usize, u16)>,
+    /// Altura dentro de la página actual, en milésimas.
+    permille: u16,
+    /// Altura guardada a la que hay que volver; dura hasta que la página carga
+    /// (antes su alto es provisorio) o el usuario mueve algo.
+    restoring: Option<f32>,
     pending_scroll: Option<f32>,
     pending_jump_chapter: Option<usize>,
     pending_initial_scroll: Option<(usize, usize)>,
@@ -752,6 +803,7 @@ impl ReaderState {
             layout: ReaderLayout::default(),
             cache: PageCache::default(),
             failed_pages,
+            controls: Controls::default(),
             view: ReaderView::default(),
             auto: AutoScroll::default(),
             crop: false,
@@ -766,6 +818,8 @@ impl ReaderState {
             wheel_in_lines: false,
             key_scroll: 0.0,
             paged: None,
+            permille: 0,
+            restoring: None,
             current_chapter_pos: 0,
             current_page,
             current_item: None,
@@ -782,7 +836,15 @@ impl ReaderState {
             back_requested: false,
         };
         reader.rebuild_items();
+        reader.restore_offset(item.chapter_permille);
         reader
+    }
+
+    /// Vuelve a la altura guardada dentro de la página inicial. Debe llamarse
+    /// antes del primer frame.
+    pub fn restore_offset(&mut self, permille: u16) {
+        self.permille = permille.min(1000);
+        self.restoring = (permille > 0).then(|| f32::from(self.permille) / 1000.0);
     }
 
     /// Abre un capítulo remoto de Suwayomi con lectura continua entre capítulos.
@@ -892,6 +954,7 @@ impl ReaderState {
             layout: ReaderLayout::default(),
             cache: PageCache::default(),
             failed_pages: HashMap::new(),
+            controls: Controls::default(),
             view: ReaderView::default(),
             auto: AutoScroll::default(),
             crop: false,
@@ -911,6 +974,8 @@ impl ReaderState {
             wheel_in_lines: false,
             key_scroll: 0.0,
             paged: None,
+            permille: 0,
+            restoring: None,
             current_chapter_pos: start_pos,
             current_page,
             current_item: None,
@@ -984,6 +1049,7 @@ impl ReaderState {
             chapter_name,
             page: self.current_page.min(total - 1) as u32,
             total_pages: total as u32,
+            permille: self.permille,
         }
     }
 
@@ -1246,13 +1312,21 @@ impl ReaderState {
         let chapter_pending = self.chapter_pending(active_chapter);
 
         let default_zoom = zoom_percent(DEFAULT_READER_ZOOM);
-        let bar = egui::Panel::top("koma_reader_top_bar")
-            .frame(
-                egui::Frame::new()
-                    .fill(palette.bar_bg())
-                    .inner_margin(egui::Margin::symmetric(16, 8)),
-            )
+        // La página ocupa toda la ventana; los controles flotan encima.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(READER_BG))
             .show(ui, |ui| {
+                // Sin sombras en los bordes: se ve la página y nada más.
+                ui.spacing_mut().scroll.fade.strength = 0.0;
+                if self.paged.is_some() {
+                    self.show_paged(ui, &ctx, lang, &mut outcome);
+                } else {
+                    self.show_pages(ui, &ctx, lang, &mut outcome);
+                }
+            });
+
+        if self.controls.update(&ctx, self.typing_page) {
+            overlay(&ctx, "koma_reader_top_bar", false, palette, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.horizontal(|ui| {
                     let back_label = if self.is_remote() && !self.returns_to_library {
@@ -1451,7 +1525,15 @@ impl ReaderState {
                     });
                 });
             });
-        paint_bar_edges(ui.painter(), bar.response.rect, palette);
+            overlay(&ctx, "koma_reader_progress_bar", true, palette, |ui| {
+                let rtl = self.paged.as_ref().is_some_and(|state| state.prefs.rtl);
+                if let Some(page) = progress_bar(ui, &progress, rtl, palette) {
+                    page_request = Some(page);
+                }
+            });
+        } else {
+            self.typing_page = false;
+        }
 
         if crop != self.crop {
             self.set_crop(crop);
@@ -1476,16 +1558,6 @@ impl ReaderState {
         if let Some(target_chapter) = jump_request {
             self.request_jump(target_chapter, &ctx);
         }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(READER_BG))
-            .show(ui, |ui| {
-                if self.paged.is_some() {
-                    self.show_paged(ui, &ctx, lang, &mut outcome);
-                } else {
-                    self.show_pages(ui, &ctx, lang, &mut outcome);
-                }
-            });
 
         if self.is_remote() && self.any_chapter_pending() {
             ctx.request_repaint_after(Duration::from_millis(350));
@@ -1724,6 +1796,17 @@ impl ReaderState {
         }
         if pressed(egui::Key::M) {
             let mode = self.paged.is_none().then(PagedPrefs::default);
+            self.set_paged(mode);
+            outcome.paged_changed = Some(mode);
+        }
+        if pressed(egui::Key::O)
+            && let Some(prefs) = self.paged.as_ref().map(|state| state.prefs)
+            && prefs.double
+        {
+            let mode = Some(PagedPrefs {
+                shift: !prefs.shift,
+                ..prefs
+            });
             self.set_paged(mode);
             outcome.paged_changed = Some(mode);
         }
@@ -2093,6 +2176,15 @@ impl ReaderState {
             self.zoom_anchor = None;
         }
 
+        if self.restoring.is_some() && (self.auto.on || user_moved(ctx)) {
+            self.restoring = None;
+        }
+        let restore = self.restoring.and_then(|fraction| {
+            let (chapter_pos, page_index) = self.pending_initial_scroll?;
+            let item = self.page_item(chapter_pos, page_index)?;
+            Some(ContentAnchor { item, fraction })
+        });
+
         if !self.initialized {
             if let Some((chapter_pos, page_index)) = self.pending_initial_scroll {
                 if let Some(item_index) = self.page_item(chapter_pos, page_index) {
@@ -2102,6 +2194,10 @@ impl ReaderState {
                 }
             }
             self.initialized = true;
+        }
+        if let Some(anchor) = restore {
+            self.pending_scroll =
+                Some(self.offset_for_anchor(anchor, estimated_viewport_height, 0.0));
         }
 
         let mut scroll = egui::ScrollArea::vertical()
@@ -2242,7 +2338,7 @@ impl ReaderState {
             } else {
                 None
             };
-            let (anchor, viewport_y) = match initial_anchor {
+            let (anchor, viewport_y) = match restore.or(initial_anchor) {
                 Some(anchor) => (anchor, 0.0),
                 None => (
                     anchor.or(content_anchor).unwrap_or_else(|| {
@@ -2267,11 +2363,21 @@ impl ReaderState {
         // El layout quedó estable: el ancla de zoom y la restauración inicial ya
         // se aplicaron con el ancho real.
         self.zoom_anchor = None;
+        if let Some(anchor) = restore
+            && !self.pages_ready(anchor.item..=anchor.item)
+        {
+            // Todavía es un hueco: no pisar la posición guardada.
+            return;
+        }
+        self.restoring = None;
         self.pending_initial_scroll = None;
 
         let Some(item_index) = self.active_page_item(offset, max_offset) else {
             return;
         };
+        let height = self.layout.item_height(item_index).max(1.0);
+        let above = (offset - self.layout.item_top(item_index)) / height;
+        self.permille = (above.clamp(0.0, 1.0) * 1000.0).round() as u16;
         self.report_page(item_index, outcome);
     }
 
@@ -2296,7 +2402,7 @@ impl ReaderState {
         }
 
         let (_, _, chapter_total) = self.chapter_meta(chapter_pos);
-        let report_key = (chapter_pos, page_index, chapter_total);
+        let report_key = (chapter_pos, page_index, chapter_total, self.permille);
         if self.last_reported != Some(report_key) {
             self.last_reported = Some(report_key);
             let (chapter_id, chapter_name, total) = self.chapter_meta(chapter_pos);
@@ -2306,6 +2412,7 @@ impl ReaderState {
                 chapter_name,
                 page: page_index as u32,
                 total_pages: total.max(1) as u32,
+                permille: self.permille,
             });
         }
 
@@ -2823,6 +2930,32 @@ mod tests {
         assert_eq!(reader.current_page(), 5);
         press(&ctx, &mut reader, key_event(Key::Home));
         assert!(reader.last_offset.abs() < 2.0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cascade_reopens_at_the_same_height_inside_the_page() {
+        let dir = temp_dir("exact-place");
+        write_pages(&dir, 4, 60, 600);
+        let ctx = Context::default();
+        let mut item = item_for(&dir, 0, 4);
+        let mut reader = ReaderState::open(&ctx, &item).unwrap();
+        settle(&ctx, &mut reader);
+        for _ in 0..6 {
+            press(&ctx, &mut reader, key_event(Key::PageDown));
+        }
+        settle(&ctx, &mut reader);
+        let left = reader.last_offset;
+        let saved = reader.current_progress();
+        assert!(saved.permille > 0, "quedó a mitad de página");
+
+        item.set_book_progress(saved.page, saved.total_pages, saved.permille);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item).unwrap();
+        settle(&ctx, &mut reader);
+        let page_height = reader.layout.item_height(saved.page as usize);
+        assert!((reader.last_offset - left).abs() <= page_height / 1000.0 + 1.0);
+        assert_eq!(reader.current_progress().permille, saved.permille);
         fs::remove_dir_all(&dir).unwrap();
     }
 

@@ -45,7 +45,8 @@ pub struct LibraryItem {
     pub opened_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
-    /// Solo en EPUB, donde `last_page` es el capítulo: milésimas ya leídas de él.
+    /// Milésimas ya leídas dentro de `last_page`: del capítulo en un EPUB y,
+    /// en lectura en cascada, de la página que está en el borde de arriba.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub chapter_permille: u16,
 }
@@ -74,7 +75,7 @@ impl LibraryItem {
         changed
     }
 
-    /// Progreso de un EPUB: capítulo y milésimas leídas dentro de él.
+    /// Posición exacta: página (o capítulo de EPUB) y milésimas dentro de ella.
     pub fn set_book_progress(&mut self, chapter: u32, chapters: u32, permille: u16) -> bool {
         let permille = permille.min(1000);
         let moved = self.set_progress(chapter, chapters);
@@ -150,6 +151,9 @@ pub struct RemoteProgress {
     #[serde(default = "default_total_pages")]
     pub total_pages: u32,
     pub updated_at: DateTime<Utc>,
+    /// Milésimas de `last_page` ya pasadas en lectura en cascada.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub permille: u16,
 }
 
 /// Serie remota marcada como «Para leer» (bookmark local, no toca el servidor).
@@ -534,8 +538,27 @@ impl LibraryData {
             last_page: page,
             total_pages: total,
             updated_at: Utc::now(),
+            permille: 0,
         });
         true
+    }
+
+    /// Altura dentro de la página de un capítulo remoto ya registrado.
+    pub fn set_remote_permille(&mut self, server: &str, chapter_id: i64, permille: u16) -> bool {
+        let permille = permille.min(1000);
+        let Some(progress) = self
+            .remote_progress
+            .iter_mut()
+            .find(|progress| progress.server == server && progress.chapter_id == chapter_id)
+        else {
+            return false;
+        };
+        let changed = progress.permille != permille;
+        if changed {
+            progress.permille = permille;
+            progress.updated_at = Utc::now();
+        }
+        changed
     }
 }
 

@@ -44,12 +44,13 @@ pub(super) struct PagedKeys {
 }
 
 /// `(primera, cantidad)` del pliego que contiene `page`. `aspects` es alto/ancho
-/// de cada página. En doble página, la portada y las apaisadas van solas.
-fn spread_at(page: usize, aspects: &[f32], double: bool) -> (usize, usize) {
+/// de cada página. En doble página las apaisadas van solas, y la portada
+/// también salvo que se corran las parejas (`shift`).
+fn spread_at(page: usize, aspects: &[f32], double: bool, shift: bool) -> (usize, usize) {
     let mut first = 0;
     loop {
         let pair = double
-            && first > 0
+            && (shift || first > 0)
             && first + 1 < aspects.len()
             && aspects[first] >= 1.0
             && aspects[first + 1] >= 1.0;
@@ -82,6 +83,7 @@ impl ReaderState {
                 self.key_scroll = 0.0;
                 self.zoom_anchor = None;
                 self.pending_scroll = None;
+                self.restoring = None;
             }
             (None, Some(_)) => {
                 self.paged = None;
@@ -111,13 +113,13 @@ impl ReaderState {
         let Some(state) = &self.paged else {
             return;
         };
-        let double = state.prefs.double;
+        let (double, shift) = (state.prefs.double, state.prefs.shift);
         if self.pending_jump_chapter.is_some() {
             return;
         }
         let chapter = self.current_chapter_pos;
         let aspects = self.chapter_aspects(chapter);
-        let (first, count) = spread_at(self.current_page, &aspects, double);
+        let (first, count) = spread_at(self.current_page, &aspects, double, shift);
         let target = if forward {
             (first + count < aspects.len()).then_some(first + count)
         } else {
@@ -181,10 +183,19 @@ impl ReaderState {
     /// La rueda desplaza la página y, ya en el borde, pasa de pliego.
     pub(super) fn paged_wheel(&mut self, ctx: &Context) {
         let area = self.last_viewport_rect;
+        // La rueda sobre los controles o un menú no pasa de página.
+        let off_page = ctx
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|p| {
+                !area.contains(p)
+                    || ctx
+                        .layer_id_at(p)
+                        .is_some_and(|layer| layer.order >= egui::Order::Foreground)
+            });
+        if off_page {
+            return;
+        }
         let events: Vec<(egui::MouseWheelUnit, f32)> = ctx.input(|input| {
-            if !input.pointer.hover_pos().is_none_or(|p| area.contains(p)) {
-                return Vec::new();
-            }
             input
                 .events
                 .iter()
@@ -278,7 +289,7 @@ impl ReaderState {
             return;
         }
         let page = self.current_page.min(aspects.len() - 1);
-        let (first, count) = spread_at(page, &aspects, prefs.double);
+        let (first, count) = spread_at(page, &aspects, prefs.double, prefs.shift);
         let Some(first_item) = self.page_item(chapter, first) else {
             return;
         };
@@ -362,6 +373,8 @@ impl ReaderState {
         if first + count + PREFETCH_AFTER >= aspects.len() && chapter + 1 < self.chapter_count() {
             self.prefetch_chapter(chapter + 1, ctx);
         }
+        // Paginado no guarda altura dentro de la página.
+        self.permille = 0;
         // La última visible cuenta como leída, pero la posición es la primera:
         // así no se saltea ninguna si la segunda resulta apaisada al cargar.
         self.report_page(last_item, outcome);
@@ -436,6 +449,23 @@ impl ReaderState {
                 ..prefs
             }));
         }
+        if prefs.double {
+            let cover = if prefs.shift {
+                lang.pick("Portada en pareja", "Cover paired")
+            } else {
+                lang.pick("Portada sola", "Cover alone")
+            };
+            if button(
+                ui,
+                cover,
+                lang.pick("Correr las parejas (O)", "Shift the page pairs (O)"),
+            ) {
+                request = Some(Some(PagedPrefs {
+                    shift: !prefs.shift,
+                    ..prefs
+                }));
+            }
+        }
         let (fit, other) = match prefs.fit {
             PageFit::Height => (lang.pick("Ajustar: alto", "Fit: height"), PageFit::Width),
             PageFit::Width => (lang.pick("Ajustar: ancho", "Fit: width"), PageFit::Height),
@@ -457,12 +487,17 @@ mod tests {
     #[test]
     fn double_page_keeps_cover_and_wide_pages_alone() {
         let aspects = [1.4, 1.4, 1.4, 0.7, 1.4, 1.4, 1.4];
-        let spreads: Vec<_> = (0..7).map(|p| spread_at(p, &aspects, true)).collect();
+        let spreads: Vec<_> = (0..7)
+            .map(|p| spread_at(p, &aspects, true, false))
+            .collect();
         assert_eq!(
             spreads,
             [(0, 1), (1, 2), (1, 2), (3, 1), (4, 2), (4, 2), (6, 1)]
         );
-        assert_eq!(spread_at(2, &aspects, false), (2, 1));
+        assert_eq!(spread_at(2, &aspects, false, false), (2, 1));
+        // Corridas una página: la portada entra en pareja.
+        assert_eq!(spread_at(1, &aspects, true, true), (0, 2));
+        assert_eq!(spread_at(4, &aspects, true, true), (4, 2));
     }
 
     #[test]
