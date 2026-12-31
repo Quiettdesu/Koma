@@ -143,6 +143,7 @@ src/
 - The UI thread never waits for the network or slow disk work; that runs on other threads.
 - Before a change: `cargo fmt --check && cargo clippy --all-targets && cargo test`.
 - Code comments, commit messages and [ARCHITECTURE.md](ARCHITECTURE.md) are in Spanish.
+- How to take part: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 
 ## License
 
@@ -301,7 +302,7 @@ src/
 cargo fmt --check && cargo clippy --all-targets && cargo test
 ```
 
-El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
+El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md). Cómo colaborar: [CONTRIBUTING.md](CONTRIBUTING.md#cómo-colaborar). Problemas de seguridad: [SECURITY.md](SECURITY.md#seguridad).
 
 ## Licencia
 
