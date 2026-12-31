@@ -35,6 +35,8 @@ use crate::reader::book::BookReader;
 use crate::reader::cache::{
     COVER_DISK_CACHE_BYTES, COVER_DISK_ENTRY_BYTES, CoverCache, CoverState, DEFAULT_COVER_CAPACITY,
 };
+use crate::reader::help::Help;
+use crate::reader::keys::Keys;
 use crate::reader::view::{
     LocalOpening, PAGE_DISK_CACHE_BYTES, PAGE_DISK_ENTRY_BYTES, ReaderProgress, ReaderState,
 };
@@ -201,6 +203,7 @@ pub struct KomaApp {
     /// Libro EPUB abierto; excluye a `reader`.
     book: Option<BookReader>,
     reader_remote: Option<RemoteSession>,
+    help: Help,
     /// El capítulo remoto abierto se pidió desde Biblioteca.
     reader_from_library: bool,
     /// Ítem local que se está abriendo en segundo plano.
@@ -303,6 +306,7 @@ impl KomaApp {
             library_tab: LibraryTab::Library,
             reader: None,
             reader_remote: None,
+            help: Help::default(),
             book: None,
             reader_from_library: false,
             opening: None,
@@ -776,8 +780,8 @@ impl KomaApp {
                                     if ui
                                         .add(slider)
                                         .on_hover_text(lang.pick(
-                                            "Cuánto avanzan J/K y las flechas.",
-                                            "How far J/K and the arrows move.",
+                                            "Cuánto avanzan las teclas de bajar y subir.",
+                                            "How far the down and up keys move.",
                                         ))
                                         .changed()
                                     {
@@ -810,6 +814,23 @@ impl KomaApp {
                                     ui.end_row();
                                 }
                             });
+                    });
+
+                    settings_card(ui, &palette, |ui| {
+                        ui.label(
+                            RichText::new(lang.pick("Atajos de teclado", "Keyboard shortcuts"))
+                                .font(bold_font(14.0))
+                                .color(palette.text),
+                        );
+                        if ui
+                            .add(secondary_button(
+                                lang.pick("Ver y cambiar atajos", "View and change shortcuts"),
+                                &palette,
+                            ))
+                            .clicked()
+                        {
+                            self.help.open = true;
+                        }
                     });
 
                     settings_card(ui, &palette, |ui| {
@@ -1865,6 +1886,7 @@ impl KomaApp {
             self.settings.reader_wheel_step,
         );
         reader.view = self.settings.reader_view;
+        reader.keys = Keys::from_settings(&self.settings.shortcuts);
         let outcome = reader.show(ui, lang, &palette);
         self.settings.reader_view = reader.view;
         if let Some(zoom) = outcome.zoom_changed {
@@ -1931,6 +1953,7 @@ impl KomaApp {
         );
         let style = &mut self.settings.book_style;
         book.view = self.settings.reader_view;
+        book.keys = Keys::from_settings(&self.settings.shortcuts);
         let outcome = book.show(ui, style, steps, back_label, lang, &self.palette);
         self.settings.reader_view = book.view;
         let mut items = self.library.items.iter_mut();
@@ -1988,6 +2011,8 @@ impl KomaApp {
 impl eframe::App for KomaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let reading = self.reader.is_some() || self.book.is_some();
+        let help_keys = self.help.take_keys(&ctx, reading);
         self.suwayomi.poll(&ctx);
         self.image_cache.poll(&ctx);
         // Con un lector abierto no se cambia de libro por soltar algo encima.
@@ -2049,6 +2074,18 @@ impl eframe::App for KomaApp {
                 });
         }
 
+        let mut keys = Keys::from_settings(&self.settings.shortcuts);
+        let before = keys;
+        self.help.show(
+            &ctx,
+            &help_keys,
+            &mut keys,
+            self.settings.language,
+            &self.palette,
+        );
+        if keys != before {
+            self.settings.shortcuts = keys.to_settings();
+        }
         self.drain_suwayomi_notice();
         self.sync_settings(&ctx);
         self.poll_library_save(&ctx);

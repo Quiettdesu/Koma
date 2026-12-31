@@ -469,7 +469,13 @@ impl ReaderState {
             if button(
                 ui,
                 cover,
-                lang.pick("Correr las parejas (O)", "Shift the page pairs (O)"),
+                &format!(
+                    "{} ({})",
+                    lang.pick("Correr las parejas", "Shift the page pairs"),
+                    self.keys
+                        .get(crate::reader::keys::Action::Shift)
+                        .symbol_or_name()
+                ),
             ) {
                 request = Some(Some(PagedPrefs {
                     shift: !prefs.shift,

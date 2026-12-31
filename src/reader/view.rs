@@ -22,6 +22,7 @@ use crate::core::settings::{
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
+use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::page_image::{FULL_PAGE, PageImage};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
@@ -704,6 +705,7 @@ pub struct ReaderState {
     controls: Controls,
     /// Filtro nocturno y ritmo del avance automático; la app los guarda.
     pub view: ReaderView,
+    pub keys: Keys,
     auto: AutoScroll,
     /// Muestra las páginas sin sus bordes lisos.
     crop: bool,
@@ -805,6 +807,7 @@ impl ReaderState {
             failed_pages,
             controls: Controls::default(),
             view: ReaderView::default(),
+            keys: Keys::default(),
             auto: AutoScroll::default(),
             crop: false,
             crops: HashMap::new(),
@@ -956,6 +959,7 @@ impl ReaderState {
             failed_pages: HashMap::new(),
             controls: Controls::default(),
             view: ReaderView::default(),
+            keys: Keys::default(),
             auto: AutoScroll::default(),
             crop: false,
             crops: HashMap::new(),
@@ -1325,7 +1329,7 @@ impl ReaderState {
                 }
             });
 
-        if self.controls.update(&ctx, self.typing_page) {
+        if self.controls.update(&ctx, &self.keys, self.typing_page) {
             overlay(&ctx, "koma_reader_top_bar", false, palette, |ui| {
                 ui.spacing_mut().item_spacing.y = 8.0;
                 ui.horizontal(|ui| {
@@ -1768,39 +1772,47 @@ impl ReaderState {
                     pressed(
                         none,
                         &[
-                            egui::Key::J,
+                            self.keys.get(Action::Down),
                             egui::Key::ArrowDown,
                             egui::Key::PageDown,
                             egui::Key::Space,
                         ],
                     ),
-                    pressed(none, &[egui::Key::K, egui::Key::ArrowUp, egui::Key::PageUp])
-                        | shift_space,
+                    pressed(
+                        none,
+                        &[
+                            self.keys.get(Action::Up),
+                            egui::Key::ArrowUp,
+                            egui::Key::PageUp,
+                        ],
+                    ) | shift_space,
                     pressed(none, &[egui::Key::Home]),
                     pressed(none, &[egui::Key::End]),
                     pressed(none, &[egui::Key::ArrowLeft]),
                     pressed(none, &[egui::Key::ArrowRight]),
-                    pressed(none, &[egui::Key::F]),
+                    pressed(none, &[self.keys.get(Action::Fullscreen)]),
                     // Con un menú abierto, Escape solo lo cierra.
                     !menu_open && pressed(none, &[egui::Key::Escape]),
                 )
             });
 
-        self.auto.handle_keys(ctx, &mut self.view.auto_seconds);
-        let pressed = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-        if pressed(egui::Key::C) {
+        let keys = self.keys;
+        self.auto
+            .handle_keys(ctx, &keys, &mut self.view.auto_seconds);
+        let pressed = |action| keys.pressed(ctx, action);
+        if pressed(Action::Crop) {
             self.set_crop(!self.crop);
             outcome.crop_changed = Some(self.crop);
         }
-        if pressed(egui::Key::B) {
+        if pressed(Action::Filter) {
             self.view.filter = self.view.filter.next();
         }
-        if pressed(egui::Key::M) {
+        if pressed(Action::Paged) {
             let mode = self.paged.is_none().then(PagedPrefs::default);
             self.set_paged(mode);
             outcome.paged_changed = Some(mode);
         }
-        if pressed(egui::Key::O)
+        if pressed(Action::Shift)
             && let Some(prefs) = self.paged.as_ref().map(|state| state.prefs)
             && prefs.double
         {
@@ -1811,8 +1823,8 @@ impl ReaderState {
             self.set_paged(mode);
             outcome.paged_changed = Some(mode);
         }
-        let next_chapter = pressed(egui::Key::N);
-        let previous_chapter = pressed(egui::Key::P);
+        let next_chapter = pressed(Action::NextChapter);
+        let previous_chapter = pressed(Action::PreviousChapter);
 
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(self.fullscreen));
         if toggle_fullscreen {

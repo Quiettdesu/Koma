@@ -380,6 +380,8 @@ pub struct AppSettings {
     /// Letra e interlineado de los libros EPUB.
     pub book_style: BookStyle,
     pub reader_view: ReaderView,
+    /// Atajos del lector cambiados: acción → nombre de la tecla.
+    pub shortcuts: BTreeMap<String, String>,
     /// Series en las que se eligió lectura continua a mano (mismas claves).
     pub continuous_series: BTreeSet<String>,
     /// Series que se leen con los bordes recortados (claves de `paged_series`).
@@ -405,6 +407,7 @@ impl Default for AppSettings {
             library_sort: LibrarySort::Default,
             book_style: BookStyle::default(),
             reader_view: ReaderView::default(),
+            shortcuts: BTreeMap::new(),
             continuous_series: BTreeSet::new(),
             cropped_series: BTreeSet::new(),
         }
@@ -651,6 +654,7 @@ mod tests {
                 auto_seconds: 20.0,
                 ..ReaderView::default()
             },
+            shortcuts: BTreeMap::from([("down".into(), "S".into())]),
             continuous_series: BTreeSet::from(["local:/y".into()]),
             cropped_series: BTreeSet::from(["local:/x".into()]),
         };

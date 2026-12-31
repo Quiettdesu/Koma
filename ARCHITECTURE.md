@@ -102,6 +102,8 @@ src/
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
 │   ├── options.rs       Avance automático y menú «Vista»
+│   ├── keys.rs          Atajos que se pueden cambiar
+│   ├── help.rs          Ayuda de atajos (`?`), donde se cambian
 │   ├── page_image.rs    Página decodificada: bordes lisos e inversión
 │   ├── cache.rs         PageCache (tiles + evicción), CoverCache (LRU 2:3 con
 │   │                    respaldo opcional en disco)
@@ -325,6 +327,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `paged_series`: series que se leen en modo paginado. La clave es `local:<carpeta contenedora>` o
   `remote:<servidor>:<manga_id>`; el valor guarda dirección (`rtl`), doble
   página (`double`) y ajuste (`fit`: `height` | `width`).
+- `shortcuts`: atajos del lector cambiados (acción → nombre de tecla de egui,
+  p. ej. `"down": "S"`); los que no están usan el original. Flechas, AvPág,
+  RePág, Espacio, Inicio, Fin, Esc, zoom y `?` son fijos.
 - `continuous_series`: series en las que se eligió lectura continua a mano.
   Una serie que no está en ninguna de las dos abre paginada si es un manga
   local sin tiras largas, y continua en los demás casos.

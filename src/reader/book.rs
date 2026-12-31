@@ -18,6 +18,7 @@ use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Lang
 use crate::core::storage::path_from_storage;
 use crate::core::workers::BgPool;
 use crate::reader::epub::{Block, Chapter, EpubDoc, TextKind};
+use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::view::{truncate_chars, wheel_multiplier};
 use crate::ui::text::{bold_font, book_font};
@@ -114,6 +115,7 @@ pub struct BookReader {
     /// Segundos por pantalla del avance automático; la app los guarda.
     /// Opciones de vista comunes con el lector de páginas.
     pub view: ReaderView,
+    pub keys: Keys,
     /// Frames que lleva abierto el índice: al abrirse muestra el capítulo actual.
     toc_frames: u8,
     /// Descarta capítulos pedidos antes que el actual.
@@ -151,6 +153,7 @@ impl BookReader {
             auto: AutoScroll::default(),
             controls: Controls::default(),
             view: ReaderView::default(),
+            keys: Keys::default(),
             toc_frames: 0,
             generation: 0,
             pool,
@@ -302,7 +305,7 @@ impl BookReader {
                 ui.spacing_mut().scroll.fade.strength = 0.0;
                 self.show_chapter(ui, *style, steps.1, lang, &sheet)
             });
-        if self.controls.update(&ctx, false) {
+        if self.controls.update(&ctx, &self.keys, false) {
             self.show_bar(&ctx, style, back_label, lang, palette, &mut outcome);
         } else {
             // Sin barra no hay índice abierto que se quede con las teclas.
@@ -324,9 +327,11 @@ impl BookReader {
         if self.toc_frames > 0 {
             return;
         }
-        let pressed = |modifiers, keys: &[Key]| {
+        let keys = self.keys;
+        let pressed = |modifiers, wanted: &[Key]| {
             ctx.input_mut(|input| {
-                keys.iter()
+                wanted
+                    .iter()
                     .fold(false, |any, &key| input.consume_key(modifiers, key) | any)
             })
         };
@@ -343,22 +348,31 @@ impl BookReader {
             style.font_size = BookStyle::default().font_size;
         }
         let up = pressed(Modifiers::SHIFT, &[Key::Space])
-            | pressed(Modifiers::NONE, &[Key::K, Key::ArrowUp, Key::PageUp]);
+            | pressed(
+                Modifiers::NONE,
+                &[keys.get(Action::Up), Key::ArrowUp, Key::PageUp],
+            );
         let down = pressed(
             Modifiers::NONE,
-            &[Key::J, Key::ArrowDown, Key::PageDown, Key::Space],
+            &[
+                keys.get(Action::Down),
+                Key::ArrowDown,
+                Key::PageDown,
+                Key::Space,
+            ],
         );
         let home = pressed(Modifiers::NONE, &[Key::Home]);
         let end = pressed(Modifiers::NONE, &[Key::End]);
         let left = pressed(Modifiers::NONE, &[Key::ArrowLeft]);
         let right = pressed(Modifiers::NONE, &[Key::ArrowRight]);
-        let next = pressed(Modifiers::NONE, &[Key::N]);
-        let previous = pressed(Modifiers::NONE, &[Key::P]);
+        let next = pressed(Modifiers::NONE, &[keys.get(Action::NextChapter)]);
+        let previous = pressed(Modifiers::NONE, &[keys.get(Action::PreviousChapter)]);
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
-        if pressed(Modifiers::NONE, &[Key::F]) {
+        if pressed(Modifiers::NONE, &[keys.get(Action::Fullscreen)]) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
         }
-        self.auto.handle_keys(ctx, &mut self.view.auto_seconds);
+        self.auto
+            .handle_keys(ctx, &keys, &mut self.view.auto_seconds);
         // Con el menú abierto, Escape solo lo cierra.
         if !egui::Popup::is_any_open(ctx) && pressed(Modifiers::NONE, &[Key::Escape]) {
             if fullscreen {

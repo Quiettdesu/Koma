@@ -5,6 +5,8 @@ use eframe::egui::{
     containers::menu::{MenuButton, MenuConfig},
 };
 
+use super::help;
+use super::keys::{Action, Keys};
 use crate::core::settings::{
     AUTO_SECONDS, BOOK_WIDTHS, Background, BookFont, BookStyle, Language, PageFilter,
 };
@@ -24,15 +26,14 @@ pub struct AutoScroll {
 }
 
 impl AutoScroll {
-    /// `A` lo prende o apaga; `,` y `.` lo hacen más lento o más rápido.
-    pub fn handle_keys(&mut self, ctx: &Context, seconds: &mut f32) {
-        let pressed = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-        if pressed(egui::Key::A) {
+    /// Lo prende o apaga y lo hace más lento o más rápido.
+    pub fn handle_keys(&mut self, ctx: &Context, keys: &Keys, seconds: &mut f32) {
+        if keys.pressed(ctx, Action::Auto) {
             self.on = !self.on;
             self.waiting = None;
         }
-        let slower = pressed(egui::Key::Comma);
-        let faster = pressed(egui::Key::Period);
+        let slower = keys.pressed(ctx, Action::Slower);
+        let faster = keys.pressed(ctx, Action::Faster);
         *seconds += f32::from(slower) - f32::from(faster);
         *seconds = seconds.clamp(*AUTO_SECONDS.start(), *AUTO_SECONDS.end());
     }
@@ -98,7 +99,6 @@ pub fn view_menu(
     background: &mut Background,
     extras: ViewExtras<'_>,
 ) {
-    let is_book = matches!(extras, ViewExtras::Book(_));
     MenuButton::from_button(compact_button(lang.pick("Vista", "View"), palette))
         .config(MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside))
         .ui(ui, |ui| {
@@ -181,7 +181,16 @@ pub fn view_menu(
                 });
             });
             ui.separator();
-            shortcuts(ui, lang, palette, is_book);
+            if ui
+                .add(compact_button(
+                    lang.pick("Atajos de teclado (?)", "Keyboard shortcuts (?)"),
+                    palette,
+                ))
+                .clicked()
+            {
+                help::request(ui.ctx());
+                ui.close();
+            }
         });
     if auto.on {
         let label = format!("{} ({seconds:.0} s)", lang.pick("Detener", "Stop"));
@@ -195,60 +204,6 @@ pub fn view_menu(
     }
 }
 
-fn shortcuts(ui: &mut Ui, lang: Language, palette: &Palette, is_book: bool) {
-    let page_only = [
-        ("C", lang.pick("Recortar bordes", "Crop borders")),
-        (
-            "B",
-            lang.pick("Cambiar filtro nocturno", "Change night filter"),
-        ),
-        ("M", lang.pick("Continuo o paginado", "Continuous or paged")),
-        ("O", lang.pick("Correr doble página", "Shift double page")),
-    ];
-    let common = [
-        ("H", lang.pick("Fijar controles", "Keep controls visible")),
-        ("A", lang.pick("Avance automático", "Automatic scrolling")),
-        (", .", lang.pick("Más lento, más rápido", "Slower, faster")),
-        ("J K", lang.pick("Bajar, subir", "Down, up")),
-        (
-            "N P",
-            lang.pick("Capítulo siguiente, anterior", "Next, previous chapter"),
-        ),
-        (
-            lang.pick("Inicio Fin", "Home End"),
-            lang.pick("Principio, final del capítulo", "Chapter start, end"),
-        ),
-        (
-            "+ − 0",
-            if is_book {
-                lang.pick("Tamaño de letra", "Text size")
-            } else {
-                lang.pick("Zoom", "Zoom")
-            },
-        ),
-        ("F", lang.pick("Pantalla completa", "Full screen")),
-        ("Esc", lang.pick("Salir", "Exit")),
-    ];
-    let page_only = if is_book { &[][..] } else { &page_only[..] };
-    ui.spacing_mut().interact_size.y = 18.0;
-    egui::Grid::new("koma_reader_shortcuts")
-        .num_columns(2)
-        .spacing([16.0, 4.0])
-        .min_row_height(18.0)
-        .show(ui, |ui| {
-            for (keys, action) in page_only.iter().chain(&common) {
-                ui.label(
-                    RichText::new(*keys)
-                        .monospace()
-                        .size(12.0)
-                        .color(palette.text),
-                );
-                ui.label(RichText::new(*action).size(12.0).color(palette.muted));
-                ui.end_row();
-            }
-        });
-}
-
 /// Segundos que los controles se ven al abrir, para saber que están.
 const INTRO_SECONDS: f64 = 3.0;
 /// Franjas de los bordes que los muestran; la de arriba cubre la barra entera.
@@ -258,17 +213,17 @@ const BOTTOM_ZONE: f32 = 64.0;
 /// Controles del lector: escondidos mientras se lee.
 #[derive(Debug, Default)]
 pub struct Controls {
-    /// Fijados con `H`.
+    /// Fijados con su atajo.
     pinned: bool,
     intro_until: Option<f64>,
 }
 
 impl Controls {
-    /// Si hay que dibujarlos: mouse en un borde, `H`, un menú abierto o `hold`.
-    pub fn update(&mut self, ctx: &Context, hold: bool) -> bool {
+    /// Si hay que dibujarlos: mouse en un borde, el atajo, un menú abierto o `hold`.
+    pub fn update(&mut self, ctx: &Context, keys: &Keys, hold: bool) -> bool {
         let now = ctx.input(|input| input.time);
         let mut until = *self.intro_until.get_or_insert(now + INTRO_SECONDS);
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::H)) {
+        if keys.pressed(ctx, Action::Pin) {
             self.pinned = !self.pinned;
             until = now;
             self.intro_until = Some(now);
@@ -341,7 +296,9 @@ mod tests {
                 ..Default::default()
             };
             let mut visible = false;
-            let mut output = ctx.run_ui(input, |ui| visible = controls.update(ui.ctx(), false));
+            let mut output = ctx.run_ui(input, |ui| {
+                visible = controls.update(ui.ctx(), &Keys::default(), false)
+            });
             output.textures_delta.clear();
             visible
         };

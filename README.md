@@ -29,7 +29,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
 - Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
 - Zoom, pantalla completa y velocidad de scroll configurable.
-- Atajos de teclado para todo lo anterior, listados en el menú **Vista**.
+- Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
 
 **Libros en línea (catálogos OPDS, sin Suwayomi)**
 - Recorrer y buscar en catálogos como Project Gutenberg, textos.info, Internet Archive o el de tu propio Calibre.
@@ -130,7 +130,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Night filters: dim, warm or inverted (artwork keeps its hues).
 - Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
 - Zoom, fullscreen and configurable scroll speed.
-- Keyboard shortcuts for all of the above, listed in the **View** menu.
+- Keyboard shortcuts for all of the above: `?` opens the help, where you can change them (also from Settings).
 
 **Books online (OPDS catalogs, no Suwayomi needed)**
 - Browse and search catalogs such as Project Gutenberg, textos.info, the Internet Archive or your own Calibre.
