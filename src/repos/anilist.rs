@@ -66,6 +66,8 @@ enum Event {
         token: String,
         user: Result<String, String>,
     },
+    /// El sistema no pudo abrir el navegador.
+    OpenFailed(String),
     Found {
         query: String,
         result: Result<Vec<Media>, String>,
@@ -90,6 +92,10 @@ pub struct AniList {
     dirty: bool,
     token_input: String,
     connecting: bool,
+    /// Dirección que se intentó abrir: queda a mano por si la pestaña no se ve.
+    opened: Option<String>,
+    /// Por qué falló lo último del acceso. Queda en la tarjeta.
+    problem: Option<String>,
     search: Option<Search>,
     errors: Vec<String>,
 }
@@ -116,6 +122,8 @@ impl AniList {
             dirty: true,
             token_input: String::new(),
             connecting: false,
+            opened: None,
+            problem: None,
             search: None,
             errors,
         }
@@ -170,11 +178,20 @@ impl AniList {
                             self.store.token = token;
                             self.store.user = user;
                             self.token_input.clear();
+                            self.opened = None;
+                            self.problem = None;
                             self.dirty = true;
                             self.save();
                         }
-                        Err(error) => self.errors.push(error),
+                        Err(error) => {
+                            self.problem = Some(error.clone());
+                            self.errors.push(error);
+                        }
                     }
+                }
+                Event::OpenFailed(error) => {
+                    self.problem = Some(error.clone());
+                    self.errors.push(error);
                 }
                 Event::Found { query, result } => {
                     if let Some(search) = &mut self.search
@@ -203,6 +220,15 @@ impl AniList {
                                 }
                             }
                             self.save();
+                        }
+                        // Token vencido o revocado: AniList no da refresh token,
+                        // así que hay que volver a autorizar.
+                        Err(error) if rejected_token(&error) => {
+                            self.store.token.clear();
+                            self.store.user.clear();
+                            self.save();
+                            self.problem = Some(error.clone());
+                            self.errors.push(error);
                         }
                         // Se reintenta con el próximo capítulo o al reabrir Koma.
                         Err(error) => self.errors.push(error),
@@ -283,8 +309,8 @@ impl AniList {
             }
         });
         ui.label(muted(lang.pick(
-            "2. Pegá el número de Client ID y autorizá a Koma.",
-            "2. Paste the Client ID number and authorize Koma.",
+            "2. Pegá el número de Client ID y autorizá a Koma. El Client Secret no se usa.",
+            "2. Paste the Client ID number and authorize Koma. The Client Secret is not used.",
         )));
         ui.horizontal(|ui| {
             ui.add(text_input(&mut self.store.client_id, "Client ID").desired_width(140.0));
@@ -296,14 +322,39 @@ impl AniList {
                 .clicked()
             {
                 self.save();
-                self.open(&format!(
+                self.problem = None;
+                let url = format!(
                     "https://anilist.co/api/v2/oauth/authorize?client_id={id}&response_type=token"
-                ));
+                );
+                self.open(&url);
+                self.opened = Some(url);
             }
         });
+        let id = self.store.client_id.trim();
+        if !id.is_empty() && !id.bytes().all(|byte| byte.is_ascii_digit()) {
+            ui.colored_label(
+                palette.error,
+                lang.pick(
+                    "El Client ID son solo números. No pegues acá el Client Secret.",
+                    "The Client ID is digits only. Do not paste the Client Secret here.",
+                ),
+            );
+        }
+        if let Some(url) = &self.opened {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(muted(lang.pick(
+                    "Se abre en una pestaña de tu navegador, que puede quedar detrás de Koma. Si no aparece, copiá el enlace.",
+                    "It opens in a browser tab, which may stay behind Koma. If you do not see it, copy the link.",
+                )));
+                let copy = lang.pick("Copiar enlace", "Copy link");
+                if ui.add(quiet_button(copy, palette)).clicked() {
+                    ui.ctx().copy_text(url.clone());
+                }
+            });
+        }
         ui.label(muted(lang.pick(
-            "3. Pegá acá el token que te muestra AniList.",
-            "3. Paste here the token AniList shows you.",
+            "3. Autorizar no alcanza: copiá el token que te muestra AniList, pegalo acá y tocá Conectar.",
+            "3. Authorizing is not enough: copy the token AniList shows, paste it here and press Connect.",
         )));
         ui.horizontal(|ui| {
             ui.add(
@@ -311,24 +362,39 @@ impl AniList {
                     .password(true)
                     .desired_width(320.0),
             );
-            let token = self.token_input.trim().to_owned();
+            // Un token copiado en varios renglones llega con espacios en el medio.
+            let token: String = self.token_input.split_whitespace().collect();
             let ready = !token.is_empty() && !self.connecting;
             let connect = lang.pick("Conectar", "Connect");
             if ui
                 .add_enabled(ready, secondary_button(connect, palette))
                 .clicked()
             {
-                self.connecting = true;
-                let ctx = ui.ctx().clone();
-                self.spawn(&ctx, move || Event::Connected {
-                    user: viewer(API, &token),
-                    token,
-                });
+                if looks_like_token(&token) {
+                    self.problem = None;
+                    self.connecting = true;
+                    let ctx = ui.ctx().clone();
+                    self.spawn(&ctx, move || Event::Connected {
+                        user: viewer(API, &token),
+                        token,
+                    });
+                } else {
+                    self.problem = Some(
+                        lang.pick(
+                            "Eso no es el token. El token es un texto muy largo, con puntos, que aparece después de autorizar; no es el Client Secret.",
+                            "That is not the token. The token is a very long text with dots, shown after you authorize; it is not the Client Secret.",
+                        )
+                        .to_owned(),
+                    );
+                }
             }
             if self.connecting {
                 ui.spinner();
             }
         });
+        if let Some(problem) = &self.problem {
+            ui.colored_label(palette.error, problem);
+        }
     }
 
     fn open(&mut self, url: &str) {
@@ -344,7 +410,19 @@ impl AniList {
         {
             // Sin esperarlo quedaría como proceso zombi.
             Ok(mut child) => {
-                std::thread::spawn(move || child.wait());
+                let tx = self.tx.clone();
+                let url = url.to_owned();
+                std::thread::spawn(move || {
+                    let failed = match child.wait() {
+                        Ok(status) if status.success() => return,
+                        Ok(status) => status.to_string(),
+                        Err(error) => error.to_string(),
+                    };
+                    // rundll32 no informa nada útil con su código de salida.
+                    if !cfg!(windows) {
+                        let _ = tx.send(Event::OpenFailed(format!("{url}: {failed}")));
+                    }
+                });
             }
             Err(error) => self.errors.push(format!("{url}: {error}")),
         }
@@ -468,6 +546,15 @@ impl AniList {
             query,
         });
     }
+}
+
+/// El token de AniList es un JWT: tres partes separadas por puntos.
+fn looks_like_token(text: &str) -> bool {
+    text.split('.').filter(|part| !part.is_empty()).count() == 3
+}
+
+fn rejected_token(error: &str) -> bool {
+    error.contains("Invalid token") || error.contains("HTTP 401")
 }
 
 fn graphql(api: &str, token: Option<&str>, query: &str, variables: Value) -> Result<Value, String> {
@@ -622,6 +709,31 @@ mod tests {
         let bodies = server.join().unwrap();
         assert_eq!(bodies[2]["variables"], json!({"m":7,"p":12,"s":"CURRENT"}));
         assert_eq!(bodies[4]["variables"], json!({"m":7,"p":2}));
+    }
+
+    #[test]
+    fn a_secret_is_not_a_token_and_a_revoked_token_disconnects() {
+        assert!(!looks_like_token(
+            "aB3dEfGh1jKlMnOpQrStUvWxYz0123456789abcd"
+        ));
+        assert!(looks_like_token("eyJ0.eyJh.c2ln"));
+
+        let dir = std::env::temp_dir().join(format!("koma-anilist-token-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut anilist = AniList::new(&dir);
+        anilist.store.token = "a.b.c".into();
+        anilist
+            .tx
+            .send(Event::Sent {
+                media_id: 7,
+                progress: 1,
+                result: Err("AniList: Invalid token".into()),
+            })
+            .unwrap();
+        let errors = anilist.tick(&Context::default());
+        assert_eq!(errors, ["AniList: Invalid token"]);
+        assert!(AniList::new(&dir).store.token.is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
