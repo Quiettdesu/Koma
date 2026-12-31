@@ -21,3 +21,23 @@ Es una sola pasada: tomar las diferencias chicas como ruido.
 
 CPU de Koma al quedar quieta: 0,0 %. Primer cuadro: 106–171 ms (una pasada dio
 723 ms). Binario: 33,1 MiB (34 741 064 bytes).
+
+## Después de las etapas (2026-12-31, `4fc9080`)
+
+Una sola pasada corta, con los mismos archivos. La Biblioteca quieta se midió
+a 1 minuto y no a 5.
+
+| Escenario | Koma RAM | Koma GPU | Java RAM |
+| --- | --- | --- | --- |
+| Biblioteca quieta, 1 min | 197 MiB | 36 MiB | 619 MiB |
+| PDF en dos páginas, tras pasar 30 | 144 MiB | 130 MiB | 579 MiB |
+| Manhwa local, tras 20 páginas | 142 MiB | 172 MiB | 602 MiB |
+| Volver a Biblioteca después de leer | 134 MiB | 20 MiB | 580 MiB |
+| Explorar con Populares | pendiente | | |
+
+CPU de Koma al quedar quieta: 0,0 %. Primer cuadro: 88–129 ms. Binario:
+21,3 MiB (22 359 912 bytes).
+
+La Biblioteca quieta usa más RAM que antes (197 contra 79–137 MiB); falta ver
+por qué. El apagado de Suwayomi a los 20 minutos solo está probado con reloj
+simulado.
