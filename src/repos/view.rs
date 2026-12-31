@@ -109,10 +109,17 @@ impl ExtensionsView {
         ui.add_space(16.0);
 
         if !suwayomi.status.is_connected() {
-            ui.label(lang.pick(
-                "Conectate a Suwayomi para ver y administrar extensiones.",
-                "Connect to Suwayomi to browse and manage extensions.",
-            ));
+            ui.label(if suwayomi.in_use() {
+                lang.pick(
+                    "Conectate a Suwayomi para ver y administrar extensiones.",
+                    "Connect to Suwayomi to browse and manage extensions.",
+                )
+            } else {
+                lang.pick(
+                    "Para leer series en línea, sumá un repositorio de extensiones en Fuentes.",
+                    "To read series online, add an extension repository in Sources.",
+                )
+            });
             ui.add_space(8.0);
             let go = lang.pick("Ir a Fuentes", "Go to Sources");
             if ui.add(secondary_button(go, palette)).clicked() {

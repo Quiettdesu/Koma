@@ -1,5 +1,5 @@
 //! Primera apertura: saludo, idioma, tema, acento, carpeta, repositorio de
-//! extensiones y primera lectura. Lo que toca disco o red lo resuelve la app
+//! extensiones (opcional) y primera lectura. Lo que toca disco o red lo resuelve la app
 //! a partir de la [`Action`] devuelta.
 
 mod backdrop;
@@ -12,28 +12,14 @@ use eframe::egui::{
 use crate::core::library::is_book_path;
 use crate::core::models::LibraryItem;
 use crate::core::settings::{AccentColor, AppSettings, Language, ThemePreference};
+use crate::repos::store::validate_repo_url;
 use crate::repos::suwayomi::ConnectionStatus;
 use crate::ui::Palette;
 use crate::ui::text::{bold_font, title_font};
 use crate::ui::theme::{RADIUS_CARD, RADIUS_COVER};
-use crate::ui::widgets::{primary_button_sized, quiet_button, secondary_button};
+use crate::ui::widgets::{primary_button_sized, quiet_button, secondary_button, text_input};
 use crate::ui::window::{drag_area, window_buttons};
 use backdrop::{Backdrop, Scene};
-
-/// Repositorios del paso obligatorio: nombre, origen e índice. El primero
-/// queda elegido.
-pub const REPOS: [(&str, &str, &str); 2] = [
-    (
-        "ejemplo",
-        "github.com/ejemplo/extensions",
-        "https://github.com/ejemplo/extensions/raw/repo/index.pb",
-    ),
-    (
-        "ejemplo",
-        "github.com/ejemplo-repo/extensions",
-        "https://raw.githubusercontent.com/ejemplo-repo/extensions/repo/index.pb",
-    ),
-];
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Step {
@@ -71,7 +57,7 @@ pub enum RepoPhase {
     Done,
 }
 
-/// En qué está el agregado del repositorio elegido.
+/// En qué está el agregado del repositorio pegado.
 pub fn repo_phase(
     asked: bool,
     added: bool,
@@ -107,8 +93,10 @@ pub struct Onboarding {
     pub found: Option<Found>,
     /// Nombre de la carpeta elegida cuando no tenía nada legible.
     pub nothing: Option<String>,
-    pub repo: usize,
-    /// Se pidió agregar el repositorio elegido.
+    /// Dirección de repositorio que se está escribiendo.
+    url: String,
+    bad_url: bool,
+    /// Se pidió agregar el repositorio pegado.
     pub asked: bool,
     /// Ya se mandó al menos un intento desde que se pidió.
     pub tried: bool,
@@ -559,52 +547,38 @@ impl Onboarding {
     fn repository(&mut self, ui: &mut Ui, view: &View<'_>) {
         let palette = view.palette;
         let lang = view.settings.language;
-        let (name, _, _) = REPOS[self.repo];
         let phase = self.repo_phase(view);
         if phase == RepoPhase::Pick {
             heading(
                 ui,
                 &palette,
-                lang.pick("Elegí un repositorio", "Choose a repository"),
+                lang.pick("¿Leés series en línea?", "Do you read series online?"),
                 lang.pick(
-                    "De ahí salen las extensiones para leer series en línea. Hace falta uno para seguir.",
-                    "It provides the extensions for reading series online. You need one to continue.",
+                    "Es opcional. Si tenés la dirección de un repositorio de extensiones, pegala acá.",
+                    "It is optional. If you have the address of an extension repository, paste it here.",
                 ),
             );
-            for (i, (name, from, _)) in REPOS.into_iter().enumerate() {
-                let (rect, response) = option(ui, &palette, 70.0, self.repo == i, name);
-                let x = rect.left() + 20.0;
-                ui.painter().text(
-                    pos2(x, rect.center().y - 10.0),
-                    Align2::LEFT_CENTER,
-                    name,
-                    title_font(19.0),
-                    palette.text,
+            let width = ui.available_width();
+            if ui
+                .add(text_input(&mut self.url, "https://…/index.pb").desired_width(width))
+                .changed()
+            {
+                self.bad_url = false;
+            }
+            if self.bad_url {
+                ui.label(
+                    RichText::new(lang.pick(
+                        "Esa dirección no sirve: tiene que empezar con http:// o https://, sin espacios.",
+                        "That address does not work: it must start with http:// or https://, without spaces.",
+                    ))
+                    .color(palette.warn),
                 );
-                ui.painter().text(
-                    pos2(x, rect.center().y + 14.0),
-                    Align2::LEFT_CENTER,
-                    from,
-                    egui::FontId::proportional(13.0),
-                    palette.text_soft,
-                );
-                if self.repo == i {
-                    check(
-                        ui,
-                        pos2(rect.right() - 30.0, rect.center().y),
-                        palette.accent,
-                    );
-                }
-                if response.clicked() {
-                    self.repo = i;
-                }
-                ui.add_space(4.0);
             }
             ui.add_space(8.0);
             ui.label(
                 RichText::new(lang.pick(
-                    "Los mantienen terceros. Podés cambiarlo en Ajustes.",
-                    "Maintained by third parties. You can change it in Settings.",
+                    "Leer en línea necesita Java 21 o superior. Podés hacerlo después en Ajustes.",
+                    "Reading online needs Java 21 or later. You can do this later in Settings.",
                 ))
                 .color(palette.muted),
             );
@@ -615,36 +589,36 @@ impl Onboarding {
         let server_down = phase == RepoPhase::Offline && !view.status.is_connected();
         let (title, detail) = match (phase, lang) {
             (RepoPhase::Adding, Language::Es) => (
-                format!("Agregando {name}"),
+                "Agregando el repositorio".to_owned(),
                 "Koma descarga la lista de extensiones.".to_owned(),
             ),
             (RepoPhase::Adding, Language::En) => (
-                format!("Adding {name}"),
+                "Adding the repository".to_owned(),
                 "Koma is downloading the extension list.".to_owned(),
             ),
             (RepoPhase::Done, Language::Es) => (
-                format!("{name} quedó agregado"),
+                "El repositorio quedó agregado".to_owned(),
                 "Las extensiones se instalan desde la pestaña Extensiones.".to_owned(),
             ),
             (RepoPhase::Done, Language::En) => (
-                format!("{name} was added"),
+                "The repository was added".to_owned(),
                 "Install extensions from the Extensions tab.".to_owned(),
             ),
             (_, Language::Es) if server_down => (
                 "Suwayomi no responde".to_owned(),
-                format!("{name} queda pendiente hasta que arranque. Reintentá."),
+                "El repositorio queda pendiente hasta que arranque. Reintentá.".to_owned(),
             ),
             (_, Language::En) if server_down => (
                 "Suwayomi is not responding".to_owned(),
-                format!("{name} stays pending until it starts. Retry."),
+                "The repository stays pending until it starts. Retry.".to_owned(),
             ),
             (_, Language::Es) => (
                 "No se pudo agregar".to_owned(),
-                format!("Koma no pudo descargar {name}. Revisá tu internet y reintentá."),
+                "Koma no pudo descargar la lista. Revisá la dirección y tu internet.".to_owned(),
             ),
             (_, Language::En) => (
                 "Could not add it".to_owned(),
-                format!("Koma could not download {name}. Check your internet and retry."),
+                "Koma could not download the list. Check the address and your internet.".to_owned(),
             ),
         };
         heading(ui, &palette, &title, &detail);
@@ -674,7 +648,13 @@ impl Onboarding {
             RepoPhase::Offline => (lang.pick("Pendiente", "Pending"), palette.warn),
             _ => (lang.pick("Agregando…", "Adding…"), palette.muted),
         };
-        status_row(ui, &palette, name, state, color);
+        status_row(
+            ui,
+            &palette,
+            lang.pick("Repositorio", "Repository"),
+            state,
+            color,
+        );
         if phase != RepoPhase::Done {
             ui.add_space(14.0);
             ui.label(
@@ -737,14 +717,22 @@ impl Onboarding {
                         self.go(Step::Repo);
                     }
                     Step::Repo => match phase {
+                        RepoPhase::Pick if self.url.trim().is_empty() => {
+                            if next(ui, lang.pick("Saltear", "Skip")) {
+                                self.go(Step::End);
+                            }
+                        }
                         RepoPhase::Pick => {
-                            let (name, _, url) = REPOS[self.repo];
-                            let add = format!("{} {name}", lang.pick("Agregar", "Add"));
-                            if next(ui, &add) {
-                                view.settings.pending_repository = Some(url.to_owned());
-                                self.asked = true;
-                                self.tried = false;
-                                *action = Action::Retry;
+                            if next(ui, lang.pick("Agregar", "Add")) {
+                                match validate_repo_url(&self.url) {
+                                    Ok(url) => {
+                                        view.settings.pending_repository = Some(url);
+                                        self.asked = true;
+                                        self.tried = false;
+                                        *action = Action::Retry;
+                                    }
+                                    Err(_) => self.bad_url = true,
+                                }
                             }
                         }
                         RepoPhase::Adding => {

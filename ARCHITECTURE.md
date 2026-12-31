@@ -30,7 +30,7 @@ funcionamiento local completo y una integración opcional con un servidor
 5. **Primer arranque y Ajustes:** bienvenida (`onboarding/`) de idioma
    (Español/English), tema (Claro/Oscuro/Sistema con detección del SO y fallback
    oscuro), acento, carpeta de lecturas y repositorio de extensiones, reabrible
-   desde **Ajustes**. El repositorio es obligatorio; sin conexión queda en
+   desde **Ajustes**. El repositorio es opcional y Koma no trae ninguno (se pega la URL); sin conexión queda en
    `pending_repository` y Koma lo agrega cuando puede. El fondo se queda quieto
    si el sistema pide movimiento reducido. Ajustes tiene cinco pestañas: Estilo,
    Lectura, Biblioteca, **Fuentes** (tiendas `index.pb`, catálogos OPDS, filtro
@@ -872,7 +872,7 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   asistente), Lectura (zoom, pasos, filtro nocturno, barras, atajos),
   Biblioteca (carpetas, copia de seguridad, sincronización), Fuentes y
   Conexiones (AniList). Solo se dibuja la abierta.
-- **Fuentes** (los repositorios conocidos se agregan con un clic): activar/desactivar Suwayomi,
+- **Fuentes** (los repositorios se agregan pegando su URL): activar/desactivar Suwayomi,
   URL, inicio y parada automáticos, ruta opcional a JAR/ejecutable, Guardar,
   Probar conexión, badge/detalle de estado, botones **Iniciar servidor** y
   **Detener** para el proceso administrado por Koma (también disponible con
@@ -912,8 +912,11 @@ con el marcador de posición: Suwayomi responde HTTP 500 sin red.
    JAR o ejecutable propio en **Ajustes → Fuentes → Avanzado**, o
    desactivar el inicio automático y usar **Iniciar servidor**/**Detener** a
    mano.
-3. En **Ajustes → Fuentes**, tocar «Agregar ejemplo», o actualizar el
-   catálogo si ya está.
+3. En **Ajustes → Fuentes**, pegar la URL de un repositorio de extensiones, o
+   actualizar el catálogo si ya está. Koma no trae ni recomienda ninguno. El
+   inicio automático (paso 1) solo corre cuando hay uno cargado
+   (`suwayomi/hay-repositorio`); sin ninguno, **Iniciar Suwayomi** lo arranca a
+   mano.
 4. Abrir la pestaña **Extensiones**, instalar las deseadas y pasar a
    **Explorar** para buscar y leer.
 5. Al cerrar Koma, el Suwayomi lanzado por Koma recibe `SIGTERM`/se termina y

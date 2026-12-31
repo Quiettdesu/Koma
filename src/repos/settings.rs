@@ -5,7 +5,6 @@
 use eframe::egui::{self, Align, Context, Layout, RichText, Stroke, Ui};
 
 use crate::core::settings::Language;
-use crate::onboarding::REPOS;
 use crate::repos::opds::QUICK_CATALOGS;
 use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{ConnectionStatus, SuwayomiConfig, SuwayomiController};
@@ -54,6 +53,7 @@ impl RepoSettings {
         store: &mut ReposStore,
         suwayomi: &mut SuwayomiController,
         show_adult: &mut bool,
+        pending: &mut Option<String>,
         palette: &Palette,
         lang: Language,
         toasts: &mut Toasts,
@@ -90,7 +90,6 @@ impl RepoSettings {
         let mut add_store = false;
         let mut add_legacy = false;
         let mut remove_legacy: Option<usize> = None;
-        let mut add_known: Option<&str> = None;
         let mut remove_store: Option<String> = None;
 
         let saved_config = store.suwayomi_config();
@@ -128,30 +127,42 @@ impl RepoSettings {
                 });
             });
 
-            ui.horizontal_wrapped(|ui| {
-                let free = suwayomi.status.is_connected() && !suwayomi.store_busy;
-                for (name, _, url) in REPOS {
-                    if suwayomi.stores.iter().any(|store| store.index_url == url) {
-                        continue;
-                    }
-                    let label = format!("{} {name}", lang.pick("Agregar", "Add"));
+            if let Some(url) = pending.clone() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("{}: {url}", lang.pick("Pendiente", "Pending")))
+                            .color(palette.warn),
+                    );
                     if ui
-                        .add_enabled(free, secondary_button(&label, palette))
+                        .add(compact_button(lang.pick("Quitar", "Remove"), palette))
                         .clicked()
                     {
-                        add_known = Some(url);
+                        *pending = None;
                     }
-                }
-            });
+                });
+            }
 
             if !suwayomi.status.is_connected() {
                 ui.label(
                     RichText::new(lang.pick(
-                        "Conectate a Suwayomi para administrar repositorios de extensiones.",
-                        "Connect to Suwayomi to manage extension repositories.",
+                        "Opcional, para leer series en línea (Java 21 o superior). Para pegar un repositorio, iniciá Suwayomi.",
+                        "Optional, for reading series online (Java 21 or later). Start Suwayomi to paste a repository.",
                     ))
                     .color(palette.muted),
                 );
+                let starting = matches!(suwayomi.status, ConnectionStatus::Starting);
+                if starting {
+                    ui.spinner();
+                } else if suwayomi.can_start_locally()
+                    && ui
+                        .add(secondary_button(
+                            lang.pick("Iniciar Suwayomi", "Start Suwayomi"),
+                            palette,
+                        ))
+                        .clicked()
+                {
+                    start_server = true;
+                }
                 return;
             }
 
@@ -160,11 +171,8 @@ impl RepoSettings {
                 let input_width = (ui.available_width() - button_width - 8.0).max(160.0);
                 let input = ui.add_enabled(
                     !suwayomi.store_busy,
-                    text_input(
-                        &mut self.repo_url_draft,
-                        "https://github.com/ejemplo/extensions/raw/repo/index.pb",
-                    )
-                    .desired_width(input_width),
+                    text_input(&mut self.repo_url_draft, "https://…/index.pb")
+                        .desired_width(input_width),
                 );
                 let enter =
                     input.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
@@ -196,8 +204,8 @@ impl RepoSettings {
             if suwayomi.stores.is_empty() {
                 ui.label(
                     RichText::new(lang.pick(
-                        "No hay repositorios configurados. Agregá el índice de ejemplo para ver extensiones.",
-                        "No repositories configured. Add the ejemplo index to see extensions.",
+                        "No hay repositorios configurados. Pegá la dirección de uno para ver extensiones.",
+                        "No repositories configured. Paste the address of one to see extensions.",
                     ))
                     .color(palette.muted),
                 );
@@ -786,11 +794,6 @@ impl RepoSettings {
                 Ok(()) => self.repo_url_draft.clear(),
                 Err(error) => toasts.error(error),
             }
-        }
-        if let Some(url) = add_known
-            && let Err(error) = suwayomi.add_store(url, ctx)
-        {
-            toasts.error(error);
         }
         if let Some(index_url) = remove_store
             && let Err(error) = suwayomi.remove_store(&index_url, ctx)

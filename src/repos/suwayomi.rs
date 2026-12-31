@@ -45,6 +45,17 @@ pub const MAX_REMOTE_IMAGE_BYTES: usize = 128 * 1024 * 1024;
 // Configuración
 // ---------------------------------------------------------------------------
 
+const HAS_REPO_FILE: &str = "hay-repositorio";
+
+/// Las instalaciones anteriores no tienen la marca: cuenta que Suwayomi ya
+/// haya leído sus repositorios alguna vez.
+fn saved_repo(suwayomi_dir: &Path) -> bool {
+    match std::fs::read_to_string(suwayomi_dir.join(HAS_REPO_FILE)) {
+        Ok(mark) => mark == "si",
+        Err(_) => suwayomi_dir.join("repos-leidos").exists(),
+    }
+}
+
 fn default_enabled() -> bool {
     true
 }
@@ -1179,6 +1190,9 @@ pub struct SuwayomiController {
     pub sources_error: Option<String>,
     pub store_busy: bool,
     quiet_store: bool,
+    /// Hay (o se está por agregar) un repositorio de extensiones: sin eso
+    /// Koma no arranca Suwayomi por su cuenta.
+    has_repo: bool,
     pub busy_extensions: HashSet<String>,
     pub notices: Vec<Notice>,
 
@@ -1224,6 +1238,7 @@ impl SuwayomiController {
             sources_error: None,
             store_busy: false,
             quiet_store: false,
+            has_repo: saved_repo(&suwayomi_dir),
             busy_extensions: HashSet::new(),
             notices: Vec::new(),
             suwayomi_dir,
@@ -1251,6 +1266,29 @@ impl SuwayomiController {
         if let Some(stopping) = self.stopping.take() {
             let _ = stopping.join();
         }
+    }
+
+    /// El usuario pidió un repositorio que todavía no quedó agregado.
+    pub fn expect_repo(&mut self) {
+        self.has_repo = true;
+    }
+
+    /// Vale la pena mostrar el estado del servidor: hay repositorio, se está
+    /// iniciando o lo administra otro.
+    pub fn in_use(&self) -> bool {
+        self.has_repo
+            || matches!(self.status, ConnectionStatus::Starting)
+            || local_server_port(&self.config.url).is_none()
+    }
+
+    fn remember_repo(&mut self, has_repo: bool) {
+        self.has_repo = has_repo;
+        // Si no se puede guardar, el próximo inicio decide con lo anterior.
+        let _ = std::fs::create_dir_all(&self.suwayomi_dir);
+        let _ = std::fs::write(
+            self.suwayomi_dir.join(HAS_REPO_FILE),
+            if has_repo { "si" } else { "no" },
+        );
     }
 
     pub fn is_idle_stopped(&self) -> bool {
@@ -1439,7 +1477,9 @@ impl SuwayomiController {
             self.managed = None;
         }
         let managed_alive = self.managed.is_some();
-        let can_manage = self.config.auto_start && local_server_port(&self.config.url).is_some();
+        let can_manage = self.config.auto_start
+            && self.has_repo
+            && local_server_port(&self.config.url).is_some();
 
         if can_manage && !managed_alive {
             self.start_managed(ctx);
@@ -2045,6 +2085,7 @@ impl SuwayomiController {
                 .cmp(&right.name.to_lowercase())
                 .then_with(|| left.pkg_name.cmp(&right.pkg_name))
         });
+        self.remember_repo(!stores.is_empty());
         self.stores = stores;
         self.extensions = extensions;
         self.catalog_error = warning;
@@ -2215,7 +2256,8 @@ pub(crate) mod tests {
             auto_start: false,
             ..Default::default()
         };
-        let mut controller = SuwayomiController::new(config, PathBuf::new());
+        let mut controller =
+            SuwayomiController::new(config, std::env::temp_dir().join("koma-test-suwayomi"));
         controller.status = ConnectionStatus::Connected {
             name: "S".into(),
             version: "1".into(),
@@ -2364,7 +2406,7 @@ pub(crate) mod tests {
             } else if request.contains("KomaSources") {
                 (
                     200,
-                    r#"{"data":{"sources":{"nodes":[{"id":"6247824327199706550","name":"Asura Scans","displayName":"Asura Scans","lang":"en","iconUrl":"/api/v1/extension/icon/x","supportsLatest":true,"contentWarning":"NSFW"},{"id":7,"name":"Local source","displayName":"Local source","lang":"localsourcelang","iconUrl":"","supportsLatest":true}]}}}"#
+                    r#"{"data":{"sources":{"nodes":[{"id":"6247824327199706550","name":"Fuente de prueba","displayName":"Fuente de prueba","lang":"en","iconUrl":"/api/v1/extension/icon/x","supportsLatest":true,"contentWarning":"NSFW"},{"id":7,"name":"Local source","displayName":"Local source","lang":"localsourcelang","iconUrl":"","supportsLatest":true}]}}}"#
                         .to_owned(),
                 )
             } else {
@@ -2380,7 +2422,7 @@ pub(crate) mod tests {
         let sources = client.sources().unwrap();
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0].id, 6_247_824_327_199_706_550);
-        assert_eq!(sources[0].display_label(), "Asura Scans · en");
+        assert_eq!(sources[0].display_label(), "Fuente de prueba · en");
         assert!(sources[0].supports_latest);
         assert!(sources[0].is_adult());
         assert_eq!(sources[1].id, 7);
@@ -2469,6 +2511,24 @@ pub(crate) mod tests {
             "el timeout debe cortar rápido, tardó {:?}",
             started.elapsed()
         );
+    }
+
+    #[test]
+    fn server_auto_starts_only_with_a_repository() {
+        let dir = std::env::temp_dir().join(format!("koma-has-repo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!saved_repo(&dir), "una instalación nueva no arranca nada");
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("repos-leidos"), "x").unwrap();
+        assert!(saved_repo(&dir), "una instalación anterior lo conserva");
+
+        let mut controller = SuwayomiController::new(SuwayomiConfig::default(), dir.clone());
+        controller.remember_repo(false);
+        assert!(!saved_repo(&dir));
+        controller.remember_repo(true);
+        assert!(saved_repo(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

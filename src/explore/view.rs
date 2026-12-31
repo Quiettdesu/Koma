@@ -730,6 +730,25 @@ impl ExploreView {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 match &suwayomi.status {
+                    crate::repos::suwayomi::ConnectionStatus::Disconnected(_)
+                    | crate::repos::suwayomi::ConnectionStatus::Error(_)
+                        if !suwayomi.in_use() =>
+                    {
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "Leer en línea es opcional",
+                                "Reading online is optional",
+                            ))
+                            .strong(),
+                        );
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "Sumá un repositorio de extensiones en Ajustes, en la pestaña Fuentes.",
+                                "Add an extension repository in Settings, in the Sources tab.",
+                            ))
+                            .color(palette.muted),
+                        );
+                    }
                     crate::repos::suwayomi::ConnectionStatus::Disabled => {
                         ui.label(
                             RichText::new(lang.pick(

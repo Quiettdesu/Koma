@@ -279,6 +279,7 @@ impl KomaApp {
                                     &mut self.repos_store,
                                     &mut self.suwayomi,
                                     &mut self.settings.show_adult,
+                                    &mut self.settings.pending_repository,
                                     &palette,
                                     lang,
                                     &mut self.toasts,

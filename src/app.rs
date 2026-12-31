@@ -366,18 +366,15 @@ impl KomaApp {
         let palette = Palette::for_mode(dark_mode).with_accent(settings.accent);
 
         let mut onboarding = Onboarding::new(!settings.onboarding_done && reduced_motion());
-        // Si se cerró antes de terminar, el repositorio ya elegido sigue pedido.
+        // Si se cerró antes de terminar, el repositorio pegado sigue pedido.
         onboarding.asked = settings.pending_repository.is_some();
-        if let Some(url) = &settings.pending_repository {
-            onboarding.repo = onboarding::REPOS
-                .iter()
-                .position(|(_, _, repo)| repo == url)
-                .unwrap_or(0);
-        }
 
         let suwayomi_config = repos_store.suwayomi_config();
         let repo_settings = RepoSettings::new(&suwayomi_config);
         let mut suwayomi = SuwayomiController::new(suwayomi_config, paths.suwayomi_dir());
+        if settings.pending_repository.is_some() {
+            suwayomi.expect_repo();
+        }
         suwayomi.probe_if_enabled(ctx);
         let explore_view = ExploreView::new();
         let extensions_view = ExtensionsView::new();
@@ -692,6 +689,7 @@ impl KomaApp {
                     if self.suwayomi.config.enabled
                         && !self.suwayomi.status.is_connected()
                         && !self.suwayomi.is_idle_stopped()
+                        && self.suwayomi.in_use()
                     {
                         ui.add_space(12.0);
                         let (label, color) = suwayomi_status(&self.suwayomi.status, lang, &palette);
@@ -885,11 +883,9 @@ impl KomaApp {
             onboarding::Action::Finish => self.finish_onboarding(),
             onboarding::Action::Retry => {
                 self.repo_attempt = None;
-                // Si Suwayomi no arrancó, «Reintentar» también lo vuelve a probar.
-                if matches!(
-                    self.suwayomi.status,
-                    ConnectionStatus::Error(_) | ConnectionStatus::Disconnected(_)
-                ) {
+                // Recién acá hace falta Suwayomi; «Reintentar» lo vuelve a probar.
+                self.suwayomi.expect_repo();
+                if !self.suwayomi.status.is_connected() {
                     self.suwayomi.probe(&ctx);
                 }
             }
