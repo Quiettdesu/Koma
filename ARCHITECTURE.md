@@ -105,7 +105,7 @@ src/
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
 │   ├── options.rs       Avance automático y menú «Vista»
-│   ├── highlight.rs     resaltador sobre páginas (puntos relativos a la página)
+│   ├── highlight.rs     resaltador: trazos sobre páginas y tramos de texto en EPUB
 │   ├── keys.rs          Atajos que se pueden cambiar
 │   ├── help.rs          Ayuda de atajos (`?`), donde se cambian
 │   ├── marks.rs         Ventana de marcadores con nota
@@ -907,7 +907,10 @@ inicio/parada manual del servidor.
   opacidad, grosor, proporción de la página y puntos en diezmilésimas. No
   dependen del zoom ni del recorte. Si la proporción de una página cambia más de
   3 %, sus trazos no se dibujan (quedan guardados). Viajan en la copia de
-  seguridad; no en la sincronización por carpeta. No hay resaltado en EPUB.
+  seguridad; no en la sincronización por carpeta. En EPUB el
+  texto se reacomoda, así que se guarda aparte, en `text_highlights`: capítulo,
+  bloque y letra inicial y final. Si el bloque cambió de largo, el tramo no se
+  dibuja.
 - **Atrás y Adelante:** `KomaApp` observa en cada frame dónde está (vista,
   pestaña, detalle y lectura) y `core/history.rs` lo apila. Cambiar de capítulo
   dentro de una lectura no suma una entrada.

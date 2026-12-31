@@ -22,18 +22,18 @@ use crate::core::settings::{
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
-use crate::reader::highlight::{COLORS, Highlighter, Highlights, Placement, Tool, WIDTHS};
+use crate::reader::highlight::{Clear, Highlighter, Highlights, Placement, Tool};
 use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::page_image::{FULL_PAGE, PageImage};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
 use crate::repos::suwayomi::{SuwayomiClient, get_absolute_bytes, image_client};
 use crate::ui::Palette;
+use crate::ui::theme::lerp_color;
 use crate::ui::theme::{
     Paper, READER_BG, READER_ERROR_PLACEHOLDER, READER_MUTED, READER_PAGE_PLACEHOLDER, READER_RULE,
     READER_TEXT, paper,
 };
-use crate::ui::theme::{RADIUS_CARD, lerp_color};
 use crate::ui::widgets::{compact_button, secondary_button};
 use crate::ui::window::window_buttons;
 
@@ -704,34 +704,6 @@ fn filter_tint(filter: PageFilter, strength: f32) -> Color32 {
     lerp_color(Color32::WHITE, full, strength.clamp(0.0, 1.0))
 }
 
-/// Muestra de color del resaltador.
-fn swatch(
-    ui: &mut Ui,
-    (r, g, b): (u8, u8, u8),
-    name: &str,
-    selected: bool,
-    palette: &Palette,
-) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
-    let lit = selected || response.hovered() || response.has_focus();
-    let painter = ui.painter();
-    painter.circle_filled(
-        rect.center(),
-        if lit { 11.0 } else { 9.0 },
-        Color32::from_rgb(r, g, b),
-    );
-    if selected || response.has_focus() {
-        painter.circle_stroke(rect.center(), 12.5, egui::Stroke::new(2.0, palette.text));
-    }
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::Role::Button, true, selected, name.to_owned())
-    });
-    response
-        .on_hover_text(name)
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
-}
-
 /// Estado completo de una sesión de lectura.
 pub struct ReaderState {
     /// Un capítulo remoto abierto con «Continuar» vuelve a Biblioteca.
@@ -752,8 +724,6 @@ pub struct ReaderState {
     highlighter: Highlighter,
     /// Trazos guardados; la app los presta en cada frame, como `view`.
     pub highlights: Highlights,
-    /// «Borrar capítulo» pide un segundo clic.
-    confirm_clear: bool,
     /// Filtro nocturno y ritmo del avance automático; la app los guarda.
     pub view: ReaderView,
     pub keys: Keys,
@@ -859,7 +829,6 @@ impl ReaderState {
             controls: Controls::default(),
             highlighter: Highlighter::default(),
             highlights: Highlights::new(),
-            confirm_clear: false,
             view: ReaderView::default(),
             keys: Keys::default(),
             auto: AutoScroll::default(),
@@ -1016,7 +985,6 @@ impl ReaderState {
             controls: Controls::default(),
             highlighter: Highlighter::default(),
             highlights: Highlights::new(),
-            confirm_clear: false,
             view: ReaderView::default(),
             keys: Keys::default(),
             auto: AutoScroll::default(),
@@ -2680,86 +2648,14 @@ impl ReaderState {
 
     /// Barra flotante del resaltador, mientras está prendido.
     fn highlight_tools(&mut self, ctx: &Context, lang: Language, palette: &Palette) {
-        if !self.highlighter.on() {
-            self.confirm_clear = false;
-            return;
-        }
         let doc = self.doc_key(self.current_chapter_pos);
         let page = self.current_page as u32;
-        let tool = &mut self.highlighter;
-        egui::Area::new(egui::Id::unique("koma_highlight_tools"))
-            .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -64.0))
-            .fade_in(false)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(palette.reader_bar(self.view.solid_bars))
-                    .stroke(egui::Stroke::new(1.0, palette.border_strong))
-                    .corner_radius(RADIUS_CARD)
-                    .inner_margin(egui::Margin::symmetric(12, 8))
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            let names = [
-                                lang.pick("Amarillo", "Yellow"),
-                                lang.pick("Verde", "Green"),
-                                lang.pick("Celeste", "Blue"),
-                                lang.pick("Rosa", "Pink"),
-                            ];
-                            for (index, name) in names.into_iter().enumerate() {
-                                let selected =
-                                    tool.tool == Tool::Pen && usize::from(tool.color) == index;
-                                if swatch(ui, COLORS[index], name, selected, palette) {
-                                    tool.color = index as u8;
-                                    tool.tool = Tool::Pen;
-                                }
-                            }
-                            ui.separator();
-                            let labels = [
-                                lang.pick("Fino", "Thin"),
-                                lang.pick("Medio", "Medium"),
-                                lang.pick("Grueso", "Thick"),
-                            ];
-                            for (width, label) in WIDTHS.into_iter().zip(labels) {
-                                let button = compact_button(label, palette);
-                                if ui.add(button.selected(tool.width == width)).clicked() {
-                                    tool.width = width;
-                                }
-                            }
-                            ui.separator();
-                            let slider = egui::Slider::new(&mut tool.opacity, 20..=70).suffix("%");
-                            ui.add(slider)
-                                .on_hover_text(lang.pick("Opacidad", "Opacity"));
-                        });
-                        ui.horizontal(|ui| {
-                            let erasing = tool.tool == Tool::Eraser;
-                            let eraser = compact_button(lang.pick("Borrador", "Eraser"), palette);
-                            if ui.add(eraser.selected(erasing)).clicked() {
-                                tool.tool = if erasing { Tool::Pen } else { Tool::Eraser };
-                            }
-                            if let Some(doc) = &doc {
-                                let label = lang.pick("Borrar página", "Clear page");
-                                if ui.add(compact_button(label, palette)).clicked() {
-                                    tool.clear(&mut self.highlights, doc, Some(page));
-                                }
-                                let label = if self.confirm_clear {
-                                    lang.pick("¿Borrar todo el capítulo?", "Clear whole chapter?")
-                                } else {
-                                    lang.pick("Borrar capítulo", "Clear chapter")
-                                };
-                                if ui.add(compact_button(label, palette)).clicked() {
-                                    if self.confirm_clear {
-                                        tool.clear(&mut self.highlights, doc, None);
-                                    }
-                                    self.confirm_clear = !self.confirm_clear;
-                                }
-                            }
-                            let done = compact_button(lang.pick("Listo", "Done"), palette);
-                            if ui.add(done).clicked() {
-                                tool.tool = Tool::Off;
-                            }
-                        });
-                    });
-            });
+        let solid = self.view.solid_bars;
+        let clear = self.highlighter.toolbar(ctx, solid, false, lang, palette);
+        if let (Some(clear), Some(doc)) = (clear, doc) {
+            let page = (clear == Clear::Page).then_some(page);
+            self.highlighter.clear(&mut self.highlights, &doc, page);
+        }
     }
 
     /// Carga páginas visibles y precarga las cercanas.

@@ -218,6 +218,24 @@ pub struct LibraryData {
     /// sincronizan entre equipos; sí van en la copia de seguridad.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub highlights: BTreeMap<String, Vec<Highlight>>,
+    /// Lo mismo para el texto de los EPUB.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub text_highlights: BTreeMap<String, Vec<TextHighlight>>,
+}
+
+/// Un tramo de texto resaltado. `start` y `end` son letras dentro del bloque,
+/// así no dependen del tamaño ni del ancho de la letra.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TextHighlight {
+    pub chapter: u32,
+    pub block: u32,
+    pub start: u32,
+    pub end: u32,
+    /// Letras del bloque al marcarlo: si cambió, el tramo no se dibuja.
+    pub len: u32,
+    pub color: u8,
+    /// Porcentaje.
+    pub opacity: u8,
 }
 
 /// Un trazo del resaltador. Posiciones en diezmilésimas de la página entera.

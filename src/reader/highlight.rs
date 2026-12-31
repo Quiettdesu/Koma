@@ -6,9 +6,12 @@
 
 use std::collections::BTreeMap;
 
-use eframe::egui::{self, Color32, Context, Pos2, Rect, Shape, Stroke, Ui, pos2};
+use eframe::egui::{self, Color32, Context, Galley, Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 
-use crate::core::models::Highlight;
+use crate::core::models::{Highlight, TextHighlight};
+use crate::core::settings::Language;
+use crate::ui::theme::{Palette, RADIUS_CARD};
+use crate::ui::widgets::compact_button;
 
 pub const COLORS: [(u8, u8, u8); 4] = [
     (255, 222, 33),  // amarillo
@@ -27,6 +30,41 @@ const ERASER: f32 = 10.0;
 /// Trazos guardados por documento (título local o capítulo remoto).
 pub type Highlights = BTreeMap<String, Vec<Highlight>>;
 
+/// Trazos de texto por libro.
+pub type TextHighlights = BTreeMap<String, Vec<TextHighlight>>;
+
+/// Qué pide borrar la barra.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Clear {
+    Page,
+    All,
+}
+
+/// Un punto del texto de un capítulo: bloque y letra.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TextPoint {
+    pub block: u32,
+    pub char: u32,
+}
+
+/// Un bloque de texto ya compuesto, con lo que hace falta para marcarlo.
+pub struct TextBlock<'a> {
+    pub doc: &'a str,
+    pub chapter: u32,
+    pub block: u32,
+    /// Letras del bloque.
+    pub len: u32,
+    pub galley: &'a Galley,
+}
+
+/// Selección en curso, desde donde se apretó hasta el puntero.
+#[derive(Debug, Clone, Copy)]
+struct Selection {
+    chapter: u32,
+    from: TextPoint,
+    to: TextPoint,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Tool {
     #[default]
@@ -43,6 +81,9 @@ pub struct Highlighter {
     /// Opacidad en porcentaje.
     pub opacity: u8,
     stroke: Option<(String, Highlight)>,
+    selection: Option<Selection>,
+    /// «Borrar capítulo» pide un segundo clic.
+    confirm_clear: bool,
     pub changed: bool,
 }
 
@@ -54,6 +95,8 @@ impl Default for Highlighter {
             width: WIDTHS[1],
             opacity: 40,
             stroke: None,
+            selection: None,
+            confirm_clear: false,
             changed: false,
         }
     }
@@ -133,7 +176,320 @@ fn distance_to_segment(point: Pos2, a: Pos2, b: Pos2) -> f32 {
     point.distance(a + along * t)
 }
 
+fn fill(color: u8, opacity: u8) -> Color32 {
+    let (r, g, b) = COLORS[usize::from(color) % COLORS.len()];
+    let alpha = (u16::from(opacity.min(100)) * 255 / 100) as u8;
+    Color32::from_rgba_unmultiplied(r, g, b, alpha)
+}
+
+/// Rectángulos, relativos al texto compuesto, de las letras `start..end`.
+fn text_rects(galley: &Galley, start: u32, end: u32) -> Vec<Rect> {
+    let (start, end) = (start as usize, end as usize);
+    let mut first = 0;
+    let mut rects = Vec::new();
+    for row in &galley.rows {
+        let count = row.glyphs.len();
+        let from = start.saturating_sub(first).min(count);
+        let to = end.saturating_sub(first).min(count);
+        if from < to {
+            let x = |column: usize| {
+                row.pos.x
+                    + row
+                        .glyphs
+                        .get(column)
+                        .map_or(row.size.x, |glyph| glyph.pos.x)
+            };
+            rects.push(Rect::from_min_max(
+                pos2(x(from), row.pos.y),
+                pos2(x(to), row.pos.y + row.size.y),
+            ));
+        }
+        first += count + usize::from(row.ends_with_newline);
+    }
+    rects
+}
+
+/// Muestra de color.
+fn swatch(
+    ui: &mut Ui,
+    (r, g, b): (u8, u8, u8),
+    name: &str,
+    selected: bool,
+    palette: &Palette,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(vec2(26.0, 26.0), egui::Sense::click());
+    let lit = selected || response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    painter.circle_filled(
+        rect.center(),
+        if lit { 11.0 } else { 9.0 },
+        Color32::from_rgb(r, g, b),
+    );
+    if selected || response.has_focus() {
+        painter.circle_stroke(rect.center(), 12.5, Stroke::new(2.0, palette.text));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, name.to_owned())
+    });
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 impl Highlighter {
+    /// Barra flotante mientras la herramienta está prendida. `text` es la del
+    /// EPUB, sin grosores ni «página». Devuelve lo que se pidió borrar.
+    pub fn toolbar(
+        &mut self,
+        ctx: &Context,
+        solid: bool,
+        text: bool,
+        lang: Language,
+        palette: &Palette,
+    ) -> Option<Clear> {
+        if !self.on() {
+            self.confirm_clear = false;
+            return None;
+        }
+        let mut clear = None;
+        egui::Area::new(egui::Id::unique("koma_highlight_tools"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -64.0))
+            .fade_in(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(palette.reader_bar(solid))
+                    .stroke(Stroke::new(1.0, palette.border_strong))
+                    .corner_radius(RADIUS_CARD)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let names = [
+                                lang.pick("Amarillo", "Yellow"),
+                                lang.pick("Verde", "Green"),
+                                lang.pick("Celeste", "Blue"),
+                                lang.pick("Rosa", "Pink"),
+                            ];
+                            for (index, name) in names.into_iter().enumerate() {
+                                let selected =
+                                    self.tool == Tool::Pen && usize::from(self.color) == index;
+                                if swatch(ui, COLORS[index], name, selected, palette) {
+                                    self.color = index as u8;
+                                    self.tool = Tool::Pen;
+                                }
+                            }
+                            ui.separator();
+                            if !text {
+                                let labels = [
+                                    lang.pick("Fino", "Thin"),
+                                    lang.pick("Medio", "Medium"),
+                                    lang.pick("Grueso", "Thick"),
+                                ];
+                                for (width, label) in WIDTHS.into_iter().zip(labels) {
+                                    let button = compact_button(label, palette);
+                                    if ui.add(button.selected(self.width == width)).clicked() {
+                                        self.width = width;
+                                    }
+                                }
+                                ui.separator();
+                            }
+                            let slider = egui::Slider::new(&mut self.opacity, 20..=70).suffix("%");
+                            ui.add(slider)
+                                .on_hover_text(lang.pick("Opacidad", "Opacity"));
+                        });
+                        ui.horizontal(|ui| {
+                            let erasing = self.tool == Tool::Eraser;
+                            let eraser = compact_button(lang.pick("Borrador", "Eraser"), palette);
+                            if ui.add(eraser.selected(erasing)).clicked() {
+                                self.tool = if erasing { Tool::Pen } else { Tool::Eraser };
+                            }
+                            let label = lang.pick("Borrar página", "Clear page");
+                            if !text && ui.add(compact_button(label, palette)).clicked() {
+                                clear = Some(Clear::Page);
+                            }
+                            let label = if self.confirm_clear {
+                                lang.pick("¿Borrar todo el capítulo?", "Clear whole chapter?")
+                            } else {
+                                lang.pick("Borrar capítulo", "Clear chapter")
+                            };
+                            if ui.add(compact_button(label, palette)).clicked() {
+                                if self.confirm_clear {
+                                    clear = Some(Clear::All);
+                                }
+                                self.confirm_clear = !self.confirm_clear;
+                            }
+                            let done = compact_button(lang.pick("Listo", "Done"), palette);
+                            if ui.add(done).clicked() {
+                                self.tool = Tool::Off;
+                            }
+                        });
+                    });
+            });
+        clear
+    }
+
+    /// Atiende el puntero sobre un bloque de texto compuesto en `rect`. Los
+    /// bloques llegan de arriba abajo: el último que empieza antes del puntero
+    /// se queda con el extremo de la selección.
+    pub fn text_pointer(
+        &mut self,
+        ui: &Ui,
+        rect: Rect,
+        place: &TextBlock,
+        highlights: &mut TextHighlights,
+    ) {
+        let TextBlock {
+            doc,
+            chapter,
+            block,
+            len,
+            galley,
+        } = *place;
+        if !self.on() {
+            return;
+        }
+        let (pressed, down, pointer) = ui.input(|input| {
+            (
+                input.pointer.primary_pressed(),
+                input.pointer.primary_down(),
+                input.pointer.interact_pos(),
+            )
+        });
+        let Some(pos) = pointer else {
+            return;
+        };
+        let over = ui.rect_contains_pointer(rect.intersect(ui.clip_rect()));
+        if over {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+        let point = || TextPoint {
+            block,
+            char: (galley.cursor_from_pos(pos - rect.min).index.0 as u32).min(len),
+        };
+        match self.tool {
+            Tool::Pen if pressed && over => {
+                let from = point();
+                self.selection = Some(Selection {
+                    chapter,
+                    from,
+                    to: from,
+                });
+            }
+            Tool::Pen if down && pos.y >= rect.top() => {
+                if let Some(selection) = &mut self.selection {
+                    selection.to = point();
+                }
+            }
+            Tool::Eraser if down && over => {
+                let Some(list) = highlights.get_mut(doc) else {
+                    return;
+                };
+                let local = pos - rect.min.to_vec2();
+                let before = list.len();
+                list.retain(|mark| {
+                    let hit = mark.chapter == chapter
+                        && mark.block == block
+                        && mark.len == len
+                        && text_rects(galley, mark.start, mark.end)
+                            .iter()
+                            .any(|rect| rect.contains(local));
+                    !hit
+                });
+                self.changed |= list.len() != before;
+                if list.is_empty() {
+                    highlights.remove(doc);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Pinta, detrás del texto, lo resaltado de un bloque.
+    pub fn paint_text(
+        &self,
+        painter: &egui::Painter,
+        origin: Pos2,
+        place: &TextBlock,
+        highlights: &TextHighlights,
+    ) {
+        let TextBlock {
+            doc,
+            chapter,
+            block,
+            len,
+            galley,
+        } = *place;
+        let paint = |start: u32, end: u32, color: Color32| {
+            for rect in text_rects(galley, start, end) {
+                painter.rect_filled(rect.translate(origin.to_vec2()), 2.0, color);
+            }
+        };
+        for mark in highlights.get(doc).into_iter().flatten() {
+            if mark.chapter == chapter && mark.block == block && mark.len == len {
+                paint(mark.start, mark.end, fill(mark.color, mark.opacity));
+            }
+        }
+        if let Some(selection) = self.selection
+            && selection.chapter == chapter
+            && let Some((start, end)) = span(selection, block, len)
+        {
+            paint(start, end, fill(self.color, self.opacity));
+        }
+    }
+
+    /// Guarda la selección al soltar el botón, un tramo por bloque. `lengths`
+    /// tiene las letras de cada bloque del capítulo, 0 si no es texto.
+    pub fn finish_text(
+        &mut self,
+        ctx: &Context,
+        doc: &str,
+        chapter: u32,
+        lengths: impl Fn() -> Vec<u32>,
+        highlights: &mut TextHighlights,
+    ) {
+        if ctx.input(|input| input.pointer.primary_down()) {
+            return;
+        }
+        let Some(selection) = self.selection.take() else {
+            return;
+        };
+        if selection.chapter != chapter || selection.from == selection.to {
+            return;
+        }
+        for (block, len) in lengths().into_iter().enumerate() {
+            let block = block as u32;
+            if let Some((start, end)) = span(selection, block, len) {
+                highlights
+                    .entry(doc.to_owned())
+                    .or_default()
+                    .push(TextHighlight {
+                        chapter,
+                        block,
+                        start,
+                        end,
+                        len,
+                        color: self.color,
+                        opacity: self.opacity,
+                    });
+                self.changed = true;
+            }
+        }
+    }
+
+    /// Borra lo resaltado de un capítulo.
+    pub fn clear_text(&mut self, highlights: &mut TextHighlights, doc: &str, chapter: u32) {
+        let Some(list) = highlights.get_mut(doc) else {
+            return;
+        };
+        let before = list.len();
+        list.retain(|mark| mark.chapter != chapter);
+        self.changed |= list.len() != before;
+        if list.is_empty() {
+            highlights.remove(doc);
+        }
+    }
+
     pub fn on(&self) -> bool {
         self.tool != Tool::Off
     }
@@ -265,6 +621,18 @@ impl Highlighter {
     }
 }
 
+/// Qué parte de un bloque cae dentro de la selección.
+fn span(selection: Selection, block: u32, len: u32) -> Option<(u32, u32)> {
+    let first = selection.from.min(selection.to);
+    let last = selection.from.max(selection.to);
+    if block < first.block || block > last.block {
+        return None;
+    }
+    let start = if block == first.block { first.char } else { 0 };
+    let end = if block == last.block { last.char } else { len };
+    (start < end).then_some((start, end.min(len)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -308,6 +676,22 @@ mod tests {
         let mut curve = stroke(vec![(1000, 3000), (2000, 3900), (4000, 3000)]);
         straighten(&mut curve);
         assert_eq!(curve.points.len(), 3);
+    }
+
+    #[test]
+    fn a_selection_covers_whole_middle_blocks_in_either_direction() {
+        let point = |block, char| TextPoint { block, char };
+        let selection = Selection {
+            chapter: 0,
+            from: point(3, 4),
+            to: point(1, 7),
+        };
+        assert_eq!(span(selection, 0, 20), None);
+        assert_eq!(span(selection, 1, 20), Some((7, 20)));
+        assert_eq!(span(selection, 2, 20), Some((0, 20)));
+        assert_eq!(span(selection, 3, 20), Some((0, 4)));
+        // Un bloque sin texto no deja marca.
+        assert_eq!(span(selection, 2, 0), None);
     }
 
     #[test]

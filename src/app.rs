@@ -2304,7 +2304,9 @@ impl KomaApp {
         let style = &mut self.settings.book_style;
         book.view = self.settings.reader_view;
         book.keys = Keys::from_settings(&self.settings.shortcuts);
+        std::mem::swap(&mut book.highlights, &mut self.library.text_highlights);
         let outcome = book.show(ui, style, steps, back_label, lang, &self.palette);
+        std::mem::swap(&mut book.highlights, &mut self.library.text_highlights);
         self.settings.reader_view = book.view;
         let mut items = self.library.items.iter_mut();
         if let Some((chapter, total, permille)) = outcome.progress
@@ -2314,6 +2316,9 @@ impl KomaApp {
             if item.set_book_progress(chapter, total, permille) || opened {
                 self.mark_library_dirty(&ctx, false);
             }
+        }
+        if outcome.highlights_changed {
+            self.mark_library_dirty(&ctx, false);
         }
         if let Some(error) = &outcome.failed {
             self.toasts.error(format!(

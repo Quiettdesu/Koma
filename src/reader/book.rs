@@ -18,6 +18,7 @@ use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Lang
 use crate::core::storage::path_from_storage;
 use crate::core::workers::BgPool;
 use crate::reader::epub::{Block, Chapter, EpubDoc, TextKind};
+use crate::reader::highlight::{Clear, Highlighter, TextBlock, TextHighlights, Tool};
 use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::view::{truncate_chars, wheel_multiplier};
@@ -36,6 +37,8 @@ const ZOOM_STEP_LN: f32 = 0.1;
 #[derive(Debug, Default)]
 pub struct BookOutcome {
     pub back: bool,
+    /// Cambió lo resaltado: hay que guardarlo.
+    pub highlights_changed: bool,
     /// El libro no se pudo abrir: la app avisa y cierra la vista.
     pub failed: Option<String>,
     /// Capítulo, total de capítulos y milésimas leídas del capítulo.
@@ -113,6 +116,9 @@ pub struct BookReader {
     zoom_accum: f32,
     auto: AutoScroll,
     controls: Controls,
+    highlighter: Highlighter,
+    /// Texto resaltado; la app lo presta en cada frame, como `view`.
+    pub highlights: TextHighlights,
     /// Segundos por pantalla del avance automático; la app los guarda.
     /// Opciones de vista comunes con el lector de páginas.
     pub view: ReaderView,
@@ -153,6 +159,8 @@ impl BookReader {
             zoom_accum: 0.0,
             auto: AutoScroll::default(),
             controls: Controls::default(),
+            highlighter: Highlighter::default(),
+            highlights: TextHighlights::new(),
             view: ReaderView::default(),
             keys: Keys::default(),
             toc_frames: 0,
@@ -311,6 +319,8 @@ impl BookReader {
                 ui.spacing_mut().scroll.fade.strength = 0.0;
                 self.show_chapter(ui, *style, steps.1, lang, &sheet)
             });
+        self.highlight_tools(&ctx, lang, palette);
+        outcome.highlights_changed = std::mem::take(&mut self.highlighter.changed);
         if self.controls.update(&ctx, &self.keys, false) {
             self.show_bar(&ctx, style, back_label, lang, palette, &mut outcome);
         } else {
@@ -319,6 +329,24 @@ impl BookReader {
         }
         outcome.progress = self.progress();
         outcome
+    }
+
+    /// Guarda la selección que se soltó y muestra la barra del resaltador.
+    fn highlight_tools(&mut self, ctx: &Context, lang: Language, palette: &Palette) {
+        let (doc, chapter) = (&self.item.id, self.chapter as u32);
+        let content = &self.content;
+        let lengths = || match content {
+            Some(Ok(content)) => content.blocks.iter().map(text_len).collect(),
+            _ => Vec::new(),
+        };
+        self.highlighter
+            .finish_text(ctx, doc, chapter, lengths, &mut self.highlights);
+        let solid = self.view.solid_bars;
+        let clear = self.highlighter.toolbar(ctx, solid, true, lang, palette);
+        if clear == Some(Clear::All) {
+            self.highlighter
+                .clear_text(&mut self.highlights, doc, chapter);
+        }
     }
 
     fn handle_keys(
@@ -381,7 +409,9 @@ impl BookReader {
             .handle_keys(ctx, &keys, &mut self.view.auto_seconds);
         // Con el menú abierto, Escape solo lo cierra.
         if !egui::Popup::is_any_open(ctx) && pressed(Modifiers::NONE, &[Key::Escape]) {
-            if fullscreen {
+            if self.highlighter.on() {
+                self.highlighter.tool = Tool::Off;
+            } else if fullscreen {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             } else {
                 outcome.back = true;
@@ -450,6 +480,11 @@ impl BookReader {
                             .on_hover_text(lang.pick("Capítulo del libro", "Chapter of the book"));
                         }
                         ui.add_space(6.0);
+                        let pen = compact_button(lang.pick("Resaltar", "Highlight"), palette);
+                        let on = self.highlighter.on();
+                        if ui.add(pen.selected(on)).clicked() {
+                            self.highlighter.tool = if on { Tool::Off } else { Tool::Pen };
+                        }
                         view_menu(
                             ui,
                             lang,
@@ -691,6 +726,15 @@ impl BookReader {
             scroll = scroll.vertical_scroll_offset(offset.clamp(0.0, self.max_offset));
         }
 
+        if self.highlighter.on() {
+            // Arrastrar marca; se sigue avanzando con rueda, teclas y barra.
+            scroll = scroll.scroll_source(egui::scroll_area::ScrollSource {
+                drag: egui::scroll_area::DragScroll::Never,
+                ..egui::scroll_area::ScrollSource::ALL
+            });
+        }
+        let (highlighter, highlights) = (&mut self.highlighter, &mut self.highlights);
+        let (book, chapter) = (&self.item.id, self.chapter as u32);
         let (layout, pictures) = (&self.layout, &mut self.pictures);
         let (doc, pool, tx) = (&self.doc, &self.pool, &self.tx);
         let output = scroll.show_viewport(ui, |ui, viewport| {
@@ -750,12 +794,22 @@ impl BookReader {
                             ui.painter()
                                 .galley(pos2(x, rect.top()), marker, palette.muted);
                         }
+                        let place = TextBlock {
+                            doc: book,
+                            chapter,
+                            block: index as u32,
+                            len: text_len(block),
+                            galley: &galley,
+                        };
+                        highlighter.text_pointer(ui, text_rect, &place, highlights);
+                        highlighter.paint_text(ui.painter(), text_rect.min, &place, highlights);
+                        let selectable = !highlighter.on();
                         // `Ui::put` centraría los párrafos cortos.
                         let builder = egui::UiBuilder::new()
                             .max_rect(text_rect)
                             .layout(egui::Layout::top_down(egui::Align::Min));
                         ui.scope_builder(builder, |ui| {
-                            ui.add(egui::Label::new(galley).selectable(true));
+                            ui.add(egui::Label::new(galley).selectable(selectable));
                         });
                     }
                     Block::Image { entry, alt, size } if size.0 > 0 => {
@@ -812,6 +866,17 @@ impl BookReader {
         if output.inner || turn {
             self.step_chapter(&ctx, true, 0.0);
         }
+    }
+}
+
+/// Letras de un bloque de texto.
+fn text_len(block: &Block) -> u32 {
+    match block {
+        Block::Text { spans, .. } => spans
+            .iter()
+            .map(|span| span.text.chars().count())
+            .sum::<usize>() as u32,
+        _ => 0,
     }
 }
 
@@ -1032,6 +1097,54 @@ mod tests {
         }
         assert_eq!(reader.chapter, 1);
         assert!(reader.offset >= reader.max_offset - 1.0);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn dragging_over_text_highlights_it_and_survives_a_bigger_font() {
+        let path = std::env::temp_dir().join(format!("koma-mark-{}.epub", std::process::id()));
+        write_sample_epub(&path);
+        let mut library = crate::core::models::LibraryData::default();
+        let mut scan = crate::core::library::ScanOutcome::default();
+        scan.items
+            .push(crate::core::library::scan_archive(&path).unwrap());
+        crate::core::library::merge_scan(&mut library, &scan);
+        let item = library.items[0].clone();
+        let ctx = Context::default();
+        crate::ui::text::configure_fonts(&ctx);
+        let mut reader = BookReader::open(&ctx, item.clone());
+        settle(&ctx, &mut reader);
+        reader.highlighter.tool = Tool::Pen;
+        frame(&ctx, &mut reader, Vec::new());
+        // De arriba del primer bloque hasta bien abajo: toma lo visible.
+        // Dentro del segundo bloque, lejos de la barra de arriba y la del resaltador.
+        let top = reader.layout.tops[1];
+        let (from, to) = (pos2(200.0, top + 4.0), pos2(700.0, top + 40.0));
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        frame(&ctx, &mut reader, vec![egui::Event::PointerMoved(from)]);
+        frame(&ctx, &mut reader, vec![button(from, true)]);
+        frame(&ctx, &mut reader, vec![egui::Event::PointerMoved(to)]);
+        let outcome = frame(&ctx, &mut reader, vec![button(to, false)]);
+        let changed =
+            outcome.highlights_changed || frame(&ctx, &mut reader, Vec::new()).highlights_changed;
+        assert!(changed, "no guardó");
+        let marks = reader.highlights[&item.id].clone();
+        assert!(
+            marks
+                .iter()
+                .all(|mark| mark.start < mark.end && mark.end <= mark.len)
+        );
+        reader.view.auto_seconds = 12.0;
+        frame(&ctx, &mut reader, key(egui::Key::Plus));
+        frame(&ctx, &mut reader, Vec::new());
+        assert_eq!(reader.highlights[&item.id], marks);
+        let outcome = frame(&ctx, &mut reader, key(egui::Key::Escape));
+        assert!(!outcome.back && !reader.highlighter.on());
         std::fs::remove_file(path).unwrap();
     }
 }
