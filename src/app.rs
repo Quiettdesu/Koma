@@ -2505,6 +2505,7 @@ impl KomaApp {
 
 impl eframe::App for KomaApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        crate::report_first_frame();
         let ctx = ui.ctx().clone();
         let reading = self.reader.is_some() || self.book.is_some();
         let held = self.marks_open.then(|| marks::hold_keys(&ctx));
