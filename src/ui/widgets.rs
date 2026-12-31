@@ -814,7 +814,11 @@ pub fn cover_card(
         let focus = read.has_focus() || options.has_focus();
         ui.data_mut(|data| data.insert_temp(focus_id, focus));
     }
-    card.context_menu(menu);
+    // Como «Opciones»: con el cierre por defecto de egui, tocar el campo de
+    // categoría nueva o una casilla cierra el menú.
+    egui::Popup::context_menu(&card)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(menu);
     (clicked, card.clicked())
 }
 
@@ -942,4 +946,70 @@ pub fn empty_state(
             });
         });
     clicked
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::{Context, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+
+    #[test]
+    fn typing_in_the_right_click_menu_of_a_card_keeps_it_open() {
+        let ctx = Context::default();
+        crate::ui::text::configure_fonts(&ctx);
+        let palette = Palette::for_mode(true);
+        let mut draft = String::new();
+        let mut field = None;
+        let frame = |events: Vec<Event>, draft: &mut String, field: &mut Option<Rect>| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                cover_card(
+                    ui,
+                    egui::Id::unique("card"),
+                    Vec2::new(160.0, 240.0),
+                    160.0,
+                    &palette,
+                    Language::Es,
+                    |ui| {
+                        ui.allocate_exact_size(Vec2::new(160.0, 240.0), Sense::hover())
+                            .0
+                    },
+                    "Título",
+                    RichText::new("datos"),
+                    None,
+                    None,
+                    |ui| *field = Some(ui.text_edit_singleline(draft).rect),
+                );
+            });
+            output.textures_delta.clear();
+        };
+        let click = |pos: Pos2, button: PointerButton| {
+            let event = move |pressed| Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            [
+                vec![Event::PointerMoved(pos), event(true)],
+                vec![event(false)],
+            ]
+        };
+        frame(Vec::new(), &mut draft, &mut field);
+        for events in click(Pos2::new(60.0, 100.0), PointerButton::Secondary) {
+            frame(events, &mut draft, &mut field);
+        }
+        frame(Vec::new(), &mut draft, &mut field);
+        let target = field.expect("el menú no se abrió").center();
+        for events in click(target, PointerButton::Primary) {
+            frame(events, &mut draft, &mut field);
+        }
+        frame(Vec::new(), &mut draft, &mut field);
+        frame(vec![Event::Text("Leyendo".into())], &mut draft, &mut field);
+        assert_eq!(draft, "Leyendo");
+    }
 }

@@ -503,7 +503,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 Biblioteca y Siguiendo se filtran por título (sin distinguir acentos) y
 categoría, y se ordenan según `library_sort` de `settings.json`
 (`core/shelf.rs`). Las categorías viven en `library.json` (`categories`:
-nombre → claves `local:<id>` o `remote:<servidor>:<manga_id>`).
+nombre → claves `local:<id>` o `remote:<servidor>:<manga_id>`). Se crean y
+asignan desde el menú de cada tarjeta (clic derecho u «Opciones»), que se
+cierra solo al hacer clic afuera.
 
 `core/backup.rs` junta biblioteca y ajustes en un JSON. Restaurar valida el
 archivo, pide confirmación y antes guarda lo actual en `backups/` dentro de la
