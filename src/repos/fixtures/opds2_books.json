@@ -1,0 +1,46 @@
+{
+  "metadata": { "title": "Catálogo 2.0", "itemsPerPage": 25 },
+  "links": [
+    { "rel": "search", "href": "/opds2/buscar{?query,language}&type=search", "type": "application/opds+json", "templated": true },
+    { "rel": ["next"], "href": "?page=2", "type": "application/opds+json" }
+  ],
+  "navigation": [
+    { "title": "Novelas", "href": "novelas", "type": "application/opds+json", "rel": "collection" },
+    { "title": "Local", "href": "file:///etc/passwd", "type": "application/opds+json" }
+  ],
+  "groups": [
+    {
+      "metadata": { "title": "Novelas repetidas" },
+      "links": [{ "rel": "self", "href": "novelas", "type": "application/opds+json" }],
+      "publications": [{ "metadata": { "title": "No se lista" }, "links": [] }]
+    },
+    {
+      "metadata": { "title": "Ensayos" },
+      "links": [{ "rel": ["self", "popular"], "href": "ensayos", "type": "application/opds+json" }],
+      "publications": []
+    }
+  ],
+  "publications": [
+    {
+      "metadata": {
+        "title": { "es": "El faro" },
+        "author": [{ "name": "Ana Prueba" }, "Beto Ejemplo"],
+        "language": "es",
+        "description": "Un faro &amp; su guardián.<br><br>Segunda parte."
+      },
+      "links": [
+        { "rel": "http://opds-spec.org/acquisition/sample", "href": "/muestra.epub", "type": "application/epub+zip" },
+        { "rel": "http://opds-spec.org/acquisition/open-access", "href": "/bajar/1?glob=*.pdf", "type": "application/pdf" },
+        { "rel": "http://opds-spec.org/acquisition/open-access", "href": "/bajar/1.epub", "type": "application/epub+zip", "title": "EPUB 3" }
+      ],
+      "images": [
+        { "href": "/tapas/grande.jpg", "type": "image/jpeg", "width": "1600" },
+        { "href": "/tapas/chica.jpg", "type": "image/jpeg", "width": 400 }
+      ]
+    },
+    {
+      "metadata": { "title": "En préstamo" },
+      "links": [{ "rel": "http://opds-spec.org/acquisition/borrow", "href": "/prestar", "type": "application/opds-publication+json" }]
+    }
+  ]
+}

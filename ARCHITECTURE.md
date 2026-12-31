@@ -115,7 +115,7 @@ src/
 │                        overlay sin reallocación, detalle Tachimanga y capítulos
 └── repos/
     ├── store.rs         ReposStore (config Suwayomi + URLs v0.1) y validación
-    ├── opds.rs          cliente OPDS 1.2: feeds, búsqueda y descarga de EPUB
+    ├── opds.rs          cliente OPDS 1.2 y 2.0: feeds, búsqueda y descarga de EPUB y PDF
     ├── suwayomi.rs      SuwayomiClient (GraphQL), modelos (contentWarning,
     │                    genre, status, sourceId), errores con timeouts y
     │                    SuwayomiController (acciones, avisos, arranque/parada)
@@ -144,7 +144,7 @@ administrado: contiene `bin/Suwayomi-Server.jar`, la base de datos y
 extensiones de Suwayomi, `server.conf`, y `suwayomi.log` con la salida del
 proceso.
 
-`books/` contiene los EPUB bajados de catálogos OPDS. Es una carpeta más de la
+`books/` contiene los EPUB y PDF bajados de catálogos OPDS. Es una carpeta más de la
 Biblioteca, no una caché: Koma no la borra sola.
 
 La carpeta `cache/` guarda exclusivamente datos regenerables con límite de
@@ -409,14 +409,19 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `BookReader` compone el texto con egui en una columna de unos 65–70 caracteres.
   El progreso es capítulo + milésimas, por el mismo guardado atómico de siempre.
 - `repos/opds.rs` devuelve un `Feed` con entradas y URLs absolutas. `parse_feed`
-  elige el formato: para sumar OPDS 2.0 (JSON) alcanza con otro lector que
-  produzca el mismo `Feed`. Las rarezas de Gutenberg viven en `adapt_gutenberg`.
+  elige el formato: `parse_atom` lee OPDS 1.2 y `parse_json` OPDS 2.0. Las
+  rarezas de Gutenberg viven en `adapt_gutenberg`.
+- De un grupo de OPDS 2.0 se muestra el enlace a su sección, no los libros que
+  adelanta. Préstamos, muestras y audiolibros no cuentan como descarga.
 - La búsqueda usa el enlace `search` del feed (OpenSearch o plantilla). Si un
   catálogo no lo ofrece, el campo queda desactivado.
 - `BooksView` pide las páginas en hilos con un contador de generación: cambiar de
   página descarta lo viejo. Las descargas siguen aunque cambies de sección.
-- El EPUB se baja a un temporal en `books/`, se valida y se renombra. Si no trae
-  portada, la del catálogo se guarda al lado como `.<archivo>.cover`.
+- El libro se baja a un temporal en `books/`, se valida y se renombra. Si hay EPUB
+  y PDF se baja el EPUB. Si un EPUB no trae portada, la del catálogo se guarda al
+  lado como `.<archivo>.cover`.
+- Un PDF bajado se llama `Título - Autor [código].pdf`; el escaneo quita el
+  código del título.
 - Las portadas del catálogo usan la misma `RemoteImageCache` que Suwayomi.
 
 ### Búsqueda, categorías y copia de seguridad

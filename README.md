@@ -22,8 +22,8 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Zoom, pantalla completa, atajos de teclado y velocidad de scroll configurable.
 
 **Libros en línea (catálogos OPDS, sin Suwayomi)**
-- Recorrer y buscar en catálogos como Project Gutenberg, textos.info o el de tu propio Calibre.
-- Ver portada, autor, idioma y resumen, y descargar el EPUB directo a tu biblioteca.
+- Recorrer y buscar en catálogos como Project Gutenberg, textos.info, Internet Archive o el de tu propio Calibre.
+- Ver portada, autor, idioma y resumen, y descargar el EPUB o PDF directo a tu biblioteca.
 
 **En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
 - Explorar y buscar en las fuentes de las extensiones que instales.
@@ -44,7 +44,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
 
-Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña y los que solo ofrecen OPDS 2.0 (JSON), como Internet Archive, todavía no funcionan.
+Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
 
 ## Instalar y ejecutar
 
@@ -113,8 +113,8 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Zoom, fullscreen, keyboard shortcuts and configurable scroll speed.
 
 **Books online (OPDS catalogs, no Suwayomi needed)**
-- Browse and search catalogs such as Project Gutenberg, textos.info or your own Calibre.
-- See cover, author, language and summary, and download the EPUB straight into your library.
+- Browse and search catalogs such as Project Gutenberg, textos.info, the Internet Archive or your own Calibre.
+- See cover, author, language and summary, and download the EPUB or PDF straight into your library.
 
 **Online, through [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
 - Browse and search the sources of the extensions you install.
@@ -135,7 +135,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts EPUB and PDF books, local manga, OPDS catalogs and Suwayomi sources in one window.
 
-What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login and those that only offer OPDS 2.0 (JSON), such as the Internet Archive, don't work yet.
+What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
 
 ## Build and run
 

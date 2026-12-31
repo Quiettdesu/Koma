@@ -558,7 +558,7 @@ impl RepoSettings {
             if !missing.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
-                        RichText::new(lang.pick("Gratis y legales:", "Free and legal:"))
+                        RichText::new(lang.pick("Catálogos gratis:", "Free catalogs:"))
                             .size(11.5)
                             .color(palette.muted),
                     );

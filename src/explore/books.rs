@@ -1,4 +1,4 @@
-//! Sección Libros de Explorar: recorre catálogos OPDS y descarga EPUB.
+//! Sección Libros de Explorar: recorre catálogos OPDS y descarga EPUB y PDF.
 //!
 //! La red y el disco van en hilos de trabajo. Cambiar de página sube la
 //! generación: los pedidos en cola se saltean y las respuestas viejas se tiran.
@@ -555,8 +555,8 @@ impl BooksView {
         let Some(file) = book.files.first() else {
             ui.label(
                 RichText::new(lang.pick(
-                    "Este catálogo no ofrece el libro como EPUB de descarga directa.",
-                    "This catalog doesn't offer the book as a direct EPUB download.",
+                    "Este catálogo no ofrece el libro como EPUB o PDF de descarga directa.",
+                    "This catalog doesn't offer the book as a direct EPUB or PDF download.",
                 ))
                 .color(palette.muted),
             );
@@ -609,10 +609,12 @@ impl BooksView {
         let mut clicked = false;
         ui.horizontal(|ui| {
             clicked = primary_button(ui, label, palette).clicked();
-            if let Some(size) = file.size {
-                let size = RichText::new(megabytes(size, lang));
-                ui.label(size.size(12.5).color(palette.muted));
-            }
+            let format = if file.pdf { "PDF" } else { "EPUB" };
+            let detail = match file.size {
+                Some(size) => format!("{format}, {}", megabytes(size, lang)),
+                None => format.to_owned(),
+            };
+            ui.label(RichText::new(detail).size(12.5).color(palette.muted));
         });
         clicked.then(|| Action::Download(file.clone(), name))
     }
@@ -914,6 +916,7 @@ mod tests {
                 url: format!("https://libros.example/{title}"),
                 label: "EPUB".to_owned(),
                 size: None,
+                pdf: false,
             }],
             ..Entry::default()
         }

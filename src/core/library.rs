@@ -17,6 +17,8 @@ const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const CBZ_EXTENSION: &str = "cbz";
 const PDF_EXTENSION: &str = "pdf";
 const EPUB_EXTENSION: &str = "epub";
+/// Abre el código que distingue los PDF bajados de un catálogo: `Título [1a2b3c4d]`.
+pub const BOOK_ID_OPEN: &str = " [";
 
 /// Un ítem detectado durante el escaneo, todavía sin progreso de lectura.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,6 +237,13 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
     }
 }
 
+fn without_book_id(name: &str) -> &str {
+    name.strip_suffix(']')
+        .and_then(|name| name.rsplit_once(BOOK_ID_OPEN))
+        .filter(|(_, id)| id.len() == 8 && id.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .map_or(name, |(title, _)| title)
+}
+
 /// Lee lo necesario de un `.cbz`, `.pdf` o `.epub` para listarlo.
 pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
     let mut title = path
@@ -248,6 +257,7 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
         author = doc.author;
         doc.chapters.len() as u32
     } else if is_pdf_path(path) {
+        title = without_book_id(&title).to_owned();
         PdfDoc::new(path.to_owned()).page_count()? as u32
     } else {
         count_cbz_pages(path)?

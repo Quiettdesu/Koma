@@ -1,8 +1,7 @@
-//! Catálogos de libros OPDS: lectura de feeds, búsqueda y descarga de EPUB.
+//! Catálogos de libros OPDS: lectura de feeds, búsqueda y descarga de libros.
 //!
-//! [`Feed`] no depende del formato: hoy lo llena el lector de OPDS 1.2 (Atom);
-//! OPDS 2.0 (JSON) solo necesita otro lector en [`parse_feed`]. Todo es
-//! bloqueante: se usa desde hilos de trabajo.
+//! [`Feed`] no depende del formato: [`parse_feed`] lo llena desde OPDS 1.2
+//! (Atom) o 2.0 (JSON). Todo es bloqueante: se usa desde hilos de trabajo.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -13,8 +12,10 @@ use std::time::Duration;
 use quick_xml::events::{BytesStart, Event};
 use reqwest::Url;
 use reqwest::blocking::{Client, Response};
+use serde_json::Value;
 
-use crate::core::library::item_id;
+use crate::core::library::{BOOK_ID_OPEN, is_pdf_path, item_id};
+use crate::core::pdf::PdfDoc;
 use crate::core::xml;
 use crate::reader::epub::{EpubDoc, cover_beside};
 
@@ -24,15 +25,18 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_FEED_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_BOOK_BYTES: u64 = 512 * 1024 * 1024;
 const EPUB_TYPE: &str = "application/epub+zip";
+const PDF_TYPE: &str = "application/pdf";
+const OPDS2_TYPE: &str = "application/opds+json";
 const ACQUISITION: &str = "http://opds-spec.org/acquisition";
 
 /// Catálogos públicos que se ofrecen con un clic en Ajustes.
-pub const QUICK_CATALOGS: [(&str, &str); 2] = [
+pub const QUICK_CATALOGS: [(&str, &str); 3] = [
     (
         "Project Gutenberg",
         "https://www.gutenberg.org/ebooks.opds/",
     ),
     ("textos.info", "https://www.textos.info/catalogo.atom"),
+    ("Internet Archive", "https://archive.org/services/opds"),
 ];
 
 /// Una página de un catálogo.
@@ -67,7 +71,7 @@ pub struct Entry {
     pub open: Option<String>,
     /// Tiene enlaces para conseguir el libro, sirvan o no para Koma.
     pub is_book: bool,
-    /// Ediciones EPUB de descarga directa, la recomendada primero.
+    /// Ediciones de descarga directa, la recomendada primero y los PDF al final.
     pub files: Vec<BookFile>,
 }
 
@@ -76,6 +80,8 @@ pub struct BookFile {
     pub url: String,
     pub label: String,
     pub size: Option<u64>,
+    /// PDF en lugar de EPUB.
+    pub pdf: bool,
 }
 
 impl Feed {
@@ -126,17 +132,26 @@ pub fn book_file_name(entry: &Entry, file: &BookFile) -> String {
     let short: String = squeeze(&clean).chars().take(56).collect();
     let short = short.trim_matches(['.', ' ']);
     let short = if short.is_empty() { "Libro" } else { short };
-    format!("{short} {}.epub", &item_id(&file.url)[..8])
+    let id = &item_id(&file.url)[..8];
+    // Un PDF toma el título del archivo: el escaneo reconoce los corchetes y
+    // quita el código.
+    if file.pdf {
+        format!("{short}{BOOK_ID_OPEN}{id}].pdf")
+    } else {
+        format!("{short} {id}.epub")
+    }
 }
 
-/// Descarga `url` a `dest` pasando por un temporal, y comprueba que sea un EPUB
-/// legible. `progress(recibidos, total)` devuelve `false` para cancelar.
+/// Descarga `url` a `dest` pasando por un temporal, y comprueba que sea un libro
+/// legible: EPUB o PDF, según la extensión de `dest`. `progress(recibidos, total)` devuelve `false` para cancelar.
 pub fn download_book(
     url: &str,
     dest: &Path,
     progress: &mut dyn FnMut(u64, Option<u64>) -> bool,
 ) -> Result<(), String> {
-    let response = get(url, &format!("{EPUB_TYPE}, */*;q=0.5"), DOWNLOAD_TIMEOUT)?;
+    let pdf = is_pdf_path(dest);
+    let kind = if pdf { PDF_TYPE } else { EPUB_TYPE };
+    let response = get(url, &format!("{kind}, */*;q=0.5"), DOWNLOAD_TIMEOUT)?;
     let total = response.content_length().filter(|total| *total > 0);
     let dir = dest.parent().ok_or("Ruta de destino inválida.")?;
     let name = dest.file_name().unwrap_or_default().to_string_lossy();
@@ -145,7 +160,11 @@ pub fn download_book(
     let temp = dest.with_file_name(format!(".{name}.download"));
 
     let result = save_book(response, total, &temp, progress).and_then(|()| {
-        EpubDoc::open(&temp)?;
+        if pdf {
+            PdfDoc::new(temp.clone()).page_count()?;
+        } else {
+            EpubDoc::open(&temp)?;
+        }
         fs::rename(&temp, dest).map_err(|error| format!("No se pudo guardar el libro: {error}"))
     });
     if result.is_err() {
@@ -154,10 +173,11 @@ pub fn download_book(
     result
 }
 
-/// Guarda la portada del catálogo si el libro no trae una. Sin ella el libro se
+/// Guarda la portada del catálogo si el EPUB no trae una; la de un PDF es su
+/// primera página. Sin ella el libro se
 /// lee igual, así que los fallos no se informan.
 pub fn save_missing_cover(url: &str, book: &Path) {
-    if EpubDoc::open(book).is_ok_and(|doc| doc.cover_rgba().is_ok()) {
+    if is_pdf_path(book) || EpubDoc::open(book).is_ok_and(|doc| doc.cover_rgba().is_ok()) {
         return;
     }
     if let Ok((bytes, _)) = fetch(url)
@@ -237,7 +257,8 @@ fn network_error(error: reqwest::Error) -> String {
 
 /// Contenido y URL final, tras las redirecciones.
 fn fetch(url: &str) -> Result<(Vec<u8>, Url), String> {
-    let accept = "application/atom+xml, application/xml;q=0.9, */*;q=0.5";
+    let accept =
+        "application/atom+xml, application/opds+json;q=0.9, application/xml;q=0.9, */*;q=0.5";
     let response = get(url, accept, FEED_TIMEOUT)?;
     let base = response.url().clone();
     let mut bytes = Vec::new();
@@ -254,18 +275,190 @@ fn fetch(url: &str) -> Result<(Vec<u8>, Url), String> {
 /// Lee un feed en cualquiera de los formatos admitidos.
 pub fn parse_feed(bytes: &[u8], base: &Url) -> Result<Feed, String> {
     let text = xml::decode(bytes);
-    if text.trim_start().starts_with('{') {
-        return Err(
-            "Este catálogo usa OPDS 2.0 (JSON). Koma por ahora lee OPDS 1.2 (Atom).".to_owned(),
-        );
-    }
-    let mut feed =
-        parse_atom(&text, base).ok_or("La dirección no devolvió un catálogo OPDS.".to_owned())?;
+    let feed = if text.trim_start().starts_with('{') {
+        parse_json(&text, base)
+    } else {
+        parse_atom(&text, base)
+    };
+    let mut feed = feed.ok_or("La dirección no devolvió un catálogo OPDS.".to_owned())?;
     merge_editions(&mut feed.entries);
     if base.host_str().is_some_and(is_gutenberg) {
         adapt_gutenberg(&mut feed);
     }
+    for entry in &mut feed.entries {
+        entry.files.sort_by_key(|file| file.pdf);
+    }
     Ok(feed)
+}
+
+/// Si el tipo de un enlace es un libro que Koma lee, `Some(es_pdf)`.
+fn book_kind(kind: &str) -> Option<bool> {
+    if kind.starts_with(EPUB_TYPE) {
+        Some(false)
+    } else {
+        kind.starts_with(PDF_TYPE).then_some(true)
+    }
+}
+
+/// Comprar, pedir prestado o ver una muestra no son descargas directas.
+fn is_direct(rel: &str) -> bool {
+    rel.strip_prefix(ACQUISITION)
+        .is_some_and(|kind| matches!(kind, "" | "/open-access"))
+}
+
+fn parse_json(text: &str, base: &Url) -> Option<Feed> {
+    let root: Value = serde_json::from_str(text).ok()?;
+    let sections = ["navigation", "publications", "groups"];
+    if !sections.iter().any(|name| root[*name].is_array()) {
+        return None;
+    }
+    let mut feed = Feed {
+        title: json_text(&root["metadata"]["title"]).unwrap_or_default(),
+        next: json_link(&root, "next", base),
+        search: items(&root["links"])
+            .find(|link| has_rel(link, "search"))
+            .and_then(|link| json_search(link["href"].as_str()?, base))
+            .map(Search::Template),
+        ..Feed::default()
+    };
+    json_entries(&mut feed, &root, base);
+    for group in items(&root["groups"]) {
+        // Un grupo adelanta parte de otra sección: alcanza con el enlace a ella.
+        match json_link(group, "self", base) {
+            Some(url) => {
+                let title = json_text(&group["metadata"]["title"]);
+                push_category(&mut feed, title, url);
+            }
+            None => json_entries(&mut feed, group, base),
+        }
+    }
+    Some(feed)
+}
+
+fn json_entries(feed: &mut Feed, section: &Value, base: &Url) {
+    for link in items(&section["navigation"]) {
+        let kind = link["type"].as_str().unwrap_or(OPDS2_TYPE);
+        let opens = kind.starts_with(OPDS2_TYPE) || kind.starts_with("application/atom+xml");
+        if let Some(url) = web_url(link, base).filter(|_| opens) {
+            push_category(feed, json_text(&link["title"]), url);
+        }
+    }
+    let books = items(&section["publications"]).filter_map(|book| json_book(book, base));
+    feed.entries.extend(books);
+}
+
+fn push_category(feed: &mut Feed, title: Option<String>, url: String) {
+    let known = |entry: &Entry| entry.open.as_ref() == Some(&url);
+    if let Some(title) = title
+        && !feed.entries.iter().any(known)
+    {
+        feed.entries.push(Entry {
+            title,
+            open: Some(url),
+            ..Entry::default()
+        });
+    }
+}
+
+fn json_book(book: &Value, base: &Url) -> Option<Entry> {
+    let data = &book["metadata"];
+    let authors: Vec<String> = items(&data["author"]).filter_map(json_text).collect();
+    let files = items(&book["links"]).filter_map(|link| {
+        let pdf = book_kind(link["type"].as_str()?)?;
+        let direct = items(&link["rel"]).any(|rel| rel.as_str().is_some_and(is_direct));
+        Some(BookFile {
+            url: web_url(link, base).filter(|_| direct)?,
+            label: json_text(&link["title"]).unwrap_or_default(),
+            size: link["properties"]["size"].as_u64(),
+            pdf,
+        })
+    });
+    // Algunos catálogos mandan el ancho como texto.
+    let width = |image: &Value| match &image["width"] {
+        Value::String(width) => width.parse().unwrap_or(0),
+        width => width.as_u64().unwrap_or(0),
+    };
+    let mut images: Vec<(u64, String)> = items(&book["images"])
+        .filter_map(|image| Some((width(image), web_url(image, base)?)))
+        .collect();
+    images.sort_by_key(|(width, _)| *width);
+    Some(Entry {
+        title: json_text(&data["title"])?,
+        author: (!authors.is_empty()).then(|| authors.join(", ")),
+        summary: html_text(data["description"].as_str().unwrap_or_default()),
+        languages: items(&data["language"])
+            .filter_map(|code| Some(code.as_str()?.to_owned()))
+            .collect(),
+        cover: images.last().map(|(_, url)| url.clone()),
+        thumbnail: images.first().map(|(_, url)| url.clone()),
+        open: None,
+        is_book: true,
+        files: files.collect(),
+    })
+}
+
+/// OPDS 2.0 permite un valor suelto donde va una lista.
+fn items(value: &Value) -> impl Iterator<Item = &Value> {
+    match value {
+        Value::Array(list) => list.as_slice(),
+        Value::Null => &[],
+        one => std::slice::from_ref(one),
+    }
+    .iter()
+}
+
+/// Un texto puede venir suelto, por idioma o como `{"name": …}`.
+fn json_text(value: &Value) -> Option<String> {
+    let text = match value {
+        Value::String(text) => text.clone(),
+        Value::Object(map) => match map.get("name") {
+            Some(name) => json_text(name)?,
+            None => map.values().find_map(Value::as_str)?.to_owned(),
+        },
+        _ => return None,
+    };
+    Some(squeeze(&text)).filter(|text| !text.is_empty())
+}
+
+fn has_rel(link: &Value, rel: &str) -> bool {
+    items(&link["rel"]).any(|value| value == rel)
+}
+
+fn json_link(section: &Value, rel: &str, base: &Url) -> Option<String> {
+    items(&section["links"])
+        .find(|link| has_rel(link, rel))
+        .and_then(|link| web_url(link, base))
+}
+
+fn web_url(link: &Value, base: &Url) -> Option<String> {
+    let url = base.join(link["href"].as_str()?.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.into())
+}
+
+/// Pasa `buscar{?query,language}` a la forma `buscar?query={searchTerms}`.
+fn json_search(href: &str, base: &Url) -> Option<String> {
+    let mut template = String::new();
+    let mut rest = href;
+    while let Some((before, after)) = rest.split_once('{') {
+        let (names, tail) = after.split_once('}')?;
+        template.push_str(before);
+        let mark = names
+            .chars()
+            .next()
+            .filter(|mark| matches!(mark, '?' | '&'));
+        let mut names = names.trim_start_matches(['?', '&']).split(',');
+        if let Some(name) = names.find(|name| matches!(*name, "query" | "searchTerms" | "q")) {
+            if let Some(mark) = mark {
+                template.push_str(&format!("{mark}{name}="));
+            }
+            template.push_str("{searchTerms}");
+        }
+        rest = tail;
+    }
+    template.push_str(rest);
+    let url = base.join(&template).ok()?;
+    let url = url.as_str().replace("%7B", "{").replace("%7D", "}");
+    (url.starts_with("http") && url.contains("{searchTerms}")).then_some(url)
 }
 
 /// Qué etiqueta de Atom está juntando texto.
@@ -457,16 +650,15 @@ fn entry_link(entry: &mut Entry, tag: &BytesStart, base: &Url) {
         }
         rel if rel.starts_with(ACQUISITION) => {
             entry.is_book = true;
-            // Comprar, pedir prestado o suscribirse no son descargas directas.
-            let direct = matches!(&rel[ACQUISITION.len()..], "" | "/open-access");
-            if direct && link.kind.starts_with(EPUB_TYPE) {
+            if let Some(pdf) = book_kind(&link.kind).filter(|_| is_direct(rel)) {
                 entry.files.push(BookFile {
                     url: link.href,
                     label: xml::attr(tag, "title")
                         .map(|title| squeeze(&title))
                         .filter(|title| !title.is_empty())
-                        .unwrap_or_else(|| "EPUB".to_owned()),
+                        .unwrap_or_default(),
                     size: xml::attr(tag, "length").and_then(|size| size.trim().parse().ok()),
+                    pdf,
                 });
             }
         }
@@ -699,13 +891,16 @@ mod tests {
             Some("https://libros.example/tapas/1-chica.jpg")
         );
         assert_eq!(
-            book.files,
-            [BookFile {
+            book.files[0],
+            BookFile {
                 url: "https://libros.example/bajar/1.epub".to_owned(),
                 label: "EPUB 3".to_owned(),
                 size: Some(2048),
-            }]
+                pdf: false,
+            }
         );
+        assert_eq!(book.files.len(), 2);
+        assert!(book.files[1].pdf, "el PDF queda como alternativa");
         let for_sale = &feed.entries[1];
         assert!(for_sale.is_book && for_sale.files.is_empty());
         assert_eq!(for_sale.summary, "Resumen de respaldo.");
@@ -758,10 +953,53 @@ mod tests {
     }
 
     #[test]
+    fn json_feeds_give_the_same_entries_as_atom() {
+        let feed = feed(
+            include_str!("fixtures/opds2_books.json"),
+            "https://libros.example/opds2/inicio",
+        );
+        assert_eq!(feed.title, "Catálogo 2.0");
+        assert_eq!(
+            feed.next.as_deref(),
+            Some("https://libros.example/opds2/inicio?page=2")
+        );
+        let Some(Search::Template(template)) = &feed.search else {
+            panic!("falta la plantilla de búsqueda");
+        };
+        assert_eq!(
+            fill_template(template, "té & año"),
+            "https://libros.example/opds2/buscar?query=t%C3%A9%20%26%20a%C3%B1o&type=search"
+        );
+        let titles: Vec<&str> = feed.entries.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["Novelas", "El faro", "En préstamo", "Ensayos"]);
+        assert_eq!(
+            feed.entries[3].open.as_deref(),
+            Some("https://libros.example/opds2/ensayos")
+        );
+
+        let book = &feed.entries[1];
+        assert_eq!(book.author.as_deref(), Some("Ana Prueba, Beto Ejemplo"));
+        assert_eq!(book.languages, ["es"]);
+        assert_eq!(book.summary, "Un faro & su guardián.\nSegunda parte.");
+        assert!(book.cover.as_deref().unwrap().ends_with("grande.jpg"));
+        assert!(book.thumbnail.as_deref().unwrap().ends_with("chica.jpg"));
+        let files: Vec<_> = book.files.iter().map(|f| (f.url.as_str(), f.pdf)).collect();
+        assert_eq!(
+            files,
+            [
+                ("https://libros.example/bajar/1.epub", false),
+                ("https://libros.example/bajar/1?glob=*.pdf", true)
+            ],
+            "el EPUB va primero y la muestra no cuenta"
+        );
+        assert!(feed.entries[2].is_book && feed.entries[2].files.is_empty());
+    }
+
+    #[test]
     fn unsupported_answers_are_explained() {
         let base = Url::parse("https://libros.example/").unwrap();
-        let error = parse_feed(b" {\"metadata\":{}}", &base).unwrap_err();
-        assert!(error.contains("OPDS 2.0"), "{error}");
+        assert!(parse_feed(b" {\"detail\":\"no\"}", &base).is_err());
+        assert!(parse_feed(b"{\"navigation\":", &base).is_err());
         assert!(parse_feed(b"<html><title>Hola</title></html>", &base).is_err());
     }
 
@@ -776,12 +1014,26 @@ mod tests {
             url: url.to_owned(),
             label: String::new(),
             size: None,
+            pdf: false,
         };
         let name = book_file_name(&entry, &file("https://a/1"));
         assert!(name.starts_with("¿Qué a b c - ñ"), "{name}");
         assert!(!name.contains(['/', '\\', ':', '?']) && name.len() < 200);
         assert_eq!(name, book_file_name(&entry, &file("https://a/1")));
         assert_ne!(name, book_file_name(&entry, &file("https://a/2")));
+
+        let mut pdf = file("https://a/1");
+        pdf.pdf = true;
+        let name = book_file_name(&entry, &pdf);
+        let dir = temp_dir("pdf");
+        let path = dir.join(&name);
+        let url = serve(crate::core::pdf::tests::sample_pdf(2), 1);
+        download_book(&url, &path, &mut |_, _| true).unwrap();
+        let item = crate::core::library::scan_archive(&path).unwrap();
+        assert_eq!(item.total_pages, 2);
+        assert!(item.title.starts_with("¿Qué a b c - ñ"), "{}", item.title);
+        assert!(item.title.ends_with('ñ'), "sin el código: {}", item.title);
+        let _ = fs::remove_dir_all(dir);
     }
 
     /// Servidor HTTP mínimo: responde lo mismo a cada pedido.
