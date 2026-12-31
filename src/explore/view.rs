@@ -450,7 +450,7 @@ impl ExploreView {
             }
         }
 
-        let sources = prioritized_sources(&suwayomi.sources, settings);
+        let sources = prioritized_sources(&suwayomi.sources, settings, self.selected_source);
 
         if let Some(selected) = self.selected_source
             && !sources.iter().any(|source| source.id == selected)
@@ -1032,6 +1032,26 @@ impl ExploreView {
                         }
                     });
                 });
+            if let Some(selected) = selected_source {
+                let variants = language_variants(&suwayomi.sources, settings, selected);
+                if variants.len() > 1 {
+                    egui::ComboBox::from_id_salt("koma_source_language")
+                        .selected_text(language_label(&selected.lang, lang))
+                        .show_ui(ui, |ui| {
+                            for source in variants {
+                                let label = language_label(&source.lang, lang);
+                                if ui
+                                    .selectable_label(source.id == selected.id, label)
+                                    .clicked()
+                                {
+                                    new_selection = Some(Some(source.id));
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(lang.pick("Idioma de la fuente", "Source language"));
+                }
+            }
             if suwayomi.sources_loading {
                 ui.spinner();
             }
@@ -2663,8 +2683,13 @@ fn source_label(source: &Source) -> String {
 }
 
 /// Una fuente por extensión: entre sus variantes queda la del mejor idioma
-/// (preferidos, multi, inglés y después cualquiera).
-fn prioritized_sources(sources: &[Source], settings: &AppSettings) -> Vec<Source> {
+/// (preferidos, multi, inglés y después cualquiera), salvo que se haya elegido
+/// otra a mano.
+fn prioritized_sources(
+    sources: &[Source],
+    settings: &AppSettings,
+    chosen: Option<i64>,
+) -> Vec<Source> {
     let mut filtered: Vec<Source> = sources
         .iter()
         .filter(|source| settings.show_adult || !source.is_adult())
@@ -2683,9 +2708,38 @@ fn prioritized_sources(sources: &[Source], settings: &AppSettings) -> Vec<Source
         };
         (rank, lang, source_label(source).to_lowercase())
     });
+    let chosen = chosen.and_then(|id| filtered.iter().find(|source| source.id == id).cloned());
     let mut seen = HashSet::new();
     filtered.retain(|source| seen.insert(source.variant_key()));
+    if let Some(chosen) = chosen
+        && let Some(slot) = filtered
+            .iter_mut()
+            .find(|source| source.variant_key() == chosen.variant_key())
+    {
+        *slot = chosen;
+    }
     filtered
+}
+
+/// Los idiomas en que está la fuente elegida: preferidos primero y el resto por
+/// nombre.
+fn language_variants<'a>(
+    sources: &'a [Source],
+    settings: &AppSettings,
+    selected: &Source,
+) -> Vec<&'a Source> {
+    let mut variants: Vec<&Source> = sources
+        .iter()
+        .filter(|source| settings.show_adult || !source.is_adult())
+        .filter(|source| source.variant_key() == selected.variant_key())
+        .collect();
+    variants.sort_by_cached_key(|source| {
+        (
+            settings.language_rank(&source.lang).unwrap_or(usize::MAX),
+            language_label(&source.lang, settings.language),
+        )
+    });
+    variants
 }
 
 fn active_source_ids(sources: &[Source]) -> Vec<i64> {
@@ -3365,16 +3419,27 @@ mod tests {
             ..AppSettings::default()
         };
         let ids = |settings: &AppSettings| -> Vec<i64> {
-            prioritized_sources(&sources, settings)
+            prioritized_sources(&sources, settings, None)
                 .iter()
                 .map(|source| source.id)
                 .collect()
         };
         assert_eq!(ids(&settings), [3, 4]);
+        // Elegida a mano, esa variante ocupa el lugar de la preferida.
+        let chosen = prioritized_sources(&sources, &settings, Some(1));
+        assert_eq!(
+            chosen.iter().map(|source| source.id).collect::<Vec<_>>(),
+            [1, 4]
+        );
+        let variants = language_variants(&sources, &settings, &chosen[0]);
+        assert_eq!(
+            variants.iter().map(|source| source.id).collect::<Vec<_>>(),
+            [3, 1, 2]
+        );
         // Sin ningún idioma preferido disponible queda el inglés, no el primero.
         let only_others = [variant(1, "da"), variant(2, "en")];
         settings.preferred_languages = vec![];
-        assert_eq!(prioritized_sources(&only_others, &settings)[0].id, 2);
+        assert_eq!(prioritized_sources(&only_others, &settings, None)[0].id, 2);
     }
 
     fn manga(id: i64, source_id: Option<i64>) -> MangaSummary {
@@ -3602,7 +3667,7 @@ mod tests {
             preferred_languages: vec!["pt".into()],
             ..Default::default()
         };
-        assert_eq!(prioritized_sources(&sources, &settings)[0].id, 2);
+        assert_eq!(prioritized_sources(&sources, &settings, None)[0].id, 2);
     }
 
     #[test]
@@ -3636,7 +3701,7 @@ mod tests {
             show_adult: false,
             ..Default::default()
         };
-        let ordered = prioritized_sources(&sources, &settings);
+        let ordered = prioritized_sources(&sources, &settings, None);
         let ids: Vec<i64> = ordered.iter().map(|item| item.id).collect();
         assert_eq!(
             ids,
@@ -3646,7 +3711,7 @@ mod tests {
         assert!(ordered.iter().all(|item| !item.is_adult()));
 
         settings.show_adult = true;
-        let ids: Vec<i64> = prioritized_sources(&sources, &settings)
+        let ids: Vec<i64> = prioritized_sources(&sources, &settings, None)
             .iter()
             .map(|item| item.id)
             .collect();

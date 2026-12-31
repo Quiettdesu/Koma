@@ -642,7 +642,8 @@ de dos veces más alta que ancha (tiras).
   dimensiones reales difieren del aspecto provisional, se recalcula el layout
   anclando el ítem/fracción que estaba arriba de la ventana. Mientras falta una
   página se dibuja «Cargando página N…»; si falla, una tarjeta con el error (no
-  se reintenta automáticamente).
+  se reintenta automáticamente): la tarjeta tiene **Reintentar** y, con más de
+  una fallida, **Reintentar las N que fallaron**.
 - `ReaderOutcome.progress` incluye `chapter_id`, índice, nombre, página y total
   del capítulo activo. La app lo guarda en `library.json` (`remote_progress`)
   con título `"Serie — Capítulo"`, actualizando el historial automáticamente
@@ -838,7 +839,8 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   luego `multi` e inglés), balanceando resultados por fuente y deduplicando.
   Suwayomi da una fuente por idioma: Koma muestra y consulta una sola por
   extensión y nombre, la del mejor idioma, así que lo que esa variante no
-  tiene traducido no aparece; se cambia con los idiomas preferidos. Se muestran todos los
+  tiene traducido no aparece. Con una fuente multiidioma elegida, un menú al
+  lado cambia de idioma (vale hasta elegir otra fuente). Se muestran todos los
   resultados (la lista está virtualizada) y «Cargar más» pide la página
   siguiente solo a las fuentes que anunciaron tenerla; mientras llega, la
   grilla muestra tarjetas vacías al final. Si una fuente tarda más

@@ -78,7 +78,8 @@ These are animated recreations of the interface, not screen recordings; covers a
 - See cover, author, language and summary, and download the EPUB or PDF straight into your library.
 
 **Online, through [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
-- Browse and search the sources of the extensions you install.
+- Browse and search the sources of the extensions you install, and switch the language of multi-language ones.
+- Retry a page that failed to load, or all of them at once.
 - Follow series and see how many new chapters they have.
 - Pick a scanlation group (one version per chapter) and mark chapters as read.
 - Download chapters to read offline.
@@ -235,7 +236,8 @@ Las animaciones de la interfaz están arriba, en [A look](#a-look): son recreaci
 - Ver portada, autor, idioma y resumen, y descargar el EPUB o PDF directo a tu biblioteca.
 
 **En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
-- Explorar y buscar en las fuentes de las extensiones que instales.
+- Explorar y buscar en las fuentes de las extensiones que instales, y cambiar el idioma de las que tienen varios.
+- Reintentar una página que no cargó, o todas a la vez.
 - Seguir series y ver cuántos capítulos nuevos tienen.
 - Elegir grupo de traducción (una sola versión de cada capítulo) y marcar leídos.
 - Descargar capítulos para leerlos sin internet.

@@ -2455,7 +2455,7 @@ impl ReaderState {
         };
         painter.rect_filled(rect, rounding, fill);
         painter.text(
-            rect.center(),
+            rect.intersect(painter.clip_rect()).center(),
             egui::Align2::CENTER_CENTER,
             message,
             egui::FontId::proportional(size),
@@ -2464,16 +2464,68 @@ impl ReaderState {
         false
     }
 
+    /// Olvida el error de una página, o de todas, para que se vuelvan a pedir.
+    fn retry_pages(&mut self, ctx: &Context, key: Option<usize>) {
+        match key {
+            Some(key) => {
+                self.failed_pages.remove(&key);
+            }
+            None => self.failed_pages.clear(),
+        }
+        ctx.request_repaint();
+    }
+
+    /// Botones bajo el aviso de una página que no cargó.
+    fn retry_buttons(&mut self, ui: &mut Ui, key: usize, area: Rect, lang: Language) {
+        let failed = self
+            .failed_pages
+            .keys()
+            .filter(|key| !self.cache.contains(**key))
+            .count();
+        let bounds = Rect::from_center_size(
+            area.center() + egui::vec2(0.0, 30.0),
+            egui::vec2(area.width().min(420.0), 30.0),
+        );
+        let builder = egui::UiBuilder::new()
+            .id_salt(("koma_retry_page", key))
+            .max_rect(bounds)
+            .layout(
+                egui::Layout::left_to_right(egui::Align::Center)
+                    .with_main_align(egui::Align::Center),
+            );
+        let mut ui = ui.new_child(builder);
+        ui.horizontal_centered(|ui| {
+            if ui.button(lang.pick("Reintentar", "Retry")).clicked() {
+                self.retry_pages(ui.ctx(), Some(key));
+            }
+            if failed > 1 {
+                let all = match lang {
+                    Language::Es => format!("Reintentar las {failed} que fallaron"),
+                    _ => format!("Retry all {failed} failed"),
+                };
+                if ui.button(all).clicked() {
+                    self.retry_pages(ui.ctx(), None);
+                }
+            }
+        });
+    }
+
     /// Página dibujada más su capa de resaltado.
     fn draw_page_marked(
         &mut self,
-        ui: &Ui,
+        ui: &mut Ui,
         painter: &egui::Painter,
         item: usize,
         rect: Rect,
         lang: Language,
     ) {
         if !self.draw_page_slot(painter, item, rect, lang) {
+            if let Some(&ReaderItem::Page { key, .. }) = self.items.get(item)
+                && self.failed_pages.contains_key(&key)
+            {
+                // Lo que se ve de la página, que puede ser más alta que la ventana.
+                self.retry_buttons(ui, key, rect.intersect(painter.clip_rect()), lang);
+            }
             return;
         }
         let Some(&ReaderItem::Page {
@@ -4158,6 +4210,69 @@ mod tests {
             let (outcome, _) = frame(&ctx, &mut reader, vec![key_event(Key::Escape)]);
             assert!(!outcome.back && !reader.highlighter.on());
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_page_loads_after_retrying_it() {
+        let dir = temp_dir("retry");
+        write_pages(&dir, 3, 60, 90);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 0, 3)).unwrap();
+        reader.failed_pages.insert(0, "sin conexión".into());
+        reader.failed_pages.insert(1, "sin conexión".into());
+        settle(&ctx, &mut reader);
+        assert!(
+            !reader.cache.contains(0),
+            "una página con error no se pide sola"
+        );
+
+        reader.retry_pages(&ctx, Some(0));
+        settle(&ctx, &mut reader);
+        assert!(reader.cache.contains(0));
+        assert!(!reader.cache.contains(1));
+
+        reader.retry_pages(&ctx, None);
+        settle(&ctx, &mut reader);
+        assert!(reader.cache.contains(1));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn clicking_retry_in_paged_mode_does_not_turn_the_page() {
+        let dir = temp_dir("retry-click");
+        write_pages(&dir, 3, 60, 90);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 0, 3)).unwrap();
+        reader.set_paged(Some(PagedPrefs::default()));
+        reader.failed_pages.insert(0, "sin conexión".into());
+        settle(&ctx, &mut reader);
+        let (_, output) = frame(&ctx, &mut reader, Vec::new());
+        let button = output
+            .shapes
+            .iter()
+            .find_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) if text.galley.text() == "Reintentar" => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("el botón Reintentar no se dibujó");
+        let press = |pressed| Event::PointerButton {
+            pos: button,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        frame(
+            &ctx,
+            &mut reader,
+            vec![Event::PointerMoved(button), press(true)],
+        );
+        frame(&ctx, &mut reader, vec![press(false)]);
+        settle(&ctx, &mut reader);
+        assert!(reader.cache.contains(0));
+        assert_eq!(reader.current_page(), 0);
         fs::remove_dir_all(&dir).unwrap();
     }
 
