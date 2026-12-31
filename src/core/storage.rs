@@ -8,6 +8,8 @@ use std::env;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -178,6 +180,68 @@ pub fn load_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> 
     })
 }
 
+/// Guarda un JSON en otro hilo, en el orden pedido. Al soltarlo termina de
+/// escribir lo pendiente.
+pub struct Saver<T> {
+    jobs: Option<Sender<T>>,
+    errors: Receiver<String>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<T: Serialize + Send + 'static> Saver<T> {
+    /// `wake` avisa que hay un error para leer.
+    pub fn new(path: PathBuf, wake: impl Fn() + Send + 'static) -> Self {
+        let (jobs, queue) = mpsc::channel::<T>();
+        let (failed, errors) = mpsc::channel();
+        let thread = thread::Builder::new()
+            .name("koma-save".into())
+            .spawn(move || {
+                while let Ok(mut value) = queue.recv() {
+                    // Si hay varios esperando, solo importa el último.
+                    while let Ok(newer) = queue.try_recv() {
+                        value = newer;
+                    }
+                    if let Err(error) = save_json(&path, &value) {
+                        let _ = failed.send(error);
+                        wake();
+                    }
+                }
+            })
+            .ok();
+        Self {
+            jobs: Some(jobs),
+            errors,
+            thread,
+        }
+    }
+
+    pub fn save(&self, value: T) {
+        if let Some(jobs) = &self.jobs {
+            let _ = jobs.send(value);
+        }
+    }
+
+    pub fn error(&self) -> Option<String> {
+        self.errors.try_recv().ok()
+    }
+}
+
+impl<T> Saver<T> {
+    /// Espera a que se escriba lo pendiente; después no guarda más.
+    pub fn finish(&mut self) {
+        self.jobs = None;
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl<T> Drop for Saver<T> {
+    fn drop(&mut self) {
+        self.finish();
+    }
+}
+
 /// Guarda un JSON legible con escritura atómica (archivo temporal + rename).
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), String> {
     if let Some(parent) = path.parent() {
@@ -217,6 +281,19 @@ fn temp_path_for(path: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_saver_writes_the_last_value_before_finishing() {
+        let dir = std::env::temp_dir().join(format!("koma-saver-{}", std::process::id()));
+        let path = dir.join("valor.json");
+        let mut saver = Saver::new(path.clone(), || {});
+        for value in 0..5 {
+            saver.save(value);
+        }
+        saver.finish();
+        assert_eq!(load_json::<i32>(&path).unwrap(), Some(4));
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn a_damaged_file_is_kept_aside_before_it_can_be_overwritten() {

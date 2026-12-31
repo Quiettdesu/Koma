@@ -183,6 +183,10 @@ Las entradas que superan el límite por entrada no se escriben a disco (se
 decodifican igual en memoria). La caché se puede borrar con Koma cerrado sin
 perder progreso, ajustes ni biblioteca.
 
+`library.json` lo escribe un hilo aparte (`Saver`), en orden. Las portadas
+locales también se preparan fuera del hilo de interfaz. En Linux con glibc,
+`main.rs` limita las arenas (`mallopt`) y llama a `malloc_trim` al cerrar un libro.
+
 Toda escritura de `library.json`, `repos.json` y `settings.json` pasa por
 `core/storage.rs::save_json`, que escribe `.<nombre>.tmp`, lo sincroniza a
 disco y luego hace `rename` atómico. Un corte de energía o un cierre forzado no
@@ -264,8 +268,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   progreso); «Limpiar historial» hace lo mismo con todos los ítems locales.
 - `remote_progress`: progreso **local** de capítulos remotos leídos vía
   Suwayomi, identificado por `(server, chapter_id)` y deduplicado al cargar.
-  `server` es la URL normalizada de la instancia. Se guarda con debounce
-  (600 ms) y se vacía a disco al volver o cerrar; nunca se envía al servidor.
+  `server` es la URL normalizada de la instancia. Se guarda cada 5 s
+  como mucho y se vacía a disco al volver o cerrar; nunca se envía al servidor.
   Cada capítulo abierto se registra desde el primer frame del lector, incluso
   en la página 0. `updated_at` cambia al avanzar de página y también al
   reabrir un capítulo guardado, para que ese capítulo encabece el historial de
@@ -419,6 +423,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - Que un cómic sea ZIP o RAR lo decide su cabecera, no la extensión. Los RAR se
   leen sin extraerlos, con un proceso `bsdtar` (en Windows, `tar.exe`) por
   página.
+- El escaneo corre en otro hilo y no vuelve a abrir los archivos con el mismo
+  tamaño y fecha (`stamp` en `library.json`).
 - El escaneo es recursivo sin seguir symlinks. Cada carpeta con imágenes
   directas es un ítem; cada `.cbz`, `.cbr`, `.epub` o `.pdf` encontrado es otro ítem. Se ignoran nombres
   ocultos y `__MACOSX`.
@@ -564,7 +570,7 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   arriba (`chapter_permille` local, `permille` remoto). Al reabrir se vuelve a
   ese punto cuando la página terminó de cargar, salvo que ya te hayas movido.
 - Progreso local: al cambiar la posición se actualiza el ítem en memoria
-  y se programa el guardado a 600 ms (sin postergarlo mientras seguís leyendo); al volver o cerrar la aplicación se guarda
+  y se programa el guardado a 5 s (sin postergarlo mientras seguís leyendo); al volver o cerrar la aplicación se guarda
   de inmediato. La primera lectura también reporta progreso para registrar el
   historial.
 

@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use eframe::egui::{
     Color32, ColorImage, Context, Painter, Pos2, Rect, TextureFilter, TextureHandle, TextureOptions,
@@ -12,12 +13,14 @@ use image::RgbaImage;
 use crate::core::cache::DiskCache;
 use crate::core::models::LibraryItem;
 use crate::core::storage::path_from_storage;
+use crate::core::workers::BgPool;
 use crate::reader::epub::EpubDoc;
+use crate::reader::page_image::PageTiles;
 use crate::reader::source::{PageSource, file_stamp};
 
 /// Altura máxima de cada tile de textura. Las tiras muy altas se dividen para
 /// no superar el límite de textura de la GPU (`max_texture_side`).
-const PAGE_TILE_HEIGHT: usize = 4096;
+pub const PAGE_TILE_HEIGHT: usize = 4096;
 
 /// Límite blando de páginas en caché. Por encima de este valor se expulsan
 /// las páginas más lejanas a la ventana visible.
@@ -151,30 +154,21 @@ impl PageCache {
         &mut self,
         ctx: &Context,
         page: usize,
-        image: RgbaImage,
+        image: PageTiles,
         target: Option<u32>,
     ) {
-        let max_side = ctx.input(|input| input.max_texture_side).max(1);
-        let image = fit_within_texture_side(image, max_side);
-        let width = image.width() as usize;
-        let height = image.height() as usize;
-        if width == 0 || height == 0 {
+        let PageTiles {
+            width,
+            height,
+            tiles: images,
+        } = image;
+        if images.is_empty() {
             return;
         }
 
-        let color = ColorImage::from_rgba_unmultiplied([width, height], image.as_raw());
-        let tile_height = PAGE_TILE_HEIGHT.min(max_side).max(1);
-
         let mut tiles = Vec::new();
         let mut tile_heights = Vec::new();
-        let pixels = color.pixels();
-        let mut top = 0;
-
-        while top < height {
-            let bottom = (top + tile_height).min(height);
-            let tile_pixels = pixels[top * width..bottom * width].to_vec();
-            let tile_image = ColorImage::new([width, bottom - top], tile_pixels);
-
+        for tile_image in images {
             self.next_texture_id += 1;
             let name = format!(
                 "koma-page-{page}-tile-{}-{}",
@@ -186,10 +180,8 @@ impl PageCache {
                 mipmap_mode: Some(TextureFilter::Linear),
                 ..TextureOptions::LINEAR
             };
-            let texture = ctx.load_texture(name, tile_image, options);
-            tiles.push(texture);
-            tile_heights.push(bottom - top);
-            top = bottom;
+            tile_heights.push(tile_image.height());
+            tiles.push(ctx.load_texture(name, tile_image, options));
         }
 
         self.clock += 1;
@@ -280,22 +272,6 @@ impl PageCache {
     }
 }
 
-fn fit_within_texture_side(image: RgbaImage, max_side: usize) -> RgbaImage {
-    if image.width() as usize <= max_side {
-        return image;
-    }
-
-    let new_width = max_side as u32;
-    let new_height = ((u64::from(image.height()) * u64::from(new_width)) / u64::from(image.width()))
-        .max(1) as u32;
-    image::imageops::resize(
-        &image,
-        new_width,
-        new_height,
-        image::imageops::FilterType::Triangle,
-    )
-}
-
 /// Elige la página a expulsar: la más lejana al centro de la ventana visible
 /// y, en empate, la usada hace más tiempo. Nunca elige páginas protegidas.
 fn pick_victim(
@@ -326,7 +302,8 @@ pub enum CoverState {
 }
 
 struct CoverEntry {
-    state: CoverState,
+    /// `None` mientras se prepara en otro hilo.
+    state: Option<CoverState>,
     last_used: u64,
 }
 
@@ -338,7 +315,12 @@ pub struct CoverCache {
     capacity: usize,
     clock: u64,
     disk: Option<Arc<DiskCache>>,
+    pool: BgPool,
+    tx: Sender<CoverResult>,
+    rx: Receiver<CoverResult>,
 }
+
+type CoverResult = (String, Result<RgbaImage, String>);
 
 impl Default for CoverCache {
     fn default() -> Self {
@@ -356,7 +338,11 @@ impl CoverCache {
     }
 
     fn with_optional_disk(capacity: usize, disk: Option<Arc<DiskCache>>) -> Self {
+        let (tx, rx) = mpsc::channel();
         Self {
+            pool: BgPool::new(2, "covers"),
+            tx,
+            rx,
             entries: HashMap::new(),
             capacity: capacity.max(1),
             clock: 0,
@@ -372,20 +358,24 @@ impl CoverCache {
         self.entries.clear();
     }
 
-    /// Carga (o registra el fallo de) la portada de un ítem.
+    /// Pide la portada de un ítem; llega con [`CoverCache::poll`].
     pub fn load(&mut self, ctx: &Context, item: &LibraryItem) {
         self.clock += 1;
-        let state = match make_cover_texture_cached(ctx, item, self.disk.as_deref()) {
-            Ok(texture) => CoverState::Ready(texture),
-            Err(error) => CoverState::Failed(error),
-        };
         self.entries.insert(
             item.id.clone(),
             CoverEntry {
-                state,
+                state: None,
                 last_used: self.clock,
             },
         );
+        let max_side = ctx.input(|input| input.max_texture_side).max(3) as u32;
+        let disk = self.disk.clone();
+        let (item, tx, ctx) = (item.clone(), self.tx.clone(), ctx.clone());
+        self.pool.spawn(move || {
+            let cover = make_cover(&item, disk.as_deref(), max_side);
+            let _ = tx.send((item.id, cover));
+            ctx.request_repaint();
+        });
 
         while self.entries.len() > self.capacity {
             let Some(oldest_id) = self
@@ -400,13 +390,32 @@ impl CoverCache {
         }
     }
 
+    /// Sube como texturas las portadas que ya estén listas.
+    pub fn poll(&mut self, ctx: &Context) {
+        while let Ok((id, cover)) = self.rx.try_recv() {
+            if let Some(entry) = self.entries.get_mut(&id) {
+                entry.state = Some(match cover {
+                    Ok(image) => CoverState::Ready(ctx.load_texture(
+                        format!("koma-cover-{id}"),
+                        ColorImage::from_rgba_unmultiplied(
+                            [image.width() as usize, image.height() as usize],
+                            image.as_raw(),
+                        ),
+                        TextureOptions::LINEAR,
+                    )),
+                    Err(error) => CoverState::Failed(error),
+                });
+            }
+        }
+    }
+
     /// Obtiene una portada cacheada actualizando su marca de uso.
     pub fn get(&mut self, id: &str) -> Option<&CoverState> {
         self.clock += 1;
         let clock = self.clock;
         let entry = self.entries.get_mut(id)?;
         entry.last_used = clock;
-        Some(&entry.state)
+        entry.state.as_ref()
     }
 }
 
@@ -430,13 +439,13 @@ fn crop_center_to_ratio(image: &RgbaImage, ratio_w: u32, ratio_h: u32) -> RgbaIm
     image::imageops::crop_imm(image, x, y, crop_w, crop_h).to_image()
 }
 
-/// Crea una textura de portada vertical 2:3 recortada al centro (sin
-/// distorsión ni franjas). Se usa en Biblioteca e Historial.
-fn make_cover_texture_cached(
-    ctx: &Context,
+/// Arma la miniatura 2:3 de una portada, recortada al centro (sin distorsión
+/// ni franjas). Se usa en Biblioteca e Historial; corre fuera de la interfaz.
+fn make_cover(
     item: &LibraryItem,
     disk: Option<&DiskCache>,
-) -> Result<TextureHandle, String> {
+    max_side: u32,
+) -> Result<RgbaImage, String> {
     let path = path_from_storage(&item.path);
     // Un EPUB no tiene páginas, solo portada.
     let source = if item.is_epub() {
@@ -448,13 +457,11 @@ fn make_cover_texture_cached(
         Some(source) => source.cover_cache_key(item),
         None => format!("epub:{}:{}", item.id, file_stamp(&path)),
     };
-    let max_side = ctx.input(|input| input.max_texture_side).max(3) as u32;
-
     if let Some(disk) = disk
         && let Some(bytes) = disk.get(&cache_key)
     {
         match decode_cached_cover(&bytes) {
-            Some(thumbnail) => return upload_cover_texture(ctx, item, thumbnail),
+            Some(thumbnail) => return Ok(fit_cover(thumbnail, max_side)),
             None => disk.remove(&cache_key),
         }
     }
@@ -477,15 +484,10 @@ fn make_cover_texture_cached(
         let bytes = encode_cached_cover(&thumbnail);
         disk.put(&cache_key, &bytes);
     }
-    upload_cover_texture(ctx, item, thumbnail)
+    Ok(fit_cover(thumbnail, max_side))
 }
 
-fn upload_cover_texture(
-    ctx: &Context,
-    item: &LibraryItem,
-    mut thumbnail: RgbaImage,
-) -> Result<TextureHandle, String> {
-    let max_side = ctx.input(|input| input.max_texture_side).max(3) as u32;
+fn fit_cover(mut thumbnail: RgbaImage, max_side: u32) -> RgbaImage {
     if thumbnail.width() > max_side || thumbnail.height() > max_side {
         let scale =
             (max_side as f32 / thumbnail.width().max(thumbnail.height()) as f32).clamp(0.01, 1.0);
@@ -493,18 +495,7 @@ fn upload_cover_texture(
         let height = ((thumbnail.height() as f32 * scale).round() as u32).max(1);
         thumbnail = image::imageops::thumbnail(&thumbnail, width, height);
     }
-    if thumbnail.width() == 0 || thumbnail.height() == 0 {
-        return Err("portada vacía".to_owned());
-    }
-    let color = ColorImage::from_rgba_unmultiplied(
-        [thumbnail.width() as usize, thumbnail.height() as usize],
-        thumbnail.as_raw(),
-    );
-    Ok(ctx.load_texture(
-        format!("koma-cover-{}", item.id),
-        color,
-        TextureOptions::LINEAR,
-    ))
+    thumbnail
 }
 
 /// Formato de disco: ancho u32 LE, alto u32 LE y píxeles RGBA sin comprimir.
@@ -532,6 +523,10 @@ fn decode_cached_cover(bytes: &[u8]) -> Option<RgbaImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn tiles(ctx: &Context, image: RgbaImage) -> PageTiles {
+        PageTiles::new(image, ctx.input(|input| input.max_texture_side))
+    }
     use eframe::egui;
     use std::fs;
 
@@ -617,6 +612,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
         let disk_dir = dir.join("cache");
         let disk = Arc::new(DiskCache::new(disk_dir.clone(), 1024 * 1024, 1024 * 1024));
@@ -629,12 +625,25 @@ mod tests {
             ..Default::default()
         };
 
+        let wait = |cache: &mut CoverCache| {
+            let mut output = ctx.run_ui(input(), |ui| cache.load(ui.ctx(), &item));
+            output.textures_delta.clear();
+            for _ in 0..500 {
+                let mut output = ctx.run_ui(input(), |ui| cache.poll(ui.ctx()));
+                output.textures_delta.clear();
+                if let Some(state) = cache.get(&item.id) {
+                    match state {
+                        CoverState::Ready(texture) => return texture.resolution(),
+                        CoverState::Failed(error) => panic!("{error}"),
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("la portada no llegó");
+        };
+
         let mut first = CoverCache::with_disk(4, Arc::clone(&disk));
-        let mut output = ctx.run_ui(input(), |ui| {
-            first.load(ui.ctx(), &item);
-            assert!(first.get(&item.id).is_some());
-        });
-        output.textures_delta.clear();
+        wait(&mut first);
 
         let files: Vec<_> = fs::read_dir(&disk_dir).unwrap().flatten().collect();
         assert_eq!(files.len(), 1, "la miniatura debe quedar en disco");
@@ -643,16 +652,7 @@ mod tests {
 
         // Otra instancia de la caché reutiliza el archivo sin duplicarlo.
         let mut second = CoverCache::with_disk(4, Arc::clone(&disk));
-        let mut output = ctx.run_ui(input(), |ui| {
-            second.load(ui.ctx(), &item);
-            match second.get(&item.id) {
-                Some(CoverState::Ready(texture)) => {
-                    assert_eq!(texture.resolution(), [320, 480]);
-                }
-                _ => panic!("la portada local debe cargarse desde disco"),
-            }
-        });
-        output.textures_delta.clear();
+        assert_eq!(wait(&mut second), [320, 480]);
         assert_eq!(fs::read_dir(&disk_dir).unwrap().count(), 1);
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -665,7 +665,7 @@ mod tests {
         let one = 800 * 10_000 * 4 / 3 * 4;
         for page in 0..30 {
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                cache.insert_page(ui.ctx(), page, strip.clone(), None);
+                cache.insert_page(ui.ctx(), page, tiles(ui.ctx(), strip.clone()), None);
             });
             output.textures_delta.clear();
             cache.evict(page, page);
@@ -680,8 +680,13 @@ mod tests {
         let ctx = Context::default();
         let mut cache = PageCache::default();
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            cache.insert_page(ui.ctx(), 0, RgbaImage::new(8, 8), Some(768));
-            cache.insert_page(ui.ctx(), 1, RgbaImage::new(8, 8), None);
+            cache.insert_page(
+                ui.ctx(),
+                0,
+                tiles(ui.ctx(), RgbaImage::new(8, 8)),
+                Some(768),
+            );
+            cache.insert_page(ui.ctx(), 1, tiles(ui.ctx(), RgbaImage::new(8, 8)), None);
         });
         output.textures_delta.clear();
         assert!(!cache.needs(0, 768));
@@ -703,10 +708,12 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             // Tira alta: 600x3000 → tiles de 1024, 1024 y 952 px de alto.
             let tall = RgbaImage::from_pixel(600, 3000, image::Rgba([10, 20, 30, 255]));
+            let tall = tiles(ui.ctx(), tall);
             cache.insert_page(ui.ctx(), 0, tall, None);
 
             // Imagen más ancha que el límite: 2048x512 → 1024x256.
             let wide = RgbaImage::from_pixel(2048, 512, image::Rgba([40, 50, 60, 255]));
+            let wide = tiles(ui.ctx(), wide);
             cache.insert_page(ui.ctx(), 1, wide, None);
         });
         output.textures_delta.clear();

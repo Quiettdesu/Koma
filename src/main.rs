@@ -26,7 +26,30 @@ pub(crate) fn report_first_frame() {
     });
 }
 
+/// En glibc, que lo liberado vuelva al sistema: pocas arenas y las reservas
+/// grandes (páginas, texturas) fuera del montón.
+fn tune_allocator() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: solo ajusta el asignador, antes de crear hilos.
+    unsafe {
+        libc::mallopt(libc::M_ARENA_MAX, 2);
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 1 << 20);
+    }
+}
+
+/// Devuelve al sistema lo que quedó libre al cerrar un libro.
+pub fn release_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    std::thread::spawn(|| {
+        // Un momento, para que terminen de soltarse las páginas.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        // SAFETY: `malloc_trim` se puede llamar desde cualquier hilo.
+        unsafe { libc::malloc_trim(0) };
+    });
+}
+
 fn main() -> eframe::Result {
+    tune_allocator();
     STARTED.get_or_init(std::time::Instant::now);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
@@ -17,8 +18,8 @@ use crate::core::backup::{Backup, read_backup, write_backup};
 use crate::core::cache::DiskCache;
 use crate::core::history::History;
 use crate::core::library::{
-    ScanOutcome, is_book_path, is_cbz_path, is_pdf_path, merge_scan, normalize_loaded_library,
-    scan_archive, scan_root, series_siblings, sync_root,
+    ScanOutcome, is_book_path, is_cbz_path, is_pdf_path, known_files, merge_scan,
+    normalize_loaded_library, scan_archive, scan_root, series_siblings, sync_root,
 };
 use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
@@ -29,7 +30,7 @@ use crate::core::settings::{
 };
 use crate::core::shelf::{Comic, Kind, Shelf, categories_of};
 use crate::core::storage::path_from_storage;
-use crate::core::storage::{AppPaths, load_json, save_json};
+use crate::core::storage::{AppPaths, Saver, load_json, save_json};
 use crate::core::sync::{device_id, sync};
 use crate::explore::downloads::Downloads;
 use crate::explore::updates::UpdateChecker;
@@ -68,7 +69,7 @@ use crate::ui::widgets::{
 };
 use crate::ui::window::{Icon, drag_area, resize_edges, window_buttons};
 
-const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
+const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// Espera para reintentar un guardado de la biblioteca que falló.
 const SAVE_RETRY: Duration = Duration::from_secs(30);
 const GRID_TARGET_WIDTH: f32 = 164.0;
@@ -249,11 +250,22 @@ impl PartialEq for Place {
     }
 }
 
+/// Resultado de un escaneo en segundo plano.
+struct Scanned {
+    /// La carpeta de cada resultado; `None` si era un archivo suelto.
+    outcomes: Vec<(Option<PathBuf>, ScanOutcome)>,
+    /// Nombre de lo elegido, si se pidió desde la bienvenida.
+    onboarding: Option<String>,
+}
+
 pub struct KomaApp {
     paths: AppPaths,
     library: LibraryData,
     library_dirty: bool,
     save_due: Option<Instant>,
+    library_saver: Saver<LibraryData>,
+    /// Carpetas revisándose en otro hilo.
+    scans: Vec<Receiver<Scanned>>,
     cover_cache: CoverCache,
     /// Caché compartida de portadas/iconos remotos (memoria + disco).
     image_cache: RemoteImageCache,
@@ -383,7 +395,12 @@ impl KomaApp {
         ));
         let cover_cache = CoverCache::with_disk(DEFAULT_COVER_CAPACITY, cover_disk);
 
+        let wake = ctx.clone();
+        let library_saver = Saver::new(paths.library_file.clone(), move || wake.request_repaint());
+
         Self {
+            library_saver,
+            scans: Vec::new(),
             paths,
             library,
             library_dirty: synced > 0,
@@ -467,7 +484,7 @@ impl KomaApp {
             merge_scan(&mut self.library, &outcome);
             sync_root(&mut self.library, &self.paths.books_dir(), &outcome);
             self.library_dirty = true;
-            self.sync_folder(ctx, false);
+            self.sync_folder(false);
 
             let waiting = done.on_screen
                 && self.view == View::Explore
@@ -509,10 +526,13 @@ impl KomaApp {
     fn mark_library_dirty(&mut self, ctx: &Context, immediate: bool) {
         self.library_dirty = true;
         if immediate {
-            self.save_library(ctx);
+            self.save_library();
         } else {
-            self.save_due = Some(Instant::now() + SAVE_DEBOUNCE);
-            ctx.request_repaint_after(SAVE_DEBOUNCE);
+            // Sin correr el plazo: un scroll continuo no puede postergar el
+            // guardado para siempre.
+            self.save_due
+                .get_or_insert_with(|| Instant::now() + SAVE_EVERY);
+            ctx.request_repaint_after(SAVE_EVERY);
         }
     }
 
@@ -697,7 +717,7 @@ impl KomaApp {
         if let Some(reader) = self.reader.as_ref() {
             let progress = reader.current_progress();
             if self.apply_reader_progress(&progress) {
-                self.mark_library_dirty(ctx, false);
+                self.library_dirty = true;
             }
         }
         if self.reader.is_some() || self.book.is_some() {
@@ -705,7 +725,7 @@ impl KomaApp {
             self.reader_remote = None;
             self.book = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            self.sync_folder(ctx, false);
+            self.sync_folder(false);
         }
         self.opening = None;
         self.reader_from_library = false;
@@ -830,30 +850,40 @@ impl KomaApp {
     /// Archivos y carpetas elegidos o soltados durante la primera apertura: se
     /// suman sin abrir el lector y la pantalla muestra qué se encontró.
     fn onboard_paths(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
+        let paths: Vec<PathBuf> = paths
+            .into_iter()
+            .map(|path| std::path::absolute(&path).unwrap_or(path))
+            .collect();
+        let Some(first) = paths.first() else {
+            return;
+        };
+        let name = first.file_name().map_or_else(
+            || first.display().to_string(),
+            |n| n.to_string_lossy().into(),
+        );
+        self.toasts.info(
+            self.settings
+                .language
+                .pick("Revisando carpetas…", "Scanning folders…"),
+        );
+        self.start_scan(ctx, paths, Some(name));
+        self.onboarding.step = onboarding::Step::Folder;
+    }
+
+    fn finish_onboarding_scan(
+        &mut self,
+        ctx: &Context,
+        name: String,
+        outcomes: Vec<(Option<PathBuf>, ScanOutcome)>,
+    ) {
         let mut found = onboarding::Found::default();
-        let mut name = String::new();
         let mut outcome = ScanOutcome::default();
-        for path in paths {
-            let path = std::path::absolute(&path).unwrap_or(path);
-            if name.is_empty() {
-                name = path.file_name().map_or_else(
-                    || path.display().to_string(),
-                    |n| n.to_string_lossy().into(),
-                );
+        for (folder, scan) in outcomes {
+            if let Some(folder) = folder {
+                sync_root(&mut self.library, &folder, &scan);
             }
-            if path.is_dir() {
-                let scan = scan_root(&path);
-                sync_root(&mut self.library, &path, &scan);
-                outcome.items.extend(scan.items);
-                outcome.warnings.extend(scan.warnings);
-            } else if is_cbz_path(&path) || is_book_path(&path) {
-                match scan_archive(&path) {
-                    Ok(item) => outcome.items.push(item),
-                    Err(error) => outcome
-                        .warnings
-                        .push(format!("{}: {error}", path.display())),
-                }
-            }
+            outcome.items.extend(scan.items);
+            outcome.warnings.extend(scan.warnings);
         }
         found.warning = outcome.warnings.first().cloned();
         if outcome.items.is_empty() {
@@ -863,12 +893,11 @@ impl KomaApp {
             merge_scan(&mut self.library, &outcome);
             self.library_dirty = true;
             self.save_due = None;
-            self.sync_folder(ctx, false);
+            self.sync_folder(false);
             found.ids = outcome.items.into_iter().map(|item| item.id).collect();
             self.onboarding.nothing = None;
             self.onboarding.found = Some(found);
         }
-        self.onboarding.step = onboarding::Step::Folder;
         ctx.request_repaint();
     }
 
@@ -1169,21 +1198,20 @@ impl KomaApp {
         if let Some(dir) = &self.settings.sync_dir {
             ui.label(RichText::new(dir).color(palette.text));
         }
-        let ctx = ui.ctx().clone();
         ui.horizontal(|ui| {
             let choose = lang.pick("Elegir carpeta…", "Choose folder…");
             if ui.add(secondary_button(choose, &palette)).clicked()
                 && let Some(dir) = rfd::FileDialog::new().pick_folder()
             {
                 self.settings.sync_dir = Some(dir.to_string_lossy().into_owned());
-                self.sync_folder(&ctx, true);
+                self.sync_folder(true);
             }
             if self.settings.sync_dir.is_none() {
                 return;
             }
             let now = lang.pick("Sincronizar ahora", "Sync now");
             if ui.add(secondary_button(now, &palette)).clicked() {
-                self.sync_folder(&ctx, true);
+                self.sync_folder(true);
             }
             let stop = lang.pick("Dejar de sincronizar", "Stop syncing");
             if ui.add(quiet_button(stop, &palette)).clicked() {
@@ -2014,7 +2042,7 @@ impl KomaApp {
         self.library_dirty = true;
         self.save_due = None;
         // Antes de abrirlo: otro equipo puede haberlo dejado por la mitad.
-        self.sync_folder(ctx, false);
+        self.sync_folder(false);
         if let [item] = outcome.items.as_slice() {
             self.open_reader(ctx, &item.id);
         }
@@ -2034,13 +2062,74 @@ impl KomaApp {
     }
 
     fn scan_folders(&mut self, ctx: &Context, folders: Vec<PathBuf>) {
+        self.toasts.info(
+            self.settings
+                .language
+                .pick("Revisando carpetas…", "Scanning folders…"),
+        );
+        self.start_scan(ctx, folders, None);
+    }
+
+    /// Escanea en otro hilo: abrir cada libro para contar páginas tarda.
+    fn start_scan(&mut self, ctx: &Context, paths: Vec<PathBuf>, onboarding: Option<String>) {
+        let known = known_files(&self.library);
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        std::thread::spawn(move || {
+            let outcomes = paths
+                .into_iter()
+                .map(|path| {
+                    if path.is_dir() {
+                        let outcome = scan_root(&path, &known);
+                        return (Some(path), outcome);
+                    }
+                    let mut outcome = ScanOutcome::default();
+                    if is_cbz_path(&path) || is_book_path(&path) {
+                        match scan_archive(&path) {
+                            Ok(item) => outcome.items.push(item),
+                            Err(error) => outcome
+                                .warnings
+                                .push(format!("{}: {error}", path.display())),
+                        }
+                    }
+                    (None, outcome)
+                })
+                .collect();
+            let _ = tx.send(Scanned {
+                outcomes,
+                onboarding,
+            });
+            ctx.request_repaint();
+        });
+        self.scans.push(rx);
+    }
+
+    fn poll_scans(&mut self, ctx: &Context) {
+        let mut done = Vec::new();
+        self.scans.retain(|scan| match scan.try_recv() {
+            Ok(scanned) => {
+                done.push(scanned);
+                false
+            }
+            Err(error) => error == TryRecvError::Empty,
+        });
+        for scanned in done {
+            match scanned.onboarding {
+                Some(name) => self.finish_onboarding_scan(ctx, name, scanned.outcomes),
+                None => self.finish_scan(ctx, scanned.outcomes),
+            }
+        }
+    }
+
+    fn finish_scan(&mut self, ctx: &Context, outcomes: Vec<(Option<PathBuf>, ScanOutcome)>) {
         let lang = self.settings.language;
         let (mut found, mut added, mut updated, mut removed) = (0, 0, 0, 0);
         let mut warnings = Vec::new();
-        for folder in folders {
-            let outcome = scan_root(&folder);
+        for (folder, outcome) in outcomes {
             let summary = merge_scan(&mut self.library, &outcome);
-            removed += sync_root(&mut self.library, &folder, &outcome);
+            if let Some(folder) = folder {
+                removed += sync_root(&mut self.library, &folder, &outcome);
+            }
             found += outcome.items.len();
             added += summary.added;
             updated += summary.updated;
@@ -2080,14 +2169,14 @@ impl KomaApp {
             self.cover_cache.clear();
             self.library_dirty = true;
             self.save_due = None;
-            self.sync_folder(ctx, false);
+            self.sync_folder(false);
         }
         ctx.request_repaint();
     }
 
     fn open_reader(&mut self, ctx: &Context, item_id: &str) {
         if self.library_dirty {
-            self.save_library(ctx);
+            self.save_library();
         }
 
         let Some(item) = self
@@ -2322,11 +2411,9 @@ impl KomaApp {
         }
         if progress_changed || outcome.highlights_changed {
             self.library_dirty = true;
-            // Sin correr el plazo: un scroll continuo no puede postergar el
-            // guardado para siempre.
             self.save_due
-                .get_or_insert_with(|| Instant::now() + SAVE_DEBOUNCE);
-            ctx.request_repaint_after(SAVE_DEBOUNCE);
+                .get_or_insert_with(|| Instant::now() + SAVE_EVERY);
+            ctx.request_repaint_after(SAVE_EVERY);
         }
 
         if outcome.back {
@@ -2337,7 +2424,7 @@ impl KomaApp {
             if !was_remote || std::mem::take(&mut self.reader_from_library) {
                 self.view = View::Library;
             }
-            self.sync_folder(&ctx, false);
+            self.sync_folder(false);
         }
     }
 
@@ -2384,17 +2471,23 @@ impl KomaApp {
         if outcome.back || outcome.failed.is_some() {
             self.book = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            self.sync_folder(&ctx, false);
+            self.sync_folder(false);
         }
     }
 
     fn poll_library_save(&mut self, ctx: &Context) {
+        if let Some(error) = self.library_saver.error() {
+            self.library_dirty = true;
+            self.save_due = Some(Instant::now() + SAVE_RETRY);
+            self.toasts
+                .error(format!("No se pudo guardar library.json: {error}"));
+        }
         let Some(due) = self.save_due else {
             return;
         };
         let now = Instant::now();
         if now >= due {
-            self.save_library(ctx);
+            self.save_library();
         } else {
             ctx.request_repaint_after(due - now);
         }
@@ -2459,7 +2552,7 @@ impl KomaApp {
 
     /// Cruza progreso y marcadores con la carpeta compartida y guarda lo
     /// pendiente. Con `report` avisa también cuando sale bien.
-    fn sync_folder(&mut self, ctx: &Context, report: bool) {
+    fn sync_folder(&mut self, report: bool) {
         if let Some(dir) = &self.settings.sync_dir {
             let device = device_id(&self.paths.data_dir);
             let lang = self.settings.language;
@@ -2483,23 +2576,14 @@ impl KomaApp {
             }
         }
         if self.library_dirty {
-            self.save_library(ctx);
+            self.save_library();
         }
     }
 
-    fn save_library(&mut self, ctx: &Context) {
-        match save_json(&self.paths.library_file, &self.library) {
-            Ok(()) => {
-                self.library_dirty = false;
-                self.save_due = None;
-            }
-            Err(error) => {
-                self.save_due = Some(Instant::now() + SAVE_RETRY);
-                self.toasts
-                    .error(format!("No se pudo guardar library.json: {error}"));
-                ctx.request_repaint();
-            }
-        }
+    fn save_library(&mut self) {
+        self.library_saver.save(self.library.clone());
+        self.library_dirty = false;
+        self.save_due = None;
     }
 }
 
@@ -2517,6 +2601,8 @@ impl eframe::App for KomaApp {
         self.suwayomi.poll(&ctx);
         self.add_pending_repository(&ctx);
         self.image_cache.poll(&ctx);
+        self.cover_cache.poll(&ctx);
+        self.poll_scans(&ctx);
         // Con un lector abierto no se cambia de libro por soltar algo encima.
         if self.reader.is_none() && self.book.is_none() {
             let mut paths = std::mem::take(&mut self.pending_import);
@@ -2635,6 +2721,9 @@ impl eframe::App for KomaApp {
         if let Some(place) = self.place() {
             self.history.observe(place);
         }
+        if reading && self.reader.is_none() && self.book.is_none() {
+            crate::release_memory();
+        }
         resize_edges(&ctx);
     }
 
@@ -2649,8 +2738,9 @@ impl eframe::App for KomaApp {
         self.reader_remote = None;
 
         if self.library_dirty {
-            let _ = save_json(&self.paths.library_file, &self.library);
+            self.library_saver.save(self.library.clone());
         }
+        self.library_saver.finish();
         if let Some(dir) = &self.settings.sync_dir {
             let device = device_id(&self.paths.data_dir);
             if sync(&mut self.library, Path::new(dir), &device).is_ok_and(|changed| changed > 0) {

@@ -49,6 +49,9 @@ pub struct LibraryItem {
     /// en lectura en cascada, de la página que está en el borde de arriba.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub chapter_permille: u16,
+    /// Tamaño y fecha del archivo al escanearlo, para no volver a abrirlo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
 }
 
 fn is_zero(value: &u16) -> bool {
@@ -673,6 +676,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
 
         let value = serde_json::to_value(&item).unwrap();
@@ -727,6 +731,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
 
         assert!(item.set_progress(50, 8));
@@ -753,6 +758,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
         let json = serde_json::to_value(&item).unwrap();
         assert!(json.get("opened_at").is_none());
@@ -888,6 +894,7 @@ mod tests {
             opened_at: DateTime::from_timestamp(opened, 0),
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
         let mut library = LibraryData {
             library_roots: Vec::new(),
@@ -947,6 +954,7 @@ mod tests {
             opened_at: Some(Utc::now()),
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
         library.items.push(item);
         assert_eq!(library.history_count(), 3);

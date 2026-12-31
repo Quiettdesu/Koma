@@ -984,6 +984,7 @@ mod tests {
             item_type: crate::core::models::ItemType::Book,
             total_pages: 1,
             author: None,
+            stamp: None,
         };
         let finish = |view: &BooksView, title: &str, result| {
             let url = format!("https://libros.example/{title}");

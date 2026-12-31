@@ -558,7 +558,8 @@ impl RemotePageLoader {
                             .map(|(image, size)| {
                                 let (image, target) = fit_to_width(image, request.width);
                                 let inverted = invert.load(Ordering::Relaxed);
-                                (PageImage::new(image, inverted, target), size)
+                                let max_side = ctx.input(|input| input.max_texture_side);
+                                (PageImage::new(image, inverted, target, max_side), size)
                             });
                         queue.finish(request.key, request.id);
                         let _ = result_tx.send(RemotePageMsg {
@@ -1901,7 +1902,7 @@ impl ReaderState {
                             aspects_changed |= self.crop;
                         }
                         self.cache
-                            .insert_page(ctx, message.key, image.image, image.target);
+                            .insert_page(ctx, message.key, image.tiles, image.target);
                     }
                     self.failed_pages.remove(&message.key);
                 }
@@ -1934,7 +1935,7 @@ impl ReaderState {
                                 slot.insert(image.content);
                                 changed |= self.crop;
                             }
-                            self.cache.insert_page(ctx, key, image.image, image.target);
+                            self.cache.insert_page(ctx, key, image.tiles, image.target);
                         }
                         Ok(_) => {}
                         Err(error) => {
@@ -2632,10 +2633,12 @@ impl ReaderState {
                 local.in_flight.insert(key);
                 let tx = local.tx.clone();
                 let ctx = ctx.clone();
+                let max_side = ctx.input(|input| input.max_texture_side);
                 let invert = Arc::clone(&self.invert);
                 local.pool.spawn(move || {
                     let result = source.rgba(page, width).map(|(image, target)| {
-                        PageImage::new(image, invert.load(Ordering::Relaxed), target)
+                        let inverted = invert.load(Ordering::Relaxed);
+                        PageImage::new(image, inverted, target, max_side)
                     });
                     let _ = tx.send(LocalMsg::Page { key, result });
                     ctx.request_repaint();
@@ -2954,6 +2957,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         }
     }
 

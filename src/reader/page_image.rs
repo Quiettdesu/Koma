@@ -2,9 +2,11 @@
 
 use std::ops::Range;
 
-use eframe::egui::{Pos2, Rect, pos2};
+use eframe::egui::{ColorImage, Pos2, Rect, pos2};
 use image::RgbaImage;
 use image::imageops::FilterType;
+
+use crate::reader::cache::PAGE_TILE_HEIGHT;
 
 /// Página entera en coordenadas de textura.
 pub const FULL_PAGE: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
@@ -19,7 +21,7 @@ const SAMPLES: usize = 800;
 /// Página decodificada y lista para subir a la GPU.
 #[derive(Debug)]
 pub struct PageImage {
-    pub image: RgbaImage,
+    pub tiles: PageTiles,
     /// Zona con contenido, sin los bordes lisos (0..1).
     pub content: Rect,
     pub inverted: bool,
@@ -28,18 +30,68 @@ pub struct PageImage {
 }
 
 impl PageImage {
-    pub fn new(mut image: RgbaImage, inverted: bool, target: Option<u32>) -> Self {
+    pub fn new(mut image: RgbaImage, inverted: bool, target: Option<u32>, max_side: usize) -> Self {
         let content = content_rect(&image);
         if inverted {
             invert_lightness(&mut image);
         }
         Self {
-            image,
+            tiles: PageTiles::new(image, max_side),
             content,
             inverted,
             target,
         }
     }
+}
+
+/// Recortes listos para subir como texturas, en el orden en que van.
+#[derive(Debug)]
+pub struct PageTiles {
+    pub width: usize,
+    pub height: usize,
+    pub tiles: Vec<ColorImage>,
+}
+
+impl PageTiles {
+    /// Reduce al ancho máximo de textura y corta las tiras altas.
+    pub fn new(image: RgbaImage, max_side: usize) -> Self {
+        let max_side = max_side.max(1);
+        let image = fit_within_texture_side(image, max_side);
+        let (width, height) = (image.width() as usize, image.height() as usize);
+        let tile_height = PAGE_TILE_HEIGHT.min(max_side);
+        let tiles = if width == 0 {
+            Vec::new()
+        } else {
+            image
+                .as_raw()
+                .chunks(width * tile_height * 4)
+                .map(|rows| {
+                    ColorImage::from_rgba_unmultiplied([width, rows.len() / width / 4], rows)
+                })
+                .collect()
+        };
+        Self {
+            width,
+            height,
+            tiles,
+        }
+    }
+}
+
+fn fit_within_texture_side(image: RgbaImage, max_side: usize) -> RgbaImage {
+    if image.width() as usize <= max_side {
+        return image;
+    }
+
+    let new_width = max_side as u32;
+    let new_height = ((u64::from(image.height()) * u64::from(new_width)) / u64::from(image.width()))
+        .max(1) as u32;
+    image::imageops::resize(
+        &image,
+        new_width,
+        new_height,
+        image::imageops::FilterType::Triangle,
+    )
 }
 
 /// Reduce una imagen que sea más de 1,5 veces más ancha que lo que se ve.

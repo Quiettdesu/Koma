@@ -205,6 +205,7 @@ mod tests {
             opened_at: None,
             author: None,
             chapter_permille: 0,
+            stamp: None,
         };
         LibraryData {
             items: vec![

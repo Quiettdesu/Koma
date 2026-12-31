@@ -1,6 +1,6 @@
 //! Escaneo de la biblioteca local y fusión con el progreso guardado.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::Read;
@@ -15,6 +15,7 @@ use crate::core::pdf::PdfDoc;
 use crate::core::rar;
 use crate::core::storage::{canonical_storage_path, path_from_storage, path_to_storage};
 use crate::reader::epub::EpubDoc;
+use crate::reader::source::file_stamp;
 
 const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const CBZ_EXTENSION: &str = "cbz";
@@ -33,6 +34,29 @@ pub struct ScannedItem {
     pub item_type: ItemType,
     pub total_pages: u32,
     pub author: Option<String>,
+    /// Tamaño y fecha del archivo; `None` en las carpetas de imágenes.
+    pub stamp: Option<String>,
+}
+
+/// Archivos ya escaneados, por ruta guardada.
+pub type Known = HashMap<String, ScannedItem>;
+
+/// Lo que ya se sabe de cada archivo, para no abrirlo si no cambió.
+pub fn known_files(library: &LibraryData) -> Known {
+    let entry = |item: &LibraryItem| {
+        let stamp = item.stamp.clone()?;
+        let scanned = ScannedItem {
+            id: item.id.clone(),
+            title: item.title.clone(),
+            path: item.path.clone(),
+            item_type: item.item_type,
+            total_pages: item.total_pages,
+            author: item.author.clone(),
+            stamp: Some(stamp),
+        };
+        Some((item.path.clone(), scanned))
+    };
+    library.items.iter().filter_map(entry).collect()
 }
 
 /// Resultado de escanear una carpeta.
@@ -149,7 +173,7 @@ pub fn infer_type(title: &str) -> ItemType {
 /// - Toda carpeta que contenga imágenes compatibles directamente es un ítem.
 /// - Todo archivo `.cbz`, `.pdf` o `.epub` encontrado es un ítem (una unidad de lectura).
 /// - No se siguen directorios simbólicos ni se entra en carpetas ocultas.
-pub fn scan_root(root: &Path) -> ScanOutcome {
+pub fn scan_root(root: &Path, known: &Known) -> ScanOutcome {
     let mut outcome = ScanOutcome::default();
 
     if !root.is_dir() {
@@ -160,11 +184,11 @@ pub fn scan_root(root: &Path) -> ScanOutcome {
         return outcome;
     }
 
-    scan_dir(root, &mut outcome);
+    scan_dir(root, known, &mut outcome);
     outcome
 }
 
-fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
+fn scan_dir(dir: &Path, known: &Known, outcome: &mut ScanOutcome) {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) => {
@@ -222,6 +246,7 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
             path: storage_path,
             total_pages: images.len() as u32,
             author: None,
+            stamp: None,
         };
         apply_comic_info(&mut item, info);
         outcome.items.push(item);
@@ -231,6 +256,12 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
         natord::compare_ignore_case(&file_name_lossy(left), &file_name_lossy(right))
     });
     for archive_path in archives {
+        if let Some(item) = known.get(&canonical_storage_path(&archive_path))
+            && item.stamp == Some(file_stamp(&archive_path))
+        {
+            outcome.items.push(item.clone());
+            continue;
+        }
         match scan_archive(&archive_path) {
             Ok(item) => outcome.items.push(item),
             Err(error) => {
@@ -245,7 +276,7 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
         natord::compare_ignore_case(&file_name_lossy(left), &file_name_lossy(right))
     });
     for subdir in subdirs {
-        scan_dir(&subdir, outcome);
+        scan_dir(&subdir, known, outcome);
     }
 }
 
@@ -262,6 +293,8 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
         .file_stem()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Sin título".to_owned());
+    // Antes de leerlo: si cambia mientras tanto, el próximo escaneo lo ve.
+    let stamp = Some(file_stamp(path));
     let mut author = None;
     let mut info = None;
     let total_pages = if is_epub_path(path) {
@@ -298,6 +331,7 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
         path: storage_path,
         total_pages,
         author,
+        stamp,
     };
     apply_comic_info(&mut item, info);
     Ok(item)
@@ -356,6 +390,7 @@ pub fn merge_scan(library: &mut LibraryData, outcome: &ScanOutcome) -> MergeSumm
     for scanned in &outcome.items {
         let total_pages = scanned.total_pages.max(1);
         if let Some(existing) = library.items.iter_mut().find(|item| item.id == scanned.id) {
+            existing.stamp.clone_from(&scanned.stamp);
             let clamped_page = existing.last_page.min(total_pages - 1);
             let changed = existing.title != scanned.title
                 || existing.path != scanned.path
@@ -387,6 +422,7 @@ pub fn merge_scan(library: &mut LibraryData, outcome: &ScanOutcome) -> MergeSumm
                 opened_at: None,
                 author: scanned.author.clone(),
                 chapter_permille: 0,
+                stamp: scanned.stamp.clone(),
             });
             summary.added += 1;
         }
@@ -575,7 +611,7 @@ mod tests {
         write_cbz(&root.join("Serie 10.cbz"), &[("001.jpg", b"x")]);
         fs::write(root.join("Serie 1.cbz"), b"no es un zip").unwrap();
 
-        let outcome = scan_root(&root);
+        let outcome = scan_root(&root, &Known::new());
         assert_eq!(outcome.items.len(), 3, "items: {:?}", outcome.items);
         assert_eq!(outcome.warnings.len(), 1);
 
@@ -620,7 +656,7 @@ mod tests {
         fs::write(dir.join("cap/001.png"), b"p").unwrap();
         fs::write(dir.join("cap/ComicInfo.xml"), xml).unwrap();
 
-        let outcome = scan_root(&dir);
+        let outcome = scan_root(&dir, &Known::new());
         assert_eq!(outcome.items.len(), 2);
         for item in &outcome.items {
             assert_eq!(item.title, "Faro 2");
@@ -646,13 +682,13 @@ mod tests {
             write_dummy(&dir.join(chapter).join("1.jpg"));
         }
         let mut library = LibraryData::default();
-        let outcome = scan_root(&dir);
+        let outcome = scan_root(&dir, &Known::new());
         merge_scan(&mut library, &outcome);
         assert_eq!(sync_root(&mut library, &dir, &outcome), 0);
         assert_eq!(library.library_roots.len(), 1);
 
         fs::remove_dir_all(dir.join("Serie/3")).unwrap();
-        let outcome = scan_root(&dir);
+        let outcome = scan_root(&dir, &Known::new());
         merge_scan(&mut library, &outcome);
         assert_eq!(sync_root(&mut library, &dir, &outcome), 1);
         assert_eq!(library.items.len(), 3);
@@ -683,7 +719,7 @@ mod tests {
             write_dummy(&series.join(format!("{page}.jpg")));
         }
 
-        let outcome = scan_root(&dir);
+        let outcome = scan_root(&dir, &Known::new());
         let mut library = LibraryData::default();
         let first = merge_scan(&mut library, &outcome);
         assert_eq!(first.added, 1);
@@ -702,7 +738,7 @@ mod tests {
         // Si el capítulo se reduce a una página, el progreso se ajusta.
         fs::remove_file(series.join("2.jpg")).unwrap();
         fs::remove_file(series.join("3.jpg")).unwrap();
-        let shrunk = scan_root(&dir);
+        let shrunk = scan_root(&dir, &Known::new());
         let summary = merge_scan(&mut library, &shrunk);
         assert_eq!(summary.updated, 1);
         assert_eq!(library.items[0].total_pages, 1);
@@ -736,6 +772,7 @@ mod tests {
                     opened_at: None,
                     author: None,
                     chapter_permille: 0,
+                    stamp: None,
                 },
                 LibraryItem {
                     id: "viejo-2".into(),
@@ -749,6 +786,7 @@ mod tests {
                     opened_at: None,
                     author: None,
                     chapter_permille: 0,
+                    stamp: None,
                 },
             ],
         };
@@ -835,7 +873,7 @@ mod tests {
         fs::write(root.join("B manga.PDF"), &pdf).unwrap();
         fs::write(root.join("roto.pdf"), b"no").unwrap();
 
-        let outcome = scan_root(&root);
+        let outcome = scan_root(&root, &Known::new());
         assert_eq!(outcome.items.len(), 2);
         assert!(
             outcome
@@ -859,7 +897,7 @@ mod tests {
         crate::reader::epub::write_sample_epub(&dir.join("b.EPUB"));
         fs::write(dir.join("roto.epub"), b"no es un zip").unwrap();
 
-        let outcome = scan_root(&dir);
+        let outcome = scan_root(&dir, &Known::new());
         assert_eq!(outcome.items.len(), 2);
         assert_eq!(outcome.warnings.len(), 1);
         let mut library = LibraryData::default();
