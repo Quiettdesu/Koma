@@ -222,8 +222,8 @@ impl AniList {
     fn save(&mut self) {
         if let Err(error) = save_json(&self.path, &self.store) {
             self.errors.push(error);
-            return;
         }
+        // También si falló: el archivo anterior tiene que seguir siendo privado.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
