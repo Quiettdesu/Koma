@@ -809,7 +809,7 @@ impl ExploreView {
             crate::repos::suwayomi::ConnectionStatus::Disabled
                 | crate::repos::suwayomi::ConnectionStatus::Disconnected(_)
                 | crate::repos::suwayomi::ConnectionStatus::Error(_)
-        );
+        ) && !suwayomi.is_idle_stopped();
         if terminal_offline {
             if self.pending_resume.take().is_some() {
                 toasts.warn(lang.pick(

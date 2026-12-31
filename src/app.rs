@@ -295,6 +295,8 @@ pub struct KomaApp {
     anilist: AniList,
     /// La búsqueda automática de novedades ya se hizo.
     updates_started: bool,
+    /// «Buscar novedades» con Suwayomi apagado: se consulta al conectar.
+    updates_requested: bool,
     settings: AppSettings,
     settings_saved: AppSettings,
     /// El último guardado falló: se reintenta con el próximo cambio o al salir.
@@ -430,6 +432,7 @@ impl KomaApp {
             downloads: Downloads::new(),
             anilist,
             updates_started: false,
+            updates_requested: false,
             settings_saved: settings.clone(),
             settings_unsaved: false,
             theme_applied: (settings.theme, settings.accent),
@@ -507,7 +510,34 @@ impl KomaApp {
         }
     }
 
+    /// Apaga el Suwayomi propio cuando nada lo usa y lo vuelve a arrancar.
+    fn manage_server_idle(&mut self, ctx: &Context) {
+        let wanted = !self.settings.onboarding_done
+            || self
+                .reader
+                .as_ref()
+                .is_some_and(|reader| reader.is_remote())
+            || match self.view {
+                View::Explore | View::Extensions => true,
+                View::Settings => self.settings_tab == SettingsTab::Sources,
+                View::Library => self.library_tab == LibraryTab::Downloads,
+            };
+        let busy = self.downloads.active()
+            || self.updates.is_checking()
+            || self.updates_requested
+            || self.suwayomi.store_busy
+            || self.suwayomi.catalog_loading
+            || self.suwayomi.sources_loading
+            || !self.suwayomi.busy_extensions.is_empty()
+            || self.settings.pending_repository.is_some();
+        self.suwayomi.tick_idle(ctx, wanted, busy, Instant::now());
+    }
+
     fn poll_updates(&mut self, ctx: &Context) {
+        if self.updates_requested && self.suwayomi.status.is_connected() {
+            self.updates_requested = false;
+            self.check_updates(ctx);
+        }
         if !self.updates_started && self.suwayomi.status.is_connected() {
             self.updates_started = true;
             self.updates.start(
@@ -527,6 +557,18 @@ impl KomaApp {
                 "{} ({}): {first}",
                 lang.pick("Sin revisar", "Not checked"),
                 failed.len()
+            ));
+        }
+    }
+
+    /// Revisa todas las series seguidas del servidor.
+    fn check_updates(&mut self, ctx: &Context) {
+        let server = &self.suwayomi.config.url;
+        if self.updates.start(ctx, server, &self.library, None) == 0 {
+            let lang = self.settings.language;
+            self.toasts.info(lang.pick(
+                "No seguís series de este servidor.",
+                "You follow no series on this server.",
             ));
         }
     }
@@ -646,7 +688,11 @@ impl KomaApp {
                 drag_area(ui, ui.max_rect().expand2(egui::vec2(8.0, 6.0)));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     window_buttons(ui, &palette, lang);
-                    if self.suwayomi.config.enabled && !self.suwayomi.status.is_connected() {
+                    // Apagado por falta de uso no es un problema que avisar.
+                    if self.suwayomi.config.enabled
+                        && !self.suwayomi.status.is_connected()
+                        && !self.suwayomi.is_idle_stopped()
+                    {
                         ui.add_space(12.0);
                         let (label, color) = suwayomi_status(&self.suwayomi.status, lang, &palette);
                         status_dot(ui, color, label, &palette);
@@ -1293,6 +1339,7 @@ impl KomaApp {
                     );
                 } else {
                     let connected = self.suwayomi.status.is_connected();
+                    let stopped = self.suwayomi.is_idle_stopped();
                     let checking = self.updates.is_checking();
                     ui.horizontal(|ui| {
                         let button = secondary_button(
@@ -1300,7 +1347,7 @@ impl KomaApp {
                             &palette,
                         );
                         if ui
-                            .add_enabled(connected && !checking, button)
+                            .add_enabled((connected || stopped) && !checking, button)
                             .on_disabled_hover_text(
                                 lang.pick(
                                     "Necesita Suwayomi conectado.",
@@ -1309,15 +1356,14 @@ impl KomaApp {
                             )
                             .clicked()
                         {
-                            let server = &self.suwayomi.config.url;
-                            if self.updates.start(&ctx, server, &self.library, None) == 0 {
-                                self.toasts.info(lang.pick(
-                                    "No seguís series de este servidor.",
-                                    "You follow no series on this server.",
-                                ));
+                            if stopped {
+                                self.updates_requested = true;
+                                self.suwayomi.wake(&ctx, Instant::now());
+                            } else {
+                                self.check_updates(&ctx);
                             }
                         }
-                        if checking {
+                        if checking || self.updates_requested {
                             ui.spinner();
                         }
                     });
@@ -2262,6 +2308,13 @@ impl KomaApp {
 }
 
 impl eframe::App for KomaApp {
+    /// Corre antes de cada `ui` y también con la ventana oculta.
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.suwayomi.poll(ctx);
+        self.poll_downloads(ctx);
+        self.manage_server_idle(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         crate::report_first_frame();
         let ctx = ui.ctx().clone();
@@ -2272,7 +2325,6 @@ impl eframe::App for KomaApp {
             None => self.help.take_keys(&ctx, reading),
         };
         let typing = self.anilist.choosing().then(|| marks::hold_keys(&ctx));
-        self.suwayomi.poll(&ctx);
         self.add_pending_repository(&ctx);
         self.image_cache.poll(&ctx);
         self.cover_cache.poll(&ctx);
@@ -2299,7 +2351,6 @@ impl eframe::App for KomaApp {
         }
         self.poll_opening(&ctx);
         self.poll_updates(&ctx);
-        self.poll_downloads(&ctx);
         for error in self.anilist.tick(&ctx) {
             self.toasts.warn(error);
         }

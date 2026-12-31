@@ -902,6 +902,11 @@ con el marcador de posición: Suwayomi responde HTTP 500 sin red.
    descarga el JAR oficial v2.4.2373 (~175 MiB) en el directorio de datos de
    Koma, verificando su SHA-256. Requiere Java 21 o superior instalado en el
    sistema (Koma no descarga Java).
+   Tras 20 minutos sin uso, Koma cierra el proceso propio y conserva lo ya
+   cargado. Cuentan como uso Explorar, Extensiones, Ajustes → Fuentes, la
+   pestaña Descargas, un capítulo en línea abierto y el trabajo en curso; los
+   cuatro primeros y «Buscar novedades» lo vuelven a arrancar, la revisión
+   automática no.
 2. Si ya hay un Suwayomi corriendo en `http://127.0.0.1:4567`, Koma lo detecta
    y lo usa sin lanzar otro ni cerrarlo al salir. También se puede indicar un
    JAR o ejecutable propio en **Ajustes → Fuentes → Avanzado**, o

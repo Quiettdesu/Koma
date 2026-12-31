@@ -1156,6 +1156,10 @@ enum SwEvent {
     },
 }
 
+/// Sin Explorar, capítulos en línea ni descargas durante este tiempo, se
+/// apaga el Suwayomi que lanzó Koma.
+const IDLE_STOP: Duration = Duration::from_secs(20 * 60);
+
 /// Estado y operaciones de Suwayomi compartidos entre Repositorios y Explorar.
 ///
 /// Todas las llamadas de red y la gestión del proceso externo se ejecutan en
@@ -1180,6 +1184,10 @@ pub struct SuwayomiController {
 
     suwayomi_dir: PathBuf,
     managed: Option<ManagedProcess>,
+    /// Cierre en curso: el arranque siguiente espera a que libere los datos.
+    stopping: Option<std::thread::JoinHandle<()>>,
+    last_used: Instant,
+    idle_stopped: bool,
     generation: u64,
     probe_epoch: u64,
     catalog_epoch: u64,
@@ -1220,6 +1228,9 @@ impl SuwayomiController {
             notices: Vec::new(),
             suwayomi_dir,
             managed: None,
+            stopping: None,
+            last_used: Instant::now(),
+            idle_stopped: false,
             generation: 0,
             probe_epoch: 0,
             catalog_epoch: 0,
@@ -1237,12 +1248,58 @@ impl SuwayomiController {
         if let Some(mut process) = self.managed.take() {
             process.stop();
         }
+        if let Some(stopping) = self.stopping.take() {
+            let _ = stopping.join();
+        }
+    }
+
+    pub fn is_idle_stopped(&self) -> bool {
+        self.idle_stopped
+    }
+
+    /// Apaga el proceso propio tras `IDLE_STOP` sin uso, sin borrar lo ya
+    /// cargado. `wanted`: hay algo a la vista que lo necesita (y lo vuelve a
+    /// arrancar). `busy`: trabajo en curso que solo impide apagarlo.
+    pub fn tick_idle(&mut self, ctx: &Context, wanted: bool, busy: bool, now: Instant) {
+        if wanted && self.idle_stopped {
+            self.wake(ctx, now);
+        }
+        if wanted || busy || self.managed.is_none() || !self.status.is_connected() {
+            self.last_used = now;
+            return;
+        }
+        let idle = now.saturating_duration_since(self.last_used);
+        if idle < IDLE_STOP {
+            ctx.request_repaint_after(IDLE_STOP - idle);
+            return;
+        }
+        self.stop_managed_async();
+        self.bump_all();
+        self.reset_operation_state();
+        self.idle_stopped = true;
+        self.status = ConnectionStatus::Disconnected("Apagado tras 20 minutos sin uso.".to_owned());
+        ctx.request_repaint();
+    }
+
+    /// Vuelve a arrancar el Suwayomi apagado por falta de uso.
+    pub fn wake(&mut self, ctx: &Context, now: Instant) {
+        if self.idle_stopped {
+            self.last_used = now;
+            self.start_managed(ctx);
+            ctx.request_repaint();
+        }
     }
 
     fn stop_managed_async(&mut self) {
         if let Some(process) = self.managed.take() {
             // El cierre ordenado puede tardar unos segundos; no bloquear la UI.
-            std::thread::spawn(move || drop(process));
+            let previous = self.stopping.take();
+            self.stopping = Some(std::thread::spawn(move || {
+                drop(process);
+                if let Some(previous) = previous {
+                    let _ = previous.join();
+                }
+            }));
         }
     }
 
@@ -1250,6 +1307,7 @@ impl SuwayomiController {
     /// No inicia sondeo por sí solo.
     pub fn apply_config(&mut self, config: SuwayomiConfig) {
         self.stop_managed_async();
+        self.idle_stopped = false;
         self.config = normalize_config(config);
         self.bump_all();
         self.stores.clear();
@@ -1430,6 +1488,8 @@ impl SuwayomiController {
 
         self.bump_all();
         self.reset_operation_state();
+        self.idle_stopped = false;
+        let stopping = self.stopping.take();
         self.status = ConnectionStatus::Starting;
         self.startup_detail = Some("Preparando Suwayomi...".to_owned());
 
@@ -1452,6 +1512,9 @@ impl SuwayomiController {
                 });
                 progress_ctx.request_repaint();
             };
+            if let Some(stopping) = stopping {
+                let _ = stopping.join();
+            }
             let result =
                 launch_managed_server(&config, &base_url, &suwayomi_dir, &client, &mut report);
             let _ = tx.send(SwEvent::StartFinished {
@@ -2485,6 +2548,55 @@ pub(crate) mod tests {
         });
         assert!(!local.can_start_locally());
         assert!(local.start_server(&ctx).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn idle_managed_server_stops_after_twenty_minutes_and_wakes_on_demand() {
+        let ctx = Context::default();
+        let mut controller = SuwayomiController::new(
+            SuwayomiConfig {
+                enabled: true,
+                url: "http://127.0.0.1:1".into(),
+                auto_start: false,
+                executable: "/koma-no-existe".into(),
+            },
+            PathBuf::from("/tmp/koma-suwayomi-idle-test"),
+        );
+        let mut command = std::process::Command::new("sleep");
+        command.arg("30");
+        controller.managed = Some(ManagedProcess::spawn(command).unwrap());
+        controller.status = ConnectionStatus::Connected {
+            name: "s".into(),
+            version: "1".into(),
+        };
+        controller.stores.push(ExtensionStore {
+            index_url: "https://example.org/index.pb".into(),
+            name: "repo".into(),
+            badge_label: String::new(),
+            is_legacy: false,
+        });
+
+        let start = Instant::now();
+        let at = |minutes: u64| start + Duration::from_secs(minutes * 60);
+        controller.tick_idle(&ctx, false, false, at(19));
+        assert!(controller.is_managed_running());
+        // Una descarga larga lo mantiene y el plazo cuenta desde que termina.
+        controller.tick_idle(&ctx, false, true, at(45));
+        controller.tick_idle(&ctx, false, false, at(64));
+        assert!(controller.is_managed_running());
+        controller.tick_idle(&ctx, false, false, at(65));
+        assert!(!controller.is_managed_running());
+        assert!(controller.is_idle_stopped());
+        assert_eq!(controller.stores.len(), 1);
+
+        // Sin nada que lo pida sigue apagado; al entrar a Explorar vuelve.
+        controller.tick_idle(&ctx, false, false, at(90));
+        assert!(controller.is_idle_stopped());
+        controller.tick_idle(&ctx, true, false, at(91));
+        assert!(!controller.is_idle_stopped());
+        assert!(matches!(controller.status, ConnectionStatus::Starting));
+        controller.shutdown();
     }
 
     #[test]

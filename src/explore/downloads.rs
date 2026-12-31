@@ -185,6 +185,16 @@ impl Downloads {
             .then(|| Duration::from_secs(if snapshot.stopped { 5 } else { 1 }))
     }
 
+    /// Hay una orden sin responder o algo bajándose.
+    pub fn active(&self) -> bool {
+        self.pending > 0
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| !snapshot.stopped)
+                && self.poll_interval().is_some()
+    }
+
     pub fn state(&self, chapter: &Chapter) -> ChapterDownload {
         let Some(snapshot) = &self.snapshot else {
             return if chapter.is_downloaded {
