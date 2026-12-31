@@ -79,6 +79,7 @@ src/
 │   ├── settings.rs      AppSettings/Language/ThemePreference/AccentColor, zoom
 │   │                    cuantizado
 │   ├── library.rs       escaneo, CBZ, tipo inferido, fusión y normalización
+│   ├── comicinfo.rs     lee `ComicInfo.xml`
 │   ├── pdf.rs           PdfDoc: páginas, dibujo e índice de un PDF
 │   ├── rar.rs           CBR: lista y lee páginas con `bsdtar`
 │   ├── xml.rs           ayudas de XML: codificación, atributos y entidades
@@ -321,10 +322,12 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `reader_wheel_step`: fracción de la ventana (`0.05..=0.50`, por defecto
   `0.15`) que avanza cada muesca de la rueda. El touchpad no se escala. Ambos
   se ajustan en **Ajustes → Lector**.
-- `paged_series`: series que se leen en modo paginado (las demás usan lectura
-  continua). La clave es `local:<carpeta contenedora>` o
+- `paged_series`: series que se leen en modo paginado. La clave es `local:<carpeta contenedora>` o
   `remote:<servidor>:<manga_id>`; el valor guarda dirección (`rtl`), doble
   página (`double`) y ajuste (`fit`: `height` | `width`).
+- `continuous_series`: series en las que se eligió lectura continua a mano.
+  Una serie que no está en ninguna de las dos abre paginada si es un manga
+  local sin tiras largas, y continua en los demás casos.
 - `cropped_series`: series que se muestran sin sus bordes lisos, con las mismas
   claves que `paged_series`.
 - `reader_view`: `filter` (`off` | `dim` | `warm` | `invert`; un nombre
@@ -399,6 +402,10 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   tamaño y líneas al ancho disponible para no cortarse en miniaturas de 48×72.
 - Las tarjetas locales muestran tipo, página actual/total y acción
   Leer/Continuar; abrir un ítem actualiza `opened_at` para el historial.
+- `ComicInfo.xml` (hasta 1 MiB) manda sobre lo inferido del nombre: `Series` +
+  `Number` o `Title` para el título, `Writer` para el autor, y `Manga`,
+  `Genre` y `Tags` para el tipo (manga o manhwa). En los ya importados se
+  aplica al reescanear.
 - `merge_scan` fusiona por `id`: conserva `last_page` (lo ajusta si el capítulo
   se acortó) y no duplica ítems al reescanear.
 - `sync_root` recuerda la carpeta y quita los ítems de ella que ya no existen en
@@ -538,7 +545,9 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
 ### Modo paginado (manga)
 
 El botón **Continuo/Paginado** de la barra cambia el modo de la serie abierta,
-local o remota. Se muestra un pliego por pantalla, sin zoom.
+local o remota. Se muestra un pliego por pantalla, sin zoom. Sin una elección
+guardada, un manga local abre paginado, salvo que la página del medio sea más
+de dos veces más alta que ancha (tiras).
 
 - **Dirección:** derecha a izquierda por defecto; `←`/`→` y el clic en cada
   mitad de la pantalla siguen la dirección. `J`/`↓`/`Espacio`/`AvPág` siempre

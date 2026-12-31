@@ -2,6 +2,7 @@
 
 pub mod backup;
 pub mod cache;
+pub mod comicinfo;
 pub mod library;
 pub mod models;
 pub mod pdf;

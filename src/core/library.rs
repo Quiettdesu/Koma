@@ -3,13 +3,16 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use zip::ZipArchive;
 
+use crate::core::comicinfo::{self, ComicInfo};
 use crate::core::models::{ItemType, LibraryData, LibraryItem};
 use crate::core::pdf::PdfDoc;
+use crate::core::rar;
 use crate::core::storage::{canonical_storage_path, path_from_storage, path_to_storage};
 use crate::reader::epub::EpubDoc;
 
@@ -209,15 +212,19 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
             .unwrap_or_else(|| "Biblioteca".to_owned());
         let storage_path = canonical_storage_path(dir);
 
-        let item_type = infer_type(&title);
-        outcome.items.push(ScannedItem {
+        let info = fs::File::open(dir.join(comicinfo::FILE_NAME))
+            .ok()
+            .and_then(read_comic_info);
+        let mut item = ScannedItem {
             id: item_id(&storage_path),
+            item_type: infer_type(&title),
             title,
             path: storage_path,
-            item_type,
             total_pages: images.len() as u32,
             author: None,
-        });
+        };
+        apply_comic_info(&mut item, info);
+        outcome.items.push(item);
     }
 
     archives.sort_by(|left, right| {
@@ -256,6 +263,7 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "Sin título".to_owned());
     let mut author = None;
+    let mut info = None;
     let total_pages = if is_epub_path(path) {
         let doc = EpubDoc::open(path)?;
         title = doc.title.unwrap_or(title);
@@ -264,13 +272,22 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
     } else if is_pdf_path(path) {
         title = without_book_id(&title).to_owned();
         PdfDoc::new(path.to_owned()).page_count()? as u32
-    } else if crate::core::rar::is_rar(path) {
-        crate::core::rar::list_pages(path)?.len() as u32
+    } else if rar::is_rar(path) {
+        let entries = rar::list_entries(path)?;
+        info = entries
+            .iter()
+            .filter(|name| comicinfo::is_entry(name))
+            .min_by_key(|name| name.len())
+            .and_then(|name| rar::read_page(path, name, comicinfo::MAX_BYTES).ok())
+            .map(|bytes| ComicInfo::parse(&bytes));
+        rar::pages_in(entries)?.len() as u32
     } else {
-        count_cbz_pages(path)?
+        let (pages, comic) = count_cbz_pages(path)?;
+        info = comic;
+        pages
     };
     let storage_path = canonical_storage_path(path);
-    Ok(ScannedItem {
+    let mut item = ScannedItem {
         id: item_id(&storage_path),
         item_type: if is_book_path(path) {
             ItemType::Book
@@ -281,7 +298,32 @@ pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
         path: storage_path,
         total_pages,
         author,
-    })
+    };
+    apply_comic_info(&mut item, info);
+    Ok(item)
+}
+
+/// Lo que diga `ComicInfo.xml` manda sobre lo inferido del nombre.
+fn apply_comic_info(item: &mut ScannedItem, info: Option<ComicInfo>) {
+    let Some(info) = info else {
+        return;
+    };
+    if let Some(title) = info.title() {
+        item.title = title;
+    }
+    if let Some(item_type) = info.item_type() {
+        item.item_type = item_type;
+    }
+    item.author = info.author().or(item.author.take());
+}
+
+fn read_comic_info(source: impl Read) -> Option<ComicInfo> {
+    let mut bytes = Vec::new();
+    source
+        .take(comicinfo::MAX_BYTES)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(ComicInfo::parse(&bytes))
 }
 
 /// Capítulos de la misma serie que `item`: los ítems que comparten carpeta
@@ -430,12 +472,14 @@ pub fn normalize_loaded_library(library: &mut LibraryData) {
     library.remote_progress = progress;
 }
 
-fn count_cbz_pages(path: &Path) -> Result<u32, String> {
+/// Páginas de un CBZ y su `ComicInfo.xml`, si trae.
+fn count_cbz_pages(path: &Path) -> Result<(u32, Option<ComicInfo>), String> {
     let file = File::open(path).map_err(|error| format!("no se pudo abrir: {error}"))?;
     let mut archive =
         ZipArchive::new(file).map_err(|error| format!("CBZ/ZIP inválido: {error}"))?;
 
     let mut pages = 0u32;
+    let mut info: Option<(usize, usize)> = None;
     for index in 0..archive.len() {
         let entry = archive
             .by_index_raw(index)
@@ -449,13 +493,16 @@ fn count_cbz_pages(path: &Path) -> Result<u32, String> {
             .unwrap_or_default();
         if zip_entry_is_page(&name) {
             pages += 1;
+        } else if comicinfo::is_entry(&name) && info.is_none_or(|(length, _)| name.len() < length) {
+            info = Some((name.len(), index));
         }
     }
 
     if pages == 0 {
         Err("no contiene imágenes compatibles (jpg, jpeg, png, webp)".to_owned())
     } else {
-        Ok(pages)
+        let info = info.and_then(|(_, index)| read_comic_info(archive.by_index(index).ok()?));
+        Ok((pages, info))
     }
 }
 
@@ -555,6 +602,32 @@ mod tests {
         assert_eq!(serie_10.total_pages, 1);
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn comic_info_names_archives_and_folders() {
+        let dir = temp_dir("comicinfo");
+        let xml =
+            b"<ComicInfo><Series>Faro</Series><Number>2</Number><Manga>Yes</Manga></ComicInfo>";
+        let mut zip = zip::ZipWriter::new(fs::File::create(dir.join("x.cbz")).unwrap());
+        for (name, bytes) in [("ComicInfo.xml", &xml[..]), ("001.png", b"p")] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            std::io::Write::write_all(&mut zip, bytes).unwrap();
+        }
+        zip.finish().unwrap();
+        fs::create_dir(dir.join("cap")).unwrap();
+        fs::write(dir.join("cap/001.png"), b"p").unwrap();
+        fs::write(dir.join("cap/ComicInfo.xml"), xml).unwrap();
+
+        let outcome = scan_root(&dir);
+        assert_eq!(outcome.items.len(), 2);
+        for item in &outcome.items {
+            assert_eq!(item.title, "Faro 2");
+            assert_eq!(item.item_type, ItemType::Manga);
+            assert_eq!(item.total_pages, 1);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

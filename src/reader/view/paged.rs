@@ -95,6 +95,17 @@ impl ReaderState {
         }
     }
 
+    /// ¿Son tiras largas (webtoon)? Se mira la página del medio en proporción.
+    pub fn is_strip(&self) -> bool {
+        // Al abrir solo están medidas las páginas del capítulo abierto, que en
+        // una serie no es necesariamente el primero.
+        let mut aspects: Vec<f32> = self.aspects.values().copied().collect();
+        aspects.sort_by(f32::total_cmp);
+        aspects
+            .get(aspects.len() / 2)
+            .is_some_and(|aspect| *aspect > 2.0)
+    }
+
     fn chapter_aspects(&self, chapter_pos: usize) -> Vec<f32> {
         self.slots()
             .iter()

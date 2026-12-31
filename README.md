@@ -11,6 +11,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 **Biblioteca local (sin internet ni servidor)**
 - Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y `.cbr`, EPUB y PDF.
 - Archivos sueltos con «Abrir archivo», por línea de comandos (`koma tomo.cbz`) o arrastrándolos a la ventana (en Wayland todavía no).
+- Lee `ComicInfo.xml` (en `.cbz`, `.cbr` o carpetas): título, número, autor y si es manga o webtoon.
 - EPUB con índice y letra a elección (sans, serif o fija, tamaño, interlineado y ancho de línea); recuerda el punto exacto donde quedaste.
 - PDF con campo «Página» e índice.
 - Búsqueda por título, orden y categorías propias.
@@ -20,6 +21,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 **Lector**
 - Lectura continua (webtoon) que encadena el capítulo siguiente.
 - Modo paginado para manga: derecha a izquierda, doble página (con `O` se corre el emparejado), ajuste a lo alto o a lo ancho.
+- Cada serie local abre sola en su modo (un manga, paginado; las tiras largas, continuo) y recuerda el que elijas.
 - Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
 - Controles ocultos mientras leés: aparecen al llevar el mouse arriba o abajo (`H` los deja fijos), con barra para saltar de página.
 - Recorte de bordes lisos, por serie.
@@ -110,6 +112,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 **Local library (no internet, no server)**
 - Reads image folders (JPG, PNG, WebP), `.cbz` and `.cbr` files, EPUB and PDF.
 - Single files with «Open file», from the command line (`koma volume.cbz`) or by dropping them on the window (not on Wayland yet).
+- Reads `ComicInfo.xml` (in `.cbz`, `.cbr` or folders): title, number, author and whether it is manga or webtoon.
 - EPUB with table of contents and adjustable type (sans, serif or mono, size, line spacing and line width); it remembers exactly where you stopped.
 - PDF with page field and table of contents.
 - Title search, sorting and your own categories.
@@ -119,6 +122,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 **Reader**
 - Continuous (webtoon) reading that chains the next chapter.
 - Paged mode for manga: right to left, double page (`O` shifts the pairing), fit height or width.
+- Each local series opens in its own mode (manga paged, long strips continuous) and remembers the one you pick.
 - Reopening in continuous mode returns to the same height inside the page.
 - Controls stay out of the way while you read: move the mouse to the top or bottom (`H` pins them), with a bar to jump between pages.
 - Crops blank page borders, per series.

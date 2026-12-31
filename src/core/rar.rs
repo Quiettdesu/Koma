@@ -14,14 +14,23 @@ pub fn is_rar(path: &Path) -> bool {
     File::open(path).is_ok_and(|mut file| file.read_exact(&mut magic).is_ok() && &magic == b"Rar!")
 }
 
+/// Todas las entradas del archivo.
+pub fn list_entries(archive: &Path) -> Result<Vec<String>, String> {
+    let names = run(archive, &["-tf"], None, 16 * 1024 * 1024)?;
+    Ok(String::from_utf8_lossy(&names)
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Páginas del archivo, en orden natural.
 pub fn list_pages(archive: &Path) -> Result<Vec<String>, String> {
-    let names = run(archive, &["-tf"], None, 16 * 1024 * 1024)?;
-    let mut pages: Vec<String> = String::from_utf8_lossy(&names)
-        .lines()
-        .filter(|name| zip_entry_is_page(name))
-        .map(str::to_owned)
-        .collect();
+    pages_in(list_entries(archive)?)
+}
+
+/// Las imágenes de una lista de entradas, en orden natural.
+pub fn pages_in(mut pages: Vec<String>) -> Result<Vec<String>, String> {
+    pages.retain(|name| zip_entry_is_page(name));
     pages.sort_by(|left, right| natord::compare_ignore_case(left, right));
     if pages.is_empty() {
         return Err("no contiene imágenes compatibles (jpg, jpeg, png, webp)".to_owned());

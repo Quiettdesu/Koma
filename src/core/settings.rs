@@ -380,6 +380,8 @@ pub struct AppSettings {
     /// Letra e interlineado de los libros EPUB.
     pub book_style: BookStyle,
     pub reader_view: ReaderView,
+    /// Series en las que se eligió lectura continua a mano (mismas claves).
+    pub continuous_series: BTreeSet<String>,
     /// Series que se leen con los bordes recortados (claves de `paged_series`).
     pub cropped_series: BTreeSet<String>,
 }
@@ -403,12 +405,38 @@ impl Default for AppSettings {
             library_sort: LibrarySort::Default,
             book_style: BookStyle::default(),
             reader_view: ReaderView::default(),
+            continuous_series: BTreeSet::new(),
             cropped_series: BTreeSet::new(),
         }
     }
 }
 
 impl AppSettings {
+    /// Modo con el que abre una serie: lo elegido a mano; si nunca se eligió,
+    /// paginado para un manga y continuo para el resto.
+    pub fn reading_mode(&self, key: &str, manga: bool) -> Option<PagedPrefs> {
+        if let Some(prefs) = self.paged_series.get(key) {
+            Some(*prefs)
+        } else if self.continuous_series.contains(key) {
+            None
+        } else {
+            manga.then(PagedPrefs::default)
+        }
+    }
+
+    pub fn choose_reading_mode(&mut self, key: String, mode: Option<PagedPrefs>) {
+        match mode {
+            Some(prefs) => {
+                self.continuous_series.remove(&key);
+                self.paged_series.insert(key, prefs);
+            }
+            None => {
+                self.paged_series.remove(&key);
+                self.continuous_series.insert(key);
+            }
+        }
+    }
+
     /// Normaliza códigos de idioma, duplicados y zoom.
     pub fn normalize(&mut self) {
         let mut languages = Vec::new();
@@ -623,6 +651,7 @@ mod tests {
                 auto_seconds: 20.0,
                 ..ReaderView::default()
             },
+            continuous_series: BTreeSet::from(["local:/y".into()]),
             cropped_series: BTreeSet::from(["local:/x".into()]),
         };
         settings.normalize();
@@ -657,5 +686,23 @@ mod tests {
         assert!(error.is_some());
         assert_eq!(fallback, AppSettings::default());
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn a_chosen_reading_mode_beats_the_automatic_one() {
+        let mut settings = AppSettings::default();
+        assert_eq!(
+            settings.reading_mode("a", true),
+            Some(PagedPrefs::default())
+        );
+        assert_eq!(settings.reading_mode("a", false), None);
+        settings.choose_reading_mode("a".into(), None);
+        assert_eq!(settings.reading_mode("a", true), None);
+        let double = PagedPrefs {
+            double: true,
+            ..PagedPrefs::default()
+        };
+        settings.choose_reading_mode("a".into(), Some(double));
+        assert_eq!(settings.reading_mode("a", false), Some(double));
     }
 }

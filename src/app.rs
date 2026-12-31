@@ -22,8 +22,8 @@ use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
 };
 use crate::core::settings::{
-    AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, PagedPrefs,
-    ThemePreference, load_settings, save_settings,
+    AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, ThemePreference,
+    load_settings, save_settings,
 };
 use crate::core::shelf::{Shelf, categories_of};
 use crate::core::storage::path_from_storage;
@@ -1721,7 +1721,9 @@ impl KomaApp {
             Ok(mut reader) => {
                 reader.set_series(series_siblings(&self.library.items, &item));
                 let key = local_mode_key(&item);
-                reader.set_paged(self.paged_prefs(&key));
+                // Las tiras largas se leen de corrido aunque sean manga.
+                let manga = item.item_type == ItemType::Manga && !reader.is_strip();
+                reader.set_paged(self.settings.reading_mode(&key, manga));
                 reader.set_crop(self.settings.cropped_series.contains(&key));
                 if let Some(stored) = self
                     .library
@@ -1783,7 +1785,7 @@ impl KomaApp {
             Ok(mut reader) => {
                 reader.restore_offset(saved.as_ref().map_or(0, |progress| progress.permille));
                 let key = remote_mode_key(&session);
-                reader.set_paged(self.paged_prefs(&key));
+                reader.set_paged(self.settings.reading_mode(&key, false));
                 reader.set_crop(self.settings.cropped_series.contains(&key));
                 self.image_cache.cancel_pending();
                 self.reader = Some(reader);
@@ -1798,10 +1800,6 @@ impl KomaApp {
                 self.explore_view.report_error(message, &mut self.toasts);
             }
         }
-    }
-
-    fn paged_prefs(&self, key: &str) -> Option<PagedPrefs> {
-        self.settings.paged_series.get(key).copied()
     }
 
     /// Clave en ajustes de la serie que está abierta en el lector.
@@ -1878,10 +1876,7 @@ impl KomaApp {
         if let Some(mode) = outcome.paged_changed
             && let Some(key) = self.reading_mode_key()
         {
-            match mode {
-                Some(prefs) => self.settings.paged_series.insert(key, prefs),
-                None => self.settings.paged_series.remove(&key),
-            };
+            self.settings.choose_reading_mode(key, mode);
         }
         if let Some(crop) = outcome.crop_changed
             && let Some(key) = self.reading_mode_key()
