@@ -24,6 +24,7 @@ use crate::core::library::{
 use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
 };
+use crate::core::rar;
 use crate::core::settings::{
     AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, PageFilter,
     ThemePreference, load_settings, save_settings,
@@ -361,7 +362,7 @@ impl KomaApp {
         let dark_mode = apply_theme(ctx, settings.theme, settings.accent);
         let palette = Palette::for_mode(dark_mode).with_accent(settings.accent);
 
-        let mut onboarding = Onboarding::new(reduced_motion());
+        let mut onboarding = Onboarding::new(!settings.onboarding_done && reduced_motion());
         // Si se cerró antes de terminar, el repositorio ya elegido sigue pedido.
         onboarding.asked = settings.pending_repository.is_some();
         if let Some(url) = &settings.pending_repository {
@@ -377,12 +378,13 @@ impl KomaApp {
         suwayomi.probe_if_enabled(ctx);
         let explore_view = ExploreView::new();
         let extensions_view = ExtensionsView::new();
+        rar::set_cache_dir(paths.archive_cache_dir());
         let image_disk = Arc::new(DiskCache::new(
             paths.image_cache_dir(),
             IMAGE_DISK_CACHE_BYTES,
             IMAGE_DISK_ENTRY_BYTES,
         ));
-        let image_cache = RemoteImageCache::new(320, 8, ctx, image_disk);
+        let image_cache = RemoteImageCache::new(320, 4, ctx, image_disk);
         let page_disk_cache = Arc::new(DiskCache::new(
             paths.page_cache_dir(),
             PAGE_DISK_CACHE_BYTES,
@@ -506,8 +508,12 @@ impl KomaApp {
     fn poll_updates(&mut self, ctx: &Context) {
         if !self.updates_started && self.suwayomi.status.is_connected() {
             self.updates_started = true;
-            self.updates
-                .start(ctx, &self.suwayomi.config.url, &self.library);
+            self.updates.start(
+                ctx,
+                &self.suwayomi.config.url,
+                &self.library,
+                Some(chrono::TimeDelta::hours(6)),
+            );
         }
         let (changed, failed) = self.updates.poll(&mut self.library);
         if changed {
@@ -1153,7 +1159,7 @@ impl KomaApp {
                                     .clicked()
                                 {
                                     self.settings.onboarding_done = false;
-                                    self.onboarding.restart();
+                                    self.onboarding.restart(reduced_motion());
                                 }
                             });
                         });
@@ -1636,7 +1642,7 @@ impl KomaApp {
                             .clicked()
                         {
                             let server = &self.suwayomi.config.url;
-                            if self.updates.start(&ctx, server, &self.library) == 0 {
+                            if self.updates.start(&ctx, server, &self.library, None) == 0 {
                                 self.toasts.info(lang.pick(
                                     "No seguís series de este servidor.",
                                     "You follow no series on this server.",
@@ -1648,7 +1654,7 @@ impl KomaApp {
                         }
                     });
                     ui.add_space(8.0);
-                    let new_counts = self.updates.new_counts(&self.library);
+                    let new_counts = UpdateChecker::new_counts(&self.library);
                     let shelf = Shelf {
                         query: &self.library_query,
                         category: self.category_filter.as_deref(),

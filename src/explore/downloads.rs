@@ -32,6 +32,8 @@ struct Reply {
     server: String,
     action: Result<(), String>,
     snapshot: Result<DownloadSnapshot, String>,
+    /// El `snapshot` trae solo la cola: los descargados no cambiaron.
+    queue_only: bool,
 }
 
 pub struct Downloads {
@@ -87,6 +89,11 @@ impl Downloads {
 
     /// Envía una orden (o ninguna) y vuelve a leer el estado.
     pub fn request(&mut self, ctx: &Context, action: Option<DownloadAction>) {
+        self.send(ctx, action, None);
+    }
+
+    /// `watched`: capítulos en cola. Mientras sigan ahí se pide solo la cola.
+    fn send(&mut self, ctx: &Context, action: Option<DownloadAction>, watched: Option<Vec<i64>>) {
         if self.server.is_empty() {
             return;
         }
@@ -102,12 +109,23 @@ impl Downloads {
                     .map_err(|error| error.to_string()),
                 _ => Ok(()),
             };
-            let snapshot =
-                client.and_then(|client| client.downloads().map_err(|error| error.to_string()));
+            let mut queue_only = false;
+            let snapshot = client.and_then(|client| {
+                if let Some(watched) = watched {
+                    let status = client.download_queue().map_err(|error| error.to_string())?;
+                    let left = |id: &i64| !status.queue.iter().any(|item| item.chapter.id == *id);
+                    if !watched.iter().any(left) {
+                        queue_only = true;
+                        return Ok(status);
+                    }
+                }
+                client.downloads().map_err(|error| error.to_string())
+            });
             let _ = tx.send(Reply {
                 server,
                 action,
                 snapshot,
+                queue_only,
             });
             ctx.request_repaint();
         });
@@ -131,7 +149,12 @@ impl Downloads {
             self.last_reply = Instant::now();
             failed.extend(reply.action.err());
             match reply.snapshot {
-                Ok(snapshot) => {
+                Ok(mut snapshot) => {
+                    if reply.queue_only
+                        && let Some(old) = self.snapshot.take()
+                    {
+                        snapshot.chapters = old.chapters;
+                    }
                     self.snapshot = Some(snapshot);
                     self.error = None;
                 }
@@ -140,7 +163,13 @@ impl Downloads {
         }
         if let Some(wait) = self.poll_interval() {
             if self.pending == 0 && self.last_reply.elapsed() >= wait {
-                self.request(ctx, None);
+                let watched = self
+                    .snapshot
+                    .iter()
+                    .flat_map(|snapshot| &snapshot.queue)
+                    .map(|item| item.chapter.id)
+                    .collect();
+                self.send(ctx, None, Some(watched));
             }
             ctx.request_repaint_after(wait);
         }

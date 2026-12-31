@@ -3,7 +3,7 @@
 use std::fs::{self, File};
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use image::RgbaImage;
 use zip::ZipArchive;
@@ -44,6 +44,8 @@ pub enum PageSource {
     Rar {
         archive_path: PathBuf,
         pages: Vec<String>,
+        /// El archivo entero pasado a ZIP, cuando lo abre el lector.
+        extracted: Arc<OnceLock<Option<rar::Extracted>>>,
     },
     /// Páginas de un capítulo remoto de Suwayomi. Las URLs ya están resueltas
     /// contra la base del servidor.
@@ -90,6 +92,7 @@ impl PageSource {
                 return Ok(Self::Rar {
                     archive_path: path,
                     pages,
+                    extracted: Arc::default(),
                 });
             }
             let pages = list_zip_pages(&path)?;
@@ -189,10 +192,16 @@ impl PageSource {
             Self::Rar {
                 archive_path,
                 pages,
+                extracted,
             } => {
                 let name = pages
                     .get(page)
                     .ok_or_else(|| format!("página {page} fuera de rango"))?;
+                if let Some(Some(zip)) = extracted.get()
+                    && let Ok(bytes) = read_zip_entry(&zip.0, name)
+                {
+                    return Ok(bytes);
+                }
                 rar::read_page(archive_path, name, MAX_PAGE_BYTES)
             }
             Self::Remote { pages } => {
@@ -230,46 +239,7 @@ impl PageSource {
                     .get(page)
                     .ok_or_else(|| format!("página {page} fuera de rango"))?;
 
-                let prefix = {
-                    let file = File::open(archive_path).map_err(|error| {
-                        format!("no se pudo abrir {}: {error}", archive_path.display())
-                    })?;
-                    let mut archive =
-                        ZipArchive::new(file).map_err(|error| format!("CBZ inválido: {error}"))?;
-                    let entry = archive
-                        .by_index(zip_page.index)
-                        .map_err(|error| format!("no se pudo leer «{}»: {error}", zip_page.name))?;
-                    if entry.encrypted() {
-                        return Err("la entrada del CBZ está cifrada y no se puede leer".to_owned());
-                    }
-                    if entry.size() > MAX_PAGE_BYTES {
-                        return Err(format!(
-                            "la página supera el límite de {} MiB",
-                            MAX_PAGE_BYTES / (1024 * 1024)
-                        ));
-                    }
-                    let mut prefix = Vec::new();
-                    entry
-                        .take(DIMENSION_PREFIX_BYTES)
-                        .read_to_end(&mut prefix)
-                        .map_err(|error| {
-                            format!("no se pudo descomprimir «{}»: {error}", zip_page.name)
-                        })?;
-                    prefix
-                };
-
-                if let Some(dimensions) = dimensions_from_bytes(&prefix) {
-                    return Ok(dimensions);
-                }
-
-                if (prefix.len() as u64) < DIMENSION_PREFIX_BYTES {
-                    return Err("cabecera de imagen inválida o formato no soportado".to_owned());
-                }
-
-                // La cabecera real está más allá del prefijo: leer la página completa.
-                let bytes = self.read_bytes(page)?;
-                dimensions_from_bytes(&bytes)
-                    .ok_or_else(|| "cabecera de imagen inválida o formato no soportado".to_owned())
+                zip_dimensions(&mut open_zip(archive_path)?, zip_page.index)
             }
             Self::Pdf(doc) => doc.dimensions(page),
             Self::Rar { .. } | Self::Remote { .. } => {
@@ -279,6 +249,46 @@ impl PageSource {
                 dimensions_from_bytes(&bytes)
                     .ok_or_else(|| "cabecera de imagen inválida o formato no soportado".to_owned())
             }
+        }
+    }
+
+    /// Dimensiones de todas las páginas, abriendo el archivo una sola vez. En
+    /// un CBR además lo extrae, así leer cada página no relanza `bsdtar`.
+    pub fn dimensions_all(&self) -> Vec<Result<(u32, u32), String>> {
+        match self {
+            Self::Cbz {
+                archive_path,
+                pages,
+            } => match open_zip(archive_path) {
+                Ok(mut archive) => pages
+                    .iter()
+                    .map(|page| zip_dimensions(&mut archive, page.index))
+                    .collect(),
+                Err(error) => pages.iter().map(|_| Err(error.clone())).collect(),
+            },
+            Self::Rar {
+                archive_path,
+                pages,
+                extracted,
+            } => {
+                let zip = extracted
+                    .get_or_init(|| rar::extract(archive_path, rar::MAX_EXTRACTED_BYTES).ok());
+                let mut archive = zip.as_ref().and_then(|zip| open_zip(&zip.0).ok());
+                pages
+                    .iter()
+                    .enumerate()
+                    .map(|(page, name)| {
+                        match archive
+                            .as_mut()
+                            .and_then(|archive| Some((archive.index_for_name(name)?, archive)))
+                        {
+                            Some((index, archive)) => zip_dimensions(archive, index),
+                            None => self.dimensions(page),
+                        }
+                    })
+                    .collect()
+            }
+            _ => (0..self.len()).map(|page| self.dimensions(page)).collect(),
         }
     }
 
@@ -398,6 +408,51 @@ pub(crate) fn read_limited<R: Read>(reader: R, limit: u64, name: &str) -> Result
         ));
     }
     Ok(bytes)
+}
+
+fn open_zip(path: &Path) -> Result<ZipArchive<File>, String> {
+    let file = File::open(path)
+        .map_err(|error| format!("no se pudo abrir {}: {error}", path.display()))?;
+    ZipArchive::new(file).map_err(|error| format!("CBZ inválido: {error}"))
+}
+
+fn read_zip_entry(path: &Path, name: &str) -> Result<Vec<u8>, String> {
+    let mut archive = open_zip(path)?;
+    let entry = archive
+        .by_name(name)
+        .map_err(|error| format!("no se pudo leer «{name}»: {error}"))?;
+    read_limited(entry, MAX_PAGE_BYTES, name)
+}
+
+/// Dimensiones de una entrada: la cabecera, o la página entera si no alcanza.
+fn zip_dimensions(archive: &mut ZipArchive<File>, index: usize) -> Result<(u32, u32), String> {
+    let invalid = || "cabecera de imagen inválida o formato no soportado".to_owned();
+    for limit in [DIMENSION_PREFIX_BYTES, MAX_PAGE_BYTES] {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| format!("no se pudo leer la entrada: {error}"))?;
+        if entry.encrypted() {
+            return Err("la entrada del CBZ está cifrada y no se puede leer".to_owned());
+        }
+        if entry.size() > MAX_PAGE_BYTES {
+            return Err(format!(
+                "la página supera el límite de {} MiB",
+                MAX_PAGE_BYTES / (1024 * 1024)
+            ));
+        }
+        let mut bytes = Vec::new();
+        entry
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("no se pudo descomprimir la página: {error}"))?;
+        if let Some(dimensions) = dimensions_from_bytes(&bytes) {
+            return Ok(dimensions);
+        }
+        if (bytes.len() as u64) < limit {
+            break;
+        }
+    }
+    Err(invalid())
 }
 
 pub(crate) fn dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {

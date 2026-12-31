@@ -8,6 +8,7 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
@@ -419,6 +420,12 @@ struct DownloadsResponse {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DownloadQueueResponse {
+    download_status: DownloadStatus,
+}
+
+#[derive(Deserialize)]
 struct DownloadStatus {
     state: String,
     queue: Vec<QueuedDownload>,
@@ -660,6 +667,8 @@ const M_FETCH_CHAPTER_PAGES: &str = "mutation KomaFetchChapterPages($input: Fetc
 
 const Q_DOWNLOADS: &str = "query KomaDownloads { downloadStatus { state queue { state progress chapter { id name } manga { title } } } chapters(condition: { isDownloaded: true }, orderBy: ID) { nodes { id manga { id title thumbnailUrl author artist description genre status sourceId } } } }";
 
+const Q_DOWNLOAD_QUEUE: &str = "query KomaDownloadQueue { downloadStatus { state queue { state progress chapter { id name } manga { title } } } }";
+
 const Q_STORED_MANGA: &str = "query KomaStoredManga($id: Int!) { manga(id: $id) { id title thumbnailUrl author artist description genre status sourceId } chapters(condition: { mangaId: $id }, orderBy: SOURCE_ORDER) { nodes { id name chapterNumber scanlator pageCount sourceOrder isDownloaded uploadDate } } }";
 
 const M_ENQUEUE: &str = "mutation KomaEnqueue($ids: [Int!]!) { enqueueChapterDownloads(input: { ids: $ids }) { clientMutationId } }";
@@ -667,6 +676,8 @@ const M_DEQUEUE: &str = "mutation KomaDequeue($ids: [Int!]!) { dequeueChapterDow
 const M_DELETE_DOWNLOADS: &str = "mutation KomaDeleteDownloads($ids: [Int!]!) { deleteDownloadedChapters(input: { ids: $ids }) { clientMutationId } }";
 const M_START_DOWNLOADER: &str =
     "mutation KomaStartDownloader { startDownloader(input: {}) { clientMutationId } }";
+
+const REPOS_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 fn build_http_client(
     connect_timeout: Duration,
@@ -685,7 +696,21 @@ fn build_http_client(
 /// Cliente bloqueante para las descargas de imágenes; debe usarse en hilos de
 /// trabajo, nunca en el hilo de UI.
 pub fn image_client() -> Result<reqwest::blocking::Client, SuwayomiError> {
-    build_http_client(IMAGE_CONNECT_TIMEOUT, IMAGE_REQUEST_TIMEOUT)
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    shared_client(&CLIENT, IMAGE_CONNECT_TIMEOUT, IMAGE_REQUEST_TIMEOUT)
+}
+
+/// Un cliente por uso: cada uno trae su hilo y sus conexiones abiertas.
+fn shared_client(
+    cell: &OnceLock<reqwest::blocking::Client>,
+    connect_timeout: Duration,
+    request_timeout: Duration,
+) -> Result<reqwest::blocking::Client, SuwayomiError> {
+    if let Some(client) = cell.get() {
+        return Ok(client.clone());
+    }
+    let client = build_http_client(connect_timeout, request_timeout)?;
+    Ok(cell.get_or_init(|| client).clone())
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> SuwayomiError {
@@ -733,21 +758,29 @@ pub struct SuwayomiClient {
 }
 
 impl SuwayomiClient {
+    /// Con cliente y tiempos propios.
+    #[cfg(test)]
     pub fn new(
         base_url: &str,
         connect_timeout: Duration,
         request_timeout: Duration,
     ) -> Result<Self, SuwayomiError> {
+        let http = build_http_client(connect_timeout, request_timeout)?;
+        Self::with_client(base_url, http)
+    }
+
+    fn with_client(base_url: &str, http: reqwest::blocking::Client) -> Result<Self, SuwayomiError> {
         let normalized = normalize_server_url(base_url).map_err(SuwayomiError::InvalidUrl)?;
         let base = Url::parse(&format!("{normalized}/"))
             .map_err(|error| SuwayomiError::InvalidUrl(format!("URL inválida: {error}")))?;
-        let http = build_http_client(connect_timeout, request_timeout)?;
         Ok(Self { base, http })
     }
 
     /// Cliente de API con `API_CONNECT_TIMEOUT` y `API_REQUEST_TIMEOUT`.
     pub fn for_api(base_url: &str) -> Result<Self, SuwayomiError> {
-        Self::new(base_url, API_CONNECT_TIMEOUT, API_REQUEST_TIMEOUT)
+        static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+        let http = shared_client(&CLIENT, API_CONNECT_TIMEOUT, API_REQUEST_TIMEOUT)?;
+        Self::with_client(base_url, http)
     }
 
     /// Resuelve una ruta devuelta por Suwayomi contra la base configurada,
@@ -974,6 +1007,16 @@ impl SuwayomiClient {
     pub fn downloads(&self) -> Result<DownloadSnapshot, SuwayomiError> {
         let response: DownloadsResponse = self.graphql(Q_DOWNLOADS, Value::Null)?;
         Ok(response.into())
+    }
+
+    /// Solo el estado de la cola: se consulta cada segundo mientras baja algo.
+    pub fn download_queue(&self) -> Result<DownloadSnapshot, SuwayomiError> {
+        let response: DownloadQueueResponse = self.graphql(Q_DOWNLOAD_QUEUE, Value::Null)?;
+        Ok(DownloadsResponse {
+            download_status: response.download_status,
+            chapters: Nodes { nodes: Vec::new() },
+        }
+        .into())
     }
 
     pub fn download_action(&self, action: &DownloadAction) -> Result<(), SuwayomiError> {
@@ -1421,6 +1464,22 @@ impl SuwayomiController {
         });
     }
 
+    /// Guarda qué servidor releyó los repositorios, y cuándo por su fecha.
+    fn repos_stamp(&self) -> PathBuf {
+        self.suwayomi_dir.join("repos-leidos")
+    }
+
+    /// Releer los repositorios sale a internet: al conectar, una vez al día.
+    fn repos_due(&self) -> bool {
+        let stamp = self.repos_stamp();
+        let fresh = std::fs::metadata(&stamp)
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age < REPOS_MAX_AGE);
+        !fresh || std::fs::read_to_string(stamp).ok().as_deref() != Some(&self.config.url)
+    }
+
     /// Hace que el servidor relea los repositorios y descarga el catálogo.
     pub fn refresh_catalog(&mut self, ctx: &Context) {
         self.load_catalog(ctx, true);
@@ -1460,11 +1519,27 @@ impl SuwayomiController {
         let tx = self.tx.clone();
         let ctx = ctx.clone();
 
+        let stamp = self.repos_stamp();
         self.pool.spawn(move || {
-            let result = if reread_repos {
-                client.refresh_catalog_snapshot()
-            } else {
-                client.catalog_snapshot()
+            // Un servidor con repositorios y sin catálogo los relee igual.
+            let known = (!reread_repos).then(|| client.catalog_snapshot());
+            let result = match known {
+                Some(Ok(snapshot))
+                    if snapshot.stores.is_empty() || !snapshot.extensions.is_empty() =>
+                {
+                    Ok(snapshot)
+                }
+                Some(Err(error)) => Err(error),
+                _ => {
+                    let fresh = client.refresh_catalog_snapshot();
+                    if fresh.as_ref().is_ok_and(|s| s.warning.is_none()) {
+                        if let Some(dir) = stamp.parent() {
+                            let _ = std::fs::create_dir_all(dir);
+                        }
+                        let _ = std::fs::write(&stamp, &base_url);
+                    }
+                    fresh
+                }
             };
             let _ = tx.send(SwEvent::Catalog {
                 generation,
@@ -1738,7 +1813,7 @@ impl SuwayomiController {
                                 name: about.name,
                                 version: about.version,
                             };
-                            self.refresh_catalog(ctx);
+                            self.load_catalog(ctx, self.repos_due());
                             self.refresh_sources(ctx);
                         }
                         Err(message) => {
@@ -1761,7 +1836,7 @@ impl SuwayomiController {
                                 name: about.name,
                                 version: about.version,
                             };
-                            self.refresh_catalog(ctx);
+                            self.load_catalog(ctx, self.repos_due());
                             self.refresh_sources(ctx);
                         }
                         Err(error) if error.is_network() => {

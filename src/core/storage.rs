@@ -93,6 +93,11 @@ impl AppPaths {
         self.data_dir.join("cache").join("pages")
     }
 
+    /// CBR abiertos en el lector.
+    pub fn archive_cache_dir(&self) -> PathBuf {
+        self.data_dir.join("cache").join("archives")
+    }
+
     /// Caché en disco de miniaturas 2:3 de portadas locales.
     pub fn cover_cache_dir(&self) -> PathBuf {
         self.data_dir.join("cache").join("covers")

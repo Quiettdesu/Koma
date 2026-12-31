@@ -140,10 +140,10 @@ impl Onboarding {
     }
 
     /// Vuelve a empezar desde Ajustes.
-    pub fn restart(&mut self) {
+    pub fn restart(&mut self, reduced: bool) {
         *self = Self {
             again: true,
-            ..Self::new(self.reduced)
+            ..Self::new(reduced)
         };
     }
 

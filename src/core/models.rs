@@ -195,6 +195,11 @@ pub struct RemoteBookmark {
     /// Capítulos ya vistos; `None` hasta la primera consulta de novedades.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub seen: Option<BTreeSet<String>>,
+    /// Capítulos que la fuente listó en la última consulta, y cuándo fue.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latest: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checked_at: Option<DateTime<Utc>>,
 }
 
 /// Capítulos leídos de una serie remota, aparte del progreso para no mover el Historial.
@@ -480,6 +485,8 @@ impl LibraryData {
                 || existing.status != bookmark.status;
             if changed {
                 bookmark.seen = bookmark.seen.or_else(|| existing.seen.take());
+                bookmark.latest = bookmark.latest.or_else(|| existing.latest.take());
+                bookmark.checked_at = bookmark.checked_at.or(existing.checked_at);
                 *existing = bookmark;
             } else {
                 existing.updated_at = Utc::now();
@@ -576,6 +583,21 @@ impl LibraryData {
                 true
             }
         }
+    }
+
+    /// Anota lo que la fuente lista hoy. La primera vez fija el punto de partida.
+    pub fn set_checked(&mut self, server: &str, manga_id: i64, keys: &BTreeSet<String>) -> bool {
+        let Some(bookmark) = self
+            .remote_bookmarks
+            .iter_mut()
+            .find(|item| item.server == server && item.manga_id == manga_id)
+        else {
+            return false;
+        };
+        bookmark.latest = Some(keys.clone());
+        bookmark.checked_at = Some(Utc::now());
+        self.set_baseline(server, manga_id, keys);
+        true
     }
 
     /// Como `mark_seen`, pero solo para una serie que nunca se consultó.
@@ -851,6 +873,8 @@ mod tests {
             status: "ONGOING".into(),
             updated_at: DateTime::from_timestamp(0, 0).unwrap(),
             seen: None,
+            latest: None,
+            checked_at: None,
         }));
         assert!(library.is_bookmarked("http://127.0.0.1:4567", 7));
         assert!(!library.set_bookmark(RemoteBookmark {
@@ -865,6 +889,8 @@ mod tests {
             status: "ONGOING".into(),
             updated_at: DateTime::from_timestamp(0, 0).unwrap(),
             seen: None,
+            latest: None,
+            checked_at: None,
         }));
         assert!(library.remove_bookmark("http://127.0.0.1:4567", 7));
         assert!(!library.remove_bookmark("http://127.0.0.1:4567", 7));

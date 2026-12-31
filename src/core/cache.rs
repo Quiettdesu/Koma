@@ -8,8 +8,8 @@
 
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sha2::{Digest, Sha256};
@@ -22,7 +22,8 @@ pub struct DiskCache {
     dir: PathBuf,
     max_bytes: u64,
     max_entry_bytes: u64,
-    write_lock: Mutex<()>,
+    /// Bytes ocupados; `None` hasta recorrer la carpeta una vez.
+    total: Mutex<Option<u64>>,
 }
 
 impl DiskCache {
@@ -31,7 +32,7 @@ impl DiskCache {
             dir,
             max_bytes: max_bytes.max(1),
             max_entry_bytes: max_entry_bytes.max(1),
-            write_lock: Mutex::new(()),
+            total: Mutex::new(None),
         }
     }
 
@@ -63,7 +64,7 @@ impl DiskCache {
         if bytes.is_empty() || bytes.len() as u64 > self.max_entry_bytes {
             return false;
         }
-        let _guard = self.write_lock.lock().ok();
+        let mut total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
         if fs::create_dir_all(&self.dir).is_err() {
             return false;
         }
@@ -74,6 +75,7 @@ impl DiskCache {
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed),
             key_hash(key).get(..12).unwrap_or("cache")
         ));
+        let old = fs::metadata(&path).map_or(0, |metadata| metadata.len());
         if fs::write(&temp, bytes).is_err() {
             let _ = fs::remove_file(&temp);
             return false;
@@ -86,20 +88,27 @@ impl DiskCache {
                 return false;
             }
         }
-        self.prune_locked();
+        let added = total.map(|total| (total + bytes.len() as u64).saturating_sub(old));
+        *total = match added {
+            Some(added) if added <= self.max_bytes => Some(added),
+            _ => self.prune_locked(),
+        };
         true
     }
 
     pub fn remove(&self, key: &str) {
-        let _guard = self.write_lock.lock().ok();
-        let _ = fs::remove_file(self.entry_path(key));
+        let mut total = self.total.lock().unwrap_or_else(PoisonError::into_inner);
+        let path = self.entry_path(key);
+        let len = fs::metadata(&path).map_or(0, |metadata| metadata.len());
+        if fs::remove_file(path).is_ok() {
+            *total = total.map(|total| total.saturating_sub(len));
+        }
     }
 
     /// Expulsa las entradas menos usadas hasta respetar `max_bytes`.
-    fn prune_locked(&self) {
-        let Ok(entries) = fs::read_dir(&self.dir) else {
-            return;
-        };
+    /// Devuelve los bytes que quedan.
+    fn prune_locked(&self) -> Option<u64> {
+        let entries = fs::read_dir(&self.dir).ok()?;
         let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
         let mut total = 0_u64;
         for entry in entries.flatten() {
@@ -125,7 +134,7 @@ impl DiskCache {
             files.push((path, len, modified));
         }
         if total <= self.max_bytes {
-            return;
+            return Some(total);
         }
         // Primero lo más antiguo (menos usado recientemente).
         files.sort_by_key(|(_, _, modified)| *modified);
@@ -137,6 +146,7 @@ impl DiskCache {
                 total = total.saturating_sub(len);
             }
         }
+        Some(total)
     }
 
     fn entry_path(&self, key: &str) -> PathBuf {

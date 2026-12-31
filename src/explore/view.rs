@@ -2855,6 +2855,8 @@ fn toggle_bookmark(library: &mut LibraryData, server_url: &str, manga: &MangaSum
             status: manga.status.clone(),
             updated_at: chrono::Utc::now(),
             seen: None,
+            latest: None,
+            checked_at: None,
         })
     }
 }

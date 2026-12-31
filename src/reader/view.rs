@@ -2698,9 +2698,9 @@ fn open_local_chapter(
         return Err("no hay páginas para mostrar".to_owned());
     }
     let mut page_keys = Vec::with_capacity(source.len());
-    for page in 0..source.len() {
+    for (page, size) in source.dimensions_all().into_iter().enumerate() {
         let key = first_key + page;
-        let aspect = match source.dimensions(page) {
+        let aspect = match size {
             Ok((width, height)) if width > 0 && height > 0 => {
                 (height as f32 / width as f32).clamp(0.02, 200.0)
             }
@@ -3564,6 +3564,8 @@ mod tests {
                                 .and_then(serde_json::Value::as_i64)
                                 .unwrap_or(55);
                             let (pages, page_count) = if chapter_id == 56 {
+                                // Sin demora, puede llegar antes de la primera verificación.
+                                std::thread::sleep(Duration::from_millis(150));
                                 (vec!["/page/3.png", "/page/4.png"], 2)
                             } else {
                                 (vec!["/page/0.png", "/page/1.png", "/page/2.png"], 3)

@@ -3,6 +3,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::mpsc::{self, Receiver, Sender};
 
+use chrono::{TimeDelta, Utc};
 use eframe::egui::Context;
 
 use super::chapters::chapter_keys;
@@ -22,8 +23,6 @@ pub struct UpdateChecker {
     tx: Sender<Checked>,
     rx: Receiver<Checked>,
     pending: usize,
-    /// Capítulos que la fuente listó en la última consulta.
-    latest: HashMap<(String, i64), BTreeSet<String>>,
     failed: Vec<String>,
 }
 
@@ -35,7 +34,6 @@ impl UpdateChecker {
             tx,
             rx,
             pending: 0,
-            latest: HashMap::new(),
             failed: Vec::new(),
         }
     }
@@ -44,14 +42,23 @@ impl UpdateChecker {
         self.pending > 0
     }
 
-    /// Consulta las series seguidas de `server`. Devuelve cuántas pidió.
-    pub fn start(&mut self, ctx: &Context, server: &str, library: &LibraryData) -> usize {
+    /// Consulta las series seguidas de `server` que no se revisaron hace
+    /// `max_age` (todas si es `None`). Devuelve cuántas pidió.
+    pub fn start(
+        &mut self,
+        ctx: &Context,
+        server: &str,
+        library: &LibraryData,
+        max_age: Option<TimeDelta>,
+    ) -> usize {
         if self.is_checking() {
             return 0;
         }
         self.failed.clear();
         for bookmark in &library.remote_bookmarks {
-            if bookmark.server != server {
+            let recent = max_age
+                .is_some_and(|age| bookmark.checked_at.is_some_and(|at| Utc::now() - at < age));
+            if bookmark.server != server || recent {
                 continue;
             }
             let (server, manga_id) = (bookmark.server.clone(), bookmark.manga_id);
@@ -85,8 +92,7 @@ impl UpdateChecker {
             self.pending = self.pending.saturating_sub(1);
             match checked.result {
                 Ok(keys) => {
-                    changed |= library.set_baseline(&checked.server, checked.manga_id, &keys);
-                    self.latest.insert((checked.server, checked.manga_id), keys);
+                    changed |= library.set_checked(&checked.server, checked.manga_id, &keys);
                 }
                 Err(error) => self.failed.push(format!("{}: {error}", checked.title)),
             }
@@ -98,13 +104,13 @@ impl UpdateChecker {
     }
 
     /// Capítulos nuevos de cada serie seguida.
-    pub fn new_counts(&self, library: &LibraryData) -> HashMap<(String, i64), usize> {
+    pub fn new_counts(library: &LibraryData) -> HashMap<(String, i64), usize> {
         library
             .remote_bookmarks
             .iter()
             .filter_map(|bookmark| {
                 let key = (bookmark.server.clone(), bookmark.manga_id);
-                let latest = self.latest.get(&key)?;
+                let latest = bookmark.latest.as_ref()?;
                 let count = latest.difference(bookmark.seen.as_ref()?).count();
                 (count > 0).then_some((key, count))
             })
@@ -132,6 +138,8 @@ mod tests {
             status: String::new(),
             updated_at: chrono::Utc::now(),
             seen: None,
+            latest: None,
+            checked_at: None,
         });
         let keys = |list: &[&str]| {
             list.iter()
@@ -154,19 +162,19 @@ mod tests {
 
         send(&mut checker, Ok(keys(&["n:1"])));
         assert!(checker.poll(&mut library).0);
-        assert!(checker.new_counts(&library).is_empty());
+        assert!(UpdateChecker::new_counts(&library).is_empty());
 
         send(&mut checker, Ok(keys(&["n:1", "n:2", "n:3"])));
         checker.poll(&mut library);
-        assert_eq!(checker.new_counts(&library)[&("s".to_owned(), 1)], 2);
+        assert_eq!(UpdateChecker::new_counts(&library)[&("s".to_owned(), 1)], 2);
 
         // Un fallo no borra lo que ya se sabía.
         send(&mut checker, Err("caído".into()));
         assert_eq!(checker.poll(&mut library).1, ["Serie: caído"]);
-        assert_eq!(checker.new_counts(&library).len(), 1);
+        assert_eq!(UpdateChecker::new_counts(&library).len(), 1);
 
         // Abrir el detalle marca todo como visto.
         assert!(library.mark_seen("s", 1, &keys(&["n:2", "n:3"])));
-        assert!(checker.new_counts(&library).is_empty());
+        assert!(UpdateChecker::new_counts(&library).is_empty());
     }
 }

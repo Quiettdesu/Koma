@@ -177,11 +177,12 @@ tamaño y expulsión LRU por fecha de uso (las escrituras son temporales +
 | --- | --- | --- | --- |
 | `cache/images/` | bytes originales de portadas e iconos remotos | 96 MiB | 8 MiB |
 | `cache/pages/` | bytes originales de páginas de capítulos remotos | 256 MiB | 32 MiB |
-| `cache/covers/` | miniaturas RGBA 2:3 (320×480) de portadas locales | 64 MiB | 2 MiB |
+| `cache/covers/` | miniaturas JPEG 2:3 (320×480) de portadas locales | 64 MiB | 2 MiB |
 
 Las entradas que superan el límite por entrada no se escriben a disco (se
 decodifican igual en memoria). La caché se puede borrar con Koma cerrado sin
-perder progreso, ajustes ni biblioteca.
+perder progreso, ajustes ni biblioteca. `cache/archives/` guarda el CBR abierto
+en el lector (ver abajo) y se borra al cerrarlo.
 
 `library.json` lo escribe un hilo aparte (`Saver`), en orden. Las portadas
 locales también se preparan fuera del hilo de interfaz. En Linux con glibc,
@@ -282,8 +283,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   del servidor. `seen` (opcional) son los capítulos ya vistos, por número
   (`n:12.5`) o por ID si no tienen; la primera consulta lo fija y abrir el
   detalle lo completa. La diferencia con lo que lista la fuente es el contador
-  de novedades, que no se guarda. Se consulta al conectar Suwayomi y con
-  «Buscar novedades».
+  de novedades. `latest` y `checked_at` guardan la última consulta, que se
+  repite al conectar Suwayomi si pasaron 6 horas, o siempre con «Buscar
+  novedades».
 - `remote_read`: capítulos leídos (marcados a mano o terminados), aparte de
   `remote_progress` para no mover el Historial. Un capítulo cuenta como leído
   si lo está cualquiera de sus versiones. «No leído» además borra el progreso
@@ -421,8 +423,11 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   avisa de eso en Wayland). Los tres pasan por `import_paths`; un único archivo
   además se abre.
 - Que un cómic sea ZIP o RAR lo decide su cabecera, no la extensión. Los RAR se
-  leen sin extraerlos, con un proceso `bsdtar` (en Windows, `tar.exe`) por
-  página.
+  abren con `bsdtar` (en Windows, `tar.exe`): el lector lo corre una vez y
+  pasa el archivo entero a un ZIP sin compresión en `cache/archives/` (tope de
+  1 GiB, se borra al cerrar), sin escribir en disco las rutas de adentro.
+  Portadas, `ComicInfo.xml` y los CBR que superan el tope leen de a una
+  página, con un proceso cada una.
 - El escaneo corre en otro hilo y no vuelve a abrir los archivos con el mismo
   tamaño y fecha (`stamp` en `library.json`).
 - El escaneo es recursivo sin seguir symlinks. Cada carpeta con imágenes
@@ -433,7 +438,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   `natord::compare_ignore_case` (`1, 2, 10`).
 - Portada = primera página. Se recorta al centro a relación **2:3**, se reduce
   a 320×480 y se guarda en una caché LRU de 96 texturas (≈59 MiB máx.). La
-  miniatura también se persiste como RGBA en `cache/covers/` con una clave que
+  miniatura también se persiste como JPEG en `cache/covers/` con una clave que
   incluye una huella (tamaño + mtime) de la primera página o del CBZ, de modo
   que los arranques siguientes la leen de disco sin recodificar la imagen. Solo
   se cargan portadas de tarjetas visibles. Las portadas remotas pasan por el
@@ -695,7 +700,8 @@ páginas de más de 256 MiB. Los timeouts son explícitos en
   `BgPool` de 3 hilos y aplica eventos por `poll(ctx)` una vez por frame.
   Usa `generation` + `epoch` para descartar respuestas viejas cuando cambia la
   configuración o se repite una operación. Al conectar (`aboutServer`) recarga
-  catálogo y fuentes en paralelo. Las instalaciones usan otro pool de 2 hilos:
+  catálogo y fuentes en paralelo; los repositorios se releen de internet una vez
+  al día (o con el botón), y la fecha queda en `suwayomi/repos-leidos`. Las instalaciones usan otro pool de 2 hilos:
   al terminar se aplica el estado que devuelve `updateExtension` y se vuelven a
   pedir las listas locales, sin releer los repositorios. Si había una carga en
   curso se repite al terminar (`catalog_stale`). Un timeout al instalar no marca
@@ -705,8 +711,12 @@ páginas de más de 256 MiB. Los timeouts son explícitos en
   detalle y capítulos, así abrir una serie no espera a una fuente lenta. Las
   epochs descartan respuestas viejas al cambiar de búsqueda, fuente o filtro, y
   los pedidos de catálogo viejos que seguían en cola no llegan a ejecutarse.
+- Los hilos de cada `BgPool` se crean con su primer trabajo. Hay un solo cliente
+  HTTP para la API y otro para imágenes, compartidos por todos.
+- Con descargas en curso se consulta solo la cola, cada segundo; la lista de
+  capítulos descargados se vuelve a pedir cuando algo sale de la cola.
 - `KomaApp` mantiene una única `RemoteImageCache` compartida (320 texturas LRU,
-  8 hilos, respaldo `cache/images/` de 96 MiB) para portadas de Explorar,
+  4 hilos, respaldo `cache/images/` de 96 MiB) para portadas de Explorar,
   **Siguiendo**, **Historial** e iconos de Extensiones. La clave de memoria
   incluye URL + tamaño + recorte (una portada de 480 px no reutiliza una
   textura de 140 px); la caché de disco guarda los bytes originales por URL.

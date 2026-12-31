@@ -9,6 +9,7 @@ use eframe::egui::{
     Color32, ColorImage, Context, Painter, Pos2, Rect, TextureFilter, TextureHandle, TextureOptions,
 };
 use image::RgbaImage;
+use image::codecs::jpeg::JpegEncoder;
 
 use crate::core::cache::DiskCache;
 use crate::core::models::LibraryItem;
@@ -498,26 +499,21 @@ fn fit_cover(mut thumbnail: RgbaImage, max_side: u32) -> RgbaImage {
     thumbnail
 }
 
-/// Formato de disco: ancho u32 LE, alto u32 LE y píxeles RGBA sin comprimir.
+/// En disco van como JPEG: la décima parte que los píxeles sueltos.
 fn encode_cached_cover(image: &RgbaImage) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(8 + image.as_raw().len());
-    bytes.extend_from_slice(&image.width().to_le_bytes());
-    bytes.extend_from_slice(&image.height().to_le_bytes());
-    bytes.extend_from_slice(image.as_raw());
+    let rgb = image::DynamicImage::ImageRgba8(image.clone()).into_rgb8();
+    let mut bytes = Vec::new();
+    if JpegEncoder::new_with_quality(&mut bytes, 85)
+        .encode_image(&rgb)
+        .is_err()
+    {
+        bytes.clear();
+    }
     bytes
 }
 
 fn decode_cached_cover(bytes: &[u8]) -> Option<RgbaImage> {
-    if bytes.len() < 8 {
-        return None;
-    }
-    let width = u32::from_le_bytes(bytes[0..4].try_into().ok()?);
-    let height = u32::from_le_bytes(bytes[4..8].try_into().ok()?);
-    let pixels = width.checked_mul(height)?.checked_mul(4)? as usize;
-    if width == 0 || height == 0 || bytes.len() != 8 + pixels {
-        return None;
-    }
-    RgbaImage::from_raw(width, height, bytes[8..].to_vec())
+    Some(image::load_from_memory(bytes).ok()?.into_rgba8())
 }
 
 #[cfg(test)]

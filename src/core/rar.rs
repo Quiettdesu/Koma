@@ -1,10 +1,14 @@
 //! CBR: los RAR se leen con `bsdtar` (libarchive), que ya viene con casi todo
-//! Linux y con Windows 10 o más (como `tar.exe`). No se extrae nada a disco.
+//! Linux y con Windows 10 o más (como `tar.exe`). Al leer en el
+//! lector, el archivo se pasa una vez a un ZIP en la caché.
 
+use std::ffi::OsString;
 use std::fs::File;
-use std::io::Read;
-use std::path::Path;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::library::zip_entry_is_page;
 
@@ -40,12 +44,82 @@ pub fn pages_in(mut pages: Vec<String>) -> Result<Vec<String>, String> {
 
 /// Bytes de una página, hasta `limit`.
 // shortcut: un proceso por página; en un RAR sólido cada una descomprime las
-// anteriores. Si traba, extraer el archivo entero a la caché.
+// anteriores. El lector usa `extract`; esto queda para portadas y ComicInfo.
 pub fn read_page(archive: &Path, name: &str, limit: u64) -> Result<Vec<u8>, String> {
     run(archive, &["-xOf"], Some(name), limit)
 }
 
+/// Lo más que puede ocupar un CBR abierto.
+pub const MAX_EXTRACTED_BYTES: u64 = 1024 * 1024 * 1024;
+
+static CACHE_DIR: OnceLock<PathBuf> = OnceLock::new();
+static EXTRACTIONS: AtomicU64 = AtomicU64::new(0);
+
+/// Dónde van los CBR abiertos. Borra lo que dejó un cierre abrupto.
+pub fn set_cache_dir(dir: PathBuf) {
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age.as_secs() > 24 * 60 * 60);
+        if old {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    let _ = CACHE_DIR.set(dir);
+}
+
+/// Un archivo pasado a ZIP sin compresión; se borra al soltarlo.
+#[derive(Debug)]
+pub struct Extracted(pub PathBuf);
+
+impl Drop for Extracted {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+/// Pasa todo el archivo a un ZIP con un solo `bsdtar`: así no se escribe en
+/// disco ninguna ruta que venga de adentro.
+pub fn extract(archive: &Path, limit: u64) -> Result<Extracted, String> {
+    let dir = CACHE_DIR.get().cloned().unwrap_or_else(std::env::temp_dir);
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let out = Extracted(dir.join(format!(
+        "koma-cbr-{}-{}.zip",
+        std::process::id(),
+        EXTRACTIONS.fetch_add(1, Ordering::Relaxed)
+    )));
+    let mut file = File::create(&out.0).map_err(|error| error.to_string())?;
+    let mut source = OsString::from("@");
+    source.push(archive);
+    let flags = [
+        "-cf",
+        "-",
+        "--format",
+        "zip",
+        "--options",
+        "zip:compression=store",
+    ];
+    pipe(Path::new(&source), &flags, None, limit, &mut file)?;
+    Ok(out)
+}
+
 fn run(archive: &Path, flags: &[&str], name: Option<&str>, limit: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    pipe(archive, flags, name, limit, &mut bytes)?;
+    Ok(bytes)
+}
+
+/// Corre `bsdtar` y copia su salida, hasta `limit` bytes.
+fn pipe(
+    archive: &Path,
+    flags: &[&str],
+    name: Option<&str>,
+    limit: u64,
+    sink: &mut impl Write,
+) -> Result<(), String> {
     let mut command = tar();
     command.args(flags).arg(archive);
     if let Some(name) = name {
@@ -57,13 +131,12 @@ fn run(archive: &Path, flags: &[&str], name: Option<&str>, limit: u64) -> Result
         .stderr(Stdio::null())
         .spawn()
         .map_err(|error| format!("para leer CBR hace falta bsdtar (libarchive): {error}"))?;
-    let mut bytes = Vec::new();
     let read = child
         .stdout
         .take()
-        .map(|out| out.take(limit + 1).read_to_end(&mut bytes));
-    let too_big = bytes.len() as u64 > limit;
-    if too_big {
+        .map(|out| std::io::copy(&mut out.take(limit + 1), sink));
+    let too_big = matches!(read, Some(Ok(copied)) if copied > limit);
+    if too_big || !matches!(read, Some(Ok(_))) {
         let _ = child.kill();
     }
     let status = child.wait().map_err(|error| error.to_string())?;
@@ -73,7 +146,7 @@ fn run(archive: &Path, flags: &[&str], name: Option<&str>, limit: u64) -> Result
     if !matches!(read, Some(Ok(_))) || !status.success() {
         return Err("RAR dañado, cifrado o no soportado".to_owned());
     }
-    Ok(bytes)
+    Ok(())
 }
 
 /// `bsdtar` toma el nombre como patrón: se escapan sus comodines.
@@ -111,7 +184,6 @@ fn tar() -> Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn reads_entries_whose_names_look_like_patterns() {
@@ -142,6 +214,19 @@ mod tests {
         assert_eq!(read_page(&path, &pages[0], 100).unwrap(), b"dos");
         assert!(read_page(&path, &pages[0], 2).is_err());
         assert!(!is_rar(&path));
+
+        let extracted = extract(&path, 1 << 20).unwrap();
+        let zip_path = extracted.0.clone();
+        let mut zip = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
+        let mut bytes = String::new();
+        zip.by_name(&pages[0])
+            .unwrap()
+            .read_to_string(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, "dos");
+        assert!(extract(&path, 10).is_err());
+        drop(extracted);
+        assert!(!zip_path.exists());
         std::fs::remove_file(path).unwrap();
     }
 }
