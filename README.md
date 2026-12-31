@@ -1,5 +1,7 @@
 # Koma
 
+![Koma: free and made in Rust](docs/gifs/00-portada.gif)
+
 A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written in Rust. Linux and Windows.
 
 [Leer en español](#español)
@@ -9,6 +11,34 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 Version 0.2.0, in development. There are no published releases or binaries yet: you build it from source. It is used daily on Linux. On Windows it is compiled and tested automatically, but nobody has used it there yet, so expect problems.
 
 Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
+
+## A look
+
+These are animated recreations of the interface, not screen recordings; covers and art are made up.
+
+**Library, with «Continue reading»**
+
+![Library, with «Continue reading»](docs/gifs/01-biblioteca.gif)
+
+**Continuous reading: a manhwa strip that scrolls into the next chapter**
+
+![Continuous reading: a manhwa strip that scrolls into the next chapter](docs/gifs/02-lectura-continua.gif)
+
+**Manga in two pages, right to left**
+
+![Manga in two pages, right to left](docs/gifs/03-dos-paginas.gif)
+
+**Reader filters and backgrounds**
+
+![Reader filters and backgrounds](docs/gifs/04-filtros.gif)
+
+**Highlighter on EPUB text and on comic panels**
+
+![Highlighter on EPUB text and on comic panels](docs/gifs/05-resaltador.gif)
+
+**The eight accent colors**
+
+![The eight accent colors](docs/gifs/06-acentos.gif)
 
 ## Features
 
@@ -164,6 +194,8 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 Versión 0.2.0, en desarrollo. Todavía no hay versiones publicadas ni ejecutables: se compila desde el código. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía nadie lo usó ahí, así que puede haber problemas.
 
 Koma está hecho con la ayuda de Claude, la IA de Anthropic, mediante Claude Code.
+
+Las animaciones de la interfaz están arriba, en [A look](#a-look): son recreaciones, no grabaciones, con portadas y dibujos inventados.
 
 ## Qué hace
 
