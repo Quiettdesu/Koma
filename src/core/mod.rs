@@ -10,5 +10,6 @@ pub mod rar;
 pub mod settings;
 pub mod shelf;
 pub mod storage;
+pub mod sync;
 pub mod workers;
 pub mod xml;

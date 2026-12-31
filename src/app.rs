@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,6 +28,7 @@ use crate::core::settings::{
 use crate::core::shelf::{Shelf, categories_of};
 use crate::core::storage::path_from_storage;
 use crate::core::storage::{AppPaths, load_json, save_json};
+use crate::core::sync::{device_id, sync};
 use crate::explore::downloads::Downloads;
 use crate::explore::updates::UpdateChecker;
 use crate::explore::view::{ExploreView, RemoteChapterOpen};
@@ -269,6 +270,15 @@ impl KomaApp {
             toasts.error(format!("No se pudo cargar repos.json: {error}"));
         }
 
+        // Antes de que se pueda abrir nada, para arrancar donde quedó el otro equipo.
+        let mut synced = 0;
+        if let Some(dir) = &settings.sync_dir {
+            match sync(&mut library, Path::new(dir), &device_id(&paths.data_dir)) {
+                Ok(changed) => synced = changed,
+                Err(error) => toasts.warn(format!("Sincronización: {error}")),
+            }
+        }
+
         let dark_mode = apply_theme(ctx, settings.theme, settings.accent);
         let palette = Palette::for_mode(dark_mode).with_accent(settings.accent);
 
@@ -299,8 +309,8 @@ impl KomaApp {
         Self {
             paths,
             library,
-            library_dirty: false,
-            save_due: None,
+            library_dirty: synced > 0,
+            save_due: (synced > 0).then(Instant::now),
             cover_cache,
             image_cache,
             page_disk_cache,
@@ -376,7 +386,7 @@ impl KomaApp {
             merge_scan(&mut self.library, &outcome);
             sync_root(&mut self.library, &self.paths.books_dir(), &outcome);
             self.library_dirty = true;
-            self.save_library(ctx);
+            self.sync_folder(ctx, false);
 
             let waiting = done.on_screen
                 && self.view == View::Explore
@@ -860,6 +870,7 @@ impl KomaApp {
                     });
 
                     settings_card(ui, &palette, |ui| self.show_backup(ui));
+                    settings_card(ui, &palette, |ui| self.show_sync(ui));
 
                     // Toda la gestión de Repositorios y servidor vive en Ajustes.
                     self.repo_settings.show(
@@ -873,6 +884,47 @@ impl KomaApp {
                     );
                 });
             });
+    }
+
+    fn show_sync(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let lang = self.settings.language;
+        ui.label(
+            RichText::new(lang.pick("Sincronizar entre computadoras", "Sync between computers"))
+                .font(bold_font(14.0))
+                .color(palette.text),
+        );
+        ui.label(
+            RichText::new(lang.pick(
+                "Elegí una carpeta que se copie sola entre tus equipos (Syncthing, Dropbox…). Viajan el progreso y los marcadores de tu biblioteca local, no los archivos ni las series de Suwayomi. Cada cómic se reconoce por su nombre y el de la carpeta que lo contiene.",
+                "Pick a folder that is copied between your computers (Syncthing, Dropbox…). Progress and bookmarks of your local library travel, not the files or Suwayomi series. Each comic is matched by its name and its parent folder's name.",
+            ))
+            .color(palette.muted),
+        );
+        if let Some(dir) = &self.settings.sync_dir {
+            ui.label(RichText::new(dir).color(palette.text));
+        }
+        let ctx = ui.ctx().clone();
+        ui.horizontal(|ui| {
+            let choose = lang.pick("Elegir carpeta…", "Choose folder…");
+            if ui.add(secondary_button(choose, &palette)).clicked()
+                && let Some(dir) = rfd::FileDialog::new().pick_folder()
+            {
+                self.settings.sync_dir = Some(dir.to_string_lossy().into_owned());
+                self.sync_folder(&ctx, true);
+            }
+            if self.settings.sync_dir.is_none() {
+                return;
+            }
+            let now = lang.pick("Sincronizar ahora", "Sync now");
+            if ui.add(secondary_button(now, &palette)).clicked() {
+                self.sync_folder(&ctx, true);
+            }
+            let stop = lang.pick("Dejar de sincronizar", "Stop syncing");
+            if ui.add(quiet_button(stop, &palette)).clicked() {
+                self.settings.sync_dir = None;
+            }
+        });
     }
 
     fn show_backup(&mut self, ui: &mut Ui) {
@@ -1634,7 +1686,8 @@ impl KomaApp {
         merge_scan(&mut self.library, &outcome);
         self.library_dirty = true;
         self.save_due = None;
-        self.save_library(ctx);
+        // Antes de abrirlo: otro equipo puede haberlo dejado por la mitad.
+        self.sync_folder(ctx, false);
         if let [item] = outcome.items.as_slice() {
             self.open_reader(ctx, &item.id);
         }
@@ -1700,7 +1753,7 @@ impl KomaApp {
             self.cover_cache.clear();
             self.library_dirty = true;
             self.save_due = None;
-            self.save_library(ctx);
+            self.sync_folder(ctx, false);
         }
         ctx.request_repaint();
     }
@@ -1933,9 +1986,7 @@ impl KomaApp {
             if !was_remote || std::mem::take(&mut self.reader_from_library) {
                 self.view = View::Library;
             }
-            if self.library_dirty {
-                self.save_library(&ctx);
-            }
+            self.sync_folder(&ctx, false);
         }
     }
 
@@ -1977,9 +2028,7 @@ impl KomaApp {
         if outcome.back || outcome.failed.is_some() {
             self.book = None;
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
-            if self.library_dirty {
-                self.save_library(&ctx);
-            }
+            self.sync_folder(&ctx, false);
         }
     }
 
@@ -2031,6 +2080,7 @@ impl KomaApp {
             let outcome = marks::show(ctx, list, by_chapter, lang, &self.palette);
             add |= outcome.add;
             if outcome.changed {
+                self.library.marks_at.insert(id.clone(), chrono::Utc::now());
                 self.mark_library_dirty(ctx, false);
             }
             if let Some((page, permille)) = outcome.go {
@@ -2049,6 +2099,36 @@ impl KomaApp {
                 .success(lang.pick("Página marcada", "Page bookmarked").to_owned());
         }
         self.library.marks.retain(|_, list| !list.is_empty());
+    }
+
+    /// Cruza progreso y marcadores con la carpeta compartida y guarda lo
+    /// pendiente. Con `report` avisa también cuando sale bien.
+    fn sync_folder(&mut self, ctx: &Context, report: bool) {
+        if let Some(dir) = &self.settings.sync_dir {
+            let device = device_id(&self.paths.data_dir);
+            let lang = self.settings.language;
+            match sync(&mut self.library, Path::new(dir), &device) {
+                Ok(changed) => {
+                    self.library_dirty |= changed > 0;
+                    if report {
+                        self.toasts.success(format!(
+                            "{}: {changed}",
+                            lang.pick(
+                                "Sincronizado. Cambios recibidos",
+                                "Synced. Changes received"
+                            )
+                        ));
+                    }
+                }
+                Err(error) => self.toasts.warn(format!(
+                    "{}: {error}",
+                    lang.pick("No se pudo sincronizar", "Could not sync")
+                )),
+            }
+        }
+        if self.library_dirty {
+            self.save_library(ctx);
+        }
     }
 
     fn save_library(&mut self, ctx: &Context) {
@@ -2169,6 +2249,12 @@ impl eframe::App for KomaApp {
 
         if self.library_dirty {
             let _ = save_json(&self.paths.library_file, &self.library);
+        }
+        if let Some(dir) = &self.settings.sync_dir {
+            let device = device_id(&self.paths.data_dir);
+            if sync(&mut self.library, Path::new(dir), &device).is_ok_and(|changed| changed > 0) {
+                let _ = save_json(&self.paths.library_file, &self.library);
+            }
         }
         if self.settings_unsaved || self.settings != self.settings_saved {
             self.settings.normalize();

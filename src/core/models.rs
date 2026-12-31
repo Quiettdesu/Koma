@@ -211,6 +211,9 @@ pub struct LibraryData {
     /// agregarlo de nuevo.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub marks: BTreeMap<String, Vec<Mark>>,
+    /// Último cambio de los marcadores de cada ítem, para sincronizarlos.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub marks_at: BTreeMap<String, DateTime<Utc>>,
 }
 
 /// Un punto marcado de un título, con su nota.
@@ -249,7 +252,14 @@ impl LibraryData {
             note: String::new(),
         });
         marks.sort_by_key(|mark| (mark.page, mark.permille));
+        self.marks_at.insert(item_id.to_owned(), Utc::now());
         true
+    }
+
+    #[cfg(test)]
+    pub fn remove_marks(&mut self, item_id: &str) {
+        self.marks.remove(item_id);
+        self.marks_at.insert(item_id.to_owned(), Utc::now());
     }
 
     pub fn set_category(&mut self, name: &str, keys: &[String], on: bool) -> bool {

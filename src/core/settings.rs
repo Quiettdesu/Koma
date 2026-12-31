@@ -382,6 +382,8 @@ pub struct AppSettings {
     pub reader_view: ReaderView,
     /// Atajos del lector cambiados: acción → nombre de la tecla.
     pub shortcuts: BTreeMap<String, String>,
+    /// Carpeta compartida donde se sincronizan progreso y marcadores.
+    pub sync_dir: Option<String>,
     /// Series en las que se eligió lectura continua a mano (mismas claves).
     pub continuous_series: BTreeSet<String>,
     /// Series que se leen con los bordes recortados (claves de `paged_series`).
@@ -408,6 +410,7 @@ impl Default for AppSettings {
             book_style: BookStyle::default(),
             reader_view: ReaderView::default(),
             shortcuts: BTreeMap::new(),
+            sync_dir: None,
             continuous_series: BTreeSet::new(),
             cropped_series: BTreeSet::new(),
         }
@@ -655,6 +658,7 @@ mod tests {
                 ..ReaderView::default()
             },
             shortcuts: BTreeMap::from([("down".into(), "S".into())]),
+            sync_dir: Some("/nube/koma".into()),
             continuous_series: BTreeSet::from(["local:/y".into()]),
             cropped_series: BTreeSet::from(["local:/x".into()]),
         };

@@ -716,6 +716,7 @@ mod tests {
         let mut library = LibraryData {
             library_roots: Vec::new(),
             marks: Default::default(),
+            marks_at: Default::default(),
             categories: Default::default(),
             remote_progress: Vec::new(),
             remote_bookmarks: Vec::new(),
@@ -763,6 +764,7 @@ mod tests {
         let mut library = LibraryData {
             library_roots: Vec::new(),
             marks: Default::default(),
+            marks_at: Default::default(),
             categories: Default::default(),
             items: Vec::new(),
             remote_bookmarks: Vec::new(),
@@ -798,6 +800,7 @@ mod tests {
         let mut single = LibraryData {
             library_roots: Vec::new(),
             marks: Default::default(),
+            marks_at: Default::default(),
             categories: Default::default(),
             items: Vec::new(),
             remote_bookmarks: Vec::new(),

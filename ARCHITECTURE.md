@@ -85,6 +85,7 @@ src/
 │   ├── xml.rs           ayudas de XML: codificación, atributos y entidades
 │   ├── shelf.rs         búsqueda, orden y filtro por categoría de la biblioteca
 │   ├── backup.rs        copia de seguridad en un solo JSON
+│   ├── sync.rs          progreso y marcadores entre equipos por carpeta compartida
 │   ├── storage.rs       rutas nativas (datos y caché), normalización Windows,
 │   │                    JSON atómico
 │   └── workers.rs       BgPool: pool mínimo de hilos para trabajos bloqueantes
@@ -274,6 +275,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   cargan con listas vacías / `opened_at = null`.
 - `marks`: marcadores por id de ítem (página o capítulo, milésimas y nota).
   Quedan aunque se quite el título y van en la copia de seguridad.
+- `marks_at`: último cambio de los marcadores de cada ítem; al sincronizar gana
+  la lista más nueva.
 - `library_roots`: carpetas elegidas con «Elegir carpeta»; «Actualizar» las
   vuelve a escanear.
 
@@ -333,6 +336,10 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `shortcuts`: atajos del lector cambiados (acción → nombre de tecla de egui,
   p. ej. `"down": "S"`); los que no están usan el original. Flechas, AvPág,
   RePág, Espacio, Inicio, Fin, Esc, zoom y `?` son fijos.
+- `sync_dir`: carpeta compartida. `core/sync.rs` escribe `koma-sync-<equipo>.json`
+  (el nombre del equipo está en `device_id`, fuera de la copia de seguridad), lee
+  los de los demás y aplica el progreso y los marcadores más nuevos. Sincroniza al
+  arrancar, al importar, al salir del lector y al cerrar.
 - `continuous_series`: series en las que se eligió lectura continua a mano.
   Una serie que no está en ninguna de las dos abre paginada si es un manga
   local sin tiras largas, y continua en los demás casos.
