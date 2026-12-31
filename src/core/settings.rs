@@ -150,6 +150,10 @@ pub struct ReaderView {
     pub filter: PageFilter,
     pub background: Background,
     pub auto_seconds: f32,
+    /// Cuánto pesa el filtro, de 0 (nada) a 1.
+    pub filter_strength: f32,
+    /// Barras del lector opacas, para quien no lee bien sobre vidrio.
+    pub solid_bars: bool,
 }
 
 impl Default for ReaderView {
@@ -158,6 +162,8 @@ impl Default for ReaderView {
             filter: PageFilter::Off,
             background: Background::Auto,
             auto_seconds: 12.0,
+            filter_strength: 1.0,
+            solid_bars: false,
         }
     }
 }
@@ -170,6 +176,11 @@ impl ReaderView {
                 .clamp(*AUTO_SECONDS.start(), *AUTO_SECONDS.end())
         } else {
             Self::default().auto_seconds
+        };
+        self.filter_strength = if self.filter_strength.is_finite() {
+            self.filter_strength.clamp(0.0, 1.0)
+        } else {
+            1.0
         };
     }
 }

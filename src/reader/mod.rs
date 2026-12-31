@@ -4,6 +4,7 @@ pub mod book;
 pub mod cache;
 pub mod epub;
 pub mod help;
+pub mod highlight;
 pub mod keys;
 pub mod marks;
 pub mod options;

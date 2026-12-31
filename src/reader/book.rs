@@ -24,6 +24,7 @@ use crate::reader::view::{truncate_chars, wheel_multiplier};
 use crate::ui::text::{bold_font, book_font};
 use crate::ui::theme::{Palette, paper};
 use crate::ui::widgets::{compact_button, secondary_button, stepper};
+use crate::ui::window::window_buttons;
 
 const SIDE_MARGIN: f32 = 24.0;
 /// Espacio arriba del capítulo, y abajo con el botón del siguiente.
@@ -423,159 +424,168 @@ impl BookReader {
         let toc_index = self.toc_index();
         let section = |index: usize| format!("{} {}", lang.pick("Sección", "Section"), index + 1);
         let mut jump = None;
-        overlay(ctx, "koma_book_top_bar", false, palette, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
-            ui.horizontal(|ui| {
-                if ui.add(secondary_button(back_label, palette)).clicked() {
-                    outcome.back = true;
-                }
-                ui.add_space(6.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if total > 0 {
-                        ui.label(
-                            RichText::new(format!("{} / {total}", self.chapter + 1))
-                                .monospace()
-                                .size(12.5)
-                                .color(palette.text),
-                        )
-                        .on_hover_text(lang.pick("Capítulo del libro", "Chapter of the book"));
+        overlay(
+            ctx,
+            "koma_book_top_bar",
+            false,
+            self.view.solid_bars,
+            palette,
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    if ui.add(secondary_button(back_label, palette)).clicked() {
+                        outcome.back = true;
                     }
                     ui.add_space(6.0);
-                    view_menu(
-                        ui,
-                        lang,
-                        palette,
-                        &mut self.auto,
-                        &mut self.view.auto_seconds,
-                        &mut self.view.background,
-                        ViewExtras::Book(style),
-                        true,
-                    );
-                    // El título se queda con lo que sobra.
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(truncate_chars(&self.item.title, 42))
-                                    .font(bold_font(13.0))
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        window_buttons(ui, palette, lang);
+                        ui.add_space(8.0);
+                        if total > 0 {
+                            ui.label(
+                                RichText::new(format!("{} / {total}", self.chapter + 1))
+                                    .monospace()
+                                    .size(12.5)
                                     .color(palette.text),
                             )
-                            .truncate(),
-                        )
-                        .on_hover_text(&self.item.title);
-                        if let (Some(doc), Some(index)) = (&self.doc, toc_index) {
-                            ui.add_space(4.0);
+                            .on_hover_text(lang.pick("Capítulo del libro", "Chapter of the book"));
+                        }
+                        ui.add_space(6.0);
+                        view_menu(
+                            ui,
+                            lang,
+                            palette,
+                            &mut self.auto,
+                            &mut self.view.auto_seconds,
+                            &mut self.view.background,
+                            ViewExtras::Book(style),
+                            true,
+                        );
+                        // El título se queda con lo que sobra.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(truncate_chars(&doc.toc[index].title, 40))
-                                        .size(12.0)
-                                        .color(palette.muted),
+                                    RichText::new(truncate_chars(&self.item.title, 42))
+                                        .font(bold_font(13.0))
+                                        .color(palette.text),
                                 )
                                 .truncate(),
                             )
-                            .on_hover_text(&doc.toc[index].title);
-                        }
-                    });
-                });
-            });
-            ui.horizontal(|ui| {
-                let size = vec2(86.0, 28.0);
-                let previous = compact_button(lang.pick("Anterior", "Previous"), palette);
-                if ui
-                    .add_enabled(self.chapter > 0 && total > 0, previous.min_size(size))
-                    .clicked()
-                {
-                    jump = Some((self.chapter - 1, Target::Fraction(0.0)));
-                }
-                let next = compact_button(lang.pick("Siguiente", "Next"), palette);
-                if ui
-                    .add_enabled(self.chapter + 1 < total, next.min_size(size))
-                    .clicked()
-                {
-                    jump = Some((self.chapter + 1, Target::Fraction(0.0)));
-                }
-                let doc = self.doc.clone();
-                let reveal = self.toc_frames < 3;
-                let menu = ui.menu_button(lang.pick("Índice", "Contents"), |ui| {
-                    let Some(doc) = &doc else {
-                        return;
-                    };
-                    egui::ScrollArea::vertical()
-                        .max_height(420.0)
-                        .show(ui, |ui| {
-                            ui.set_min_width(300.0);
-                            let mut entry = |depth: usize, title: &str, selected: bool| {
-                                ui.horizontal(|ui| {
-                                    ui.add_space(depth as f32 * 14.0);
-                                    let title = truncate_chars(title, 60);
-                                    let row = ui.selectable_label(selected, title);
-                                    if selected && reveal {
-                                        row.scroll_to_me(Some(egui::Align::Center));
-                                    }
-                                    let clicked = row.clicked();
-                                    if clicked {
-                                        ui.close();
-                                    }
-                                    clicked
-                                })
-                                .inner
-                            };
-                            for (index, item) in doc.toc.iter().enumerate() {
-                                if entry(item.depth, &item.title, toc_index == Some(index)) {
-                                    let target = item
-                                        .anchor
-                                        .clone()
-                                        .map_or(Target::Fraction(0.0), Target::Anchor);
-                                    jump = Some((item.chapter, target));
-                                }
-                            }
-                            // Hay libros sin índice.
-                            if doc.toc.is_empty() {
-                                for index in 0..total {
-                                    if entry(0, &section(index), index == self.chapter) {
-                                        jump = Some((index, Target::Fraction(0.0)));
-                                    }
-                                }
+                            .on_hover_text(&self.item.title);
+                            if let (Some(doc), Some(index)) = (&self.doc, toc_index) {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&doc.toc[index].title, 40))
+                                            .size(12.0)
+                                            .color(palette.muted),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&doc.toc[index].title);
                             }
                         });
+                    });
                 });
-                self.toc_frames = if menu.inner.is_some() {
-                    self.toc_frames.saturating_add(1)
-                } else {
-                    0
-                };
+                ui.horizontal(|ui| {
+                    let size = vec2(86.0, 28.0);
+                    let previous = compact_button(lang.pick("Anterior", "Previous"), palette);
+                    if ui
+                        .add_enabled(self.chapter > 0 && total > 0, previous.min_size(size))
+                        .clicked()
+                    {
+                        jump = Some((self.chapter - 1, Target::Fraction(0.0)));
+                    }
+                    let next = compact_button(lang.pick("Siguiente", "Next"), palette);
+                    if ui
+                        .add_enabled(self.chapter + 1 < total, next.min_size(size))
+                        .clicked()
+                    {
+                        jump = Some((self.chapter + 1, Target::Fraction(0.0)));
+                    }
+                    let doc = self.doc.clone();
+                    let reveal = self.toc_frames < 3;
+                    let menu = ui.menu_button(lang.pick("Índice", "Contents"), |ui| {
+                        let Some(doc) = &doc else {
+                            return;
+                        };
+                        egui::ScrollArea::vertical()
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(300.0);
+                                let mut entry = |depth: usize, title: &str, selected: bool| {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(depth as f32 * 14.0);
+                                        let title = truncate_chars(title, 60);
+                                        let row = ui.selectable_label(selected, title);
+                                        if selected && reveal {
+                                            row.scroll_to_me(Some(egui::Align::Center));
+                                        }
+                                        let clicked = row.clicked();
+                                        if clicked {
+                                            ui.close();
+                                        }
+                                        clicked
+                                    })
+                                    .inner
+                                };
+                                for (index, item) in doc.toc.iter().enumerate() {
+                                    if entry(item.depth, &item.title, toc_index == Some(index)) {
+                                        let target = item
+                                            .anchor
+                                            .clone()
+                                            .map_or(Target::Fraction(0.0), Target::Anchor);
+                                        jump = Some((item.chapter, target));
+                                    }
+                                }
+                                // Hay libros sin índice.
+                                if doc.toc.is_empty() {
+                                    for index in 0..total {
+                                        if entry(0, &section(index), index == self.chapter) {
+                                            jump = Some((index, Target::Fraction(0.0)));
+                                        }
+                                    }
+                                }
+                            });
+                    });
+                    self.toc_frames = if menu.inner.is_some() {
+                        self.toc_frames.saturating_add(1)
+                    } else {
+                        0
+                    };
 
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 6.0;
-                    stepper(
-                        ui,
-                        &mut style.line_spacing,
-                        BOOK_LINE_SPACINGS,
-                        0.1,
-                        |value| format!("{value:.1}"),
-                        [
-                            lang.pick("Interlineado", "Line spacing"),
-                            lang.pick("Menos interlineado", "Less line spacing"),
-                            lang.pick("Más interlineado", "More line spacing"),
-                        ],
-                        palette,
-                    );
-                    ui.add_space(12.0);
-                    stepper(
-                        ui,
-                        &mut style.font_size,
-                        BOOK_FONT_SIZES,
-                        1.0,
-                        |value| format!("{value:.0}"),
-                        [
-                            lang.pick("Letra", "Text size"),
-                            lang.pick("Letra más chica", "Smaller text"),
-                            lang.pick("Letra más grande", "Larger text"),
-                        ],
-                        palette,
-                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        stepper(
+                            ui,
+                            &mut style.line_spacing,
+                            BOOK_LINE_SPACINGS,
+                            0.1,
+                            |value| format!("{value:.1}"),
+                            [
+                                lang.pick("Interlineado", "Line spacing"),
+                                lang.pick("Menos interlineado", "Less line spacing"),
+                                lang.pick("Más interlineado", "More line spacing"),
+                            ],
+                            palette,
+                        );
+                        ui.add_space(12.0);
+                        stepper(
+                            ui,
+                            &mut style.font_size,
+                            BOOK_FONT_SIZES,
+                            1.0,
+                            |value| format!("{value:.0}"),
+                            [
+                                lang.pick("Letra", "Text size"),
+                                lang.pick("Letra más chica", "Smaller text"),
+                                lang.pick("Letra más grande", "Larger text"),
+                            ],
+                            palette,
+                        );
+                    });
                 });
-            });
-        });
+            },
+        );
         style.normalize();
         if let Some((chapter, target)) = jump {
             self.go_to(ctx, chapter, target);

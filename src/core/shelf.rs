@@ -3,8 +3,29 @@
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-use crate::core::models::{LibraryData, LibraryItem, RemoteBookmark, local_key, remote_key};
+use crate::core::models::{
+    ItemType, LibraryData, LibraryItem, RemoteBookmark, local_key, remote_key,
+};
 use crate::core::settings::LibrarySort;
+
+/// Filtro rápido por clase de título.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum Kind {
+    #[default]
+    All,
+    Comics,
+    Books,
+}
+
+impl Kind {
+    pub fn keeps(self, item: &LibraryItem) -> bool {
+        match self {
+            Kind::All => true,
+            Kind::Comics => item.item_type != ItemType::Book,
+            Kind::Books => item.item_type == ItemType::Book,
+        }
+    }
+}
 
 /// Qué mostrar de la biblioteca.
 pub struct Shelf<'a> {

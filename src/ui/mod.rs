@@ -6,5 +6,6 @@ pub mod text;
 pub mod theme;
 pub mod toast;
 pub mod widgets;
+pub mod window;
 
 pub use theme::Palette;

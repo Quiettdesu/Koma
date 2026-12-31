@@ -14,6 +14,7 @@ use eframe::egui::{
 
 use crate::core::backup::{Backup, read_backup, write_backup};
 use crate::core::cache::DiskCache;
+use crate::core::history::History;
 use crate::core::library::{
     ScanOutcome, is_book_path, is_cbz_path, is_pdf_path, merge_scan, normalize_loaded_library,
     scan_archive, scan_root, series_siblings, sync_root,
@@ -22,16 +23,16 @@ use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
 };
 use crate::core::settings::{
-    AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, ThemePreference,
-    load_settings, save_settings,
+    AccentColor, AppSettings, DEFAULT_READER_ZOOM, Language, LibrarySort, PageFilter,
+    ThemePreference, load_settings, save_settings,
 };
-use crate::core::shelf::{Shelf, categories_of};
+use crate::core::shelf::{Kind, Shelf, categories_of};
 use crate::core::storage::path_from_storage;
 use crate::core::storage::{AppPaths, load_json, save_json};
 use crate::core::sync::{device_id, sync};
 use crate::explore::downloads::Downloads;
 use crate::explore::updates::UpdateChecker;
-use crate::explore::view::{ExploreView, RemoteChapterOpen};
+use crate::explore::view::{ExplorePlace, ExploreView, RemoteChapterOpen};
 use crate::reader::book::BookReader;
 use crate::reader::cache::{
     COVER_DISK_CACHE_BYTES, COVER_DISK_ENTRY_BYTES, CoverCache, CoverState, DEFAULT_COVER_CAPACITY,
@@ -39,6 +40,7 @@ use crate::reader::cache::{
 use crate::reader::help::Help;
 use crate::reader::keys::{Action, Keys};
 use crate::reader::marks;
+use crate::reader::options::strength_slider;
 use crate::reader::view::{
     LocalOpening, PAGE_DISK_CACHE_BYTES, PAGE_DISK_ENTRY_BYTES, ReaderProgress, ReaderState,
 };
@@ -58,6 +60,7 @@ use crate::ui::widgets::{
     primary_button_sized, progress_bar, quiet_button, remote_cover, reserve_tab_indicator,
     secondary_button, segmented_tab, segmented_track, status_dot,
 };
+use crate::ui::window::{Icon, drag_area, icon_button, resize_edges, window_buttons};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
 /// Espera para reintentar un guardado de la biblioteca que falló.
@@ -192,6 +195,61 @@ enum HistoryRemoval {
 }
 
 /// Estado raíz de Koma.
+/// Dónde está el usuario, para Atrás y Adelante.
+#[derive(Debug, Clone)]
+struct Place {
+    view: View,
+    tab: LibraryTab,
+    local_detail: Option<String>,
+    reading: Option<Reading>,
+    explore: ExplorePlace,
+    explore_books: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Reading {
+    Local(String),
+    Remote {
+        server: String,
+        manga_id: i64,
+        chapter_id: i64,
+        title: String,
+    },
+}
+
+impl PartialEq for Place {
+    fn eq(&self, other: &Self) -> bool {
+        // Pasar de capítulo leyendo no es cambiar de lugar.
+        match (&self.reading, &other.reading) {
+            (Some(Reading::Local(a)), Some(Reading::Local(b))) => a == b,
+            (
+                Some(Reading::Remote {
+                    server, manga_id, ..
+                }),
+                Some(Reading::Remote {
+                    server: other_server,
+                    manga_id: other_manga,
+                    ..
+                }),
+            ) => server == other_server && manga_id == other_manga,
+            (None, None) => {
+                self.view == other.view
+                    && match self.view {
+                        View::Library => {
+                            self.tab == other.tab && self.local_detail == other.local_detail
+                        }
+                        View::Explore => {
+                            self.explore == other.explore
+                                && self.explore_books == other.explore_books
+                        }
+                        View::Extensions | View::Settings => true,
+                    }
+            }
+            _ => false,
+        }
+    }
+}
+
 pub struct KomaApp {
     paths: AppPaths,
     library: LibraryData,
@@ -237,6 +295,9 @@ pub struct KomaApp {
     wizard_can_cancel: bool,
     confirm_clear_history: bool,
     library_query: String,
+    /// Todos, solo cómics o solo libros en la pestaña Biblioteca.
+    library_kind: Kind,
+    history: History<Place>,
     category_filter: Option<String>,
     category_menu: CategoryMenu,
     confirm_remove_category: bool,
@@ -348,6 +409,8 @@ impl KomaApp {
             wizard_can_cancel: false,
             confirm_clear_history: false,
             library_query: String::new(),
+            library_kind: Kind::All,
+            history: History::default(),
             category_filter: None,
             category_menu: CategoryMenu::default(),
             confirm_remove_category: false,
@@ -474,6 +537,7 @@ impl KomaApp {
         let palette = self.palette;
         let lang = self.settings.language;
         let mut navigate: Option<View> = None;
+        let mut step = None;
         let panel = egui::Panel::top("koma_nav")
             .frame(
                 egui::Frame::new()
@@ -483,6 +547,11 @@ impl KomaApp {
             .show(ui, |ui| {
                 // La fila nace con el alto de las pestañas: el logo queda centrado.
                 ui.spacing_mut().interact_size.y = 36.0;
+                let full = egui::Rect::from_min_size(
+                    ui.max_rect().min - egui::vec2(24.0, 8.0),
+                    egui::vec2(ui.max_rect().width() + 48.0, 52.0),
+                );
+                drag_area(ui, full);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     ui.label(
@@ -491,7 +560,21 @@ impl KomaApp {
                             .color(palette.text),
                     );
                     ui.label(RichText::new("v0.2").size(11.5).color(palette.muted));
-                    ui.add_space(24.0);
+                    ui.add_space(16.0);
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    let back = lang.pick("Atrás (Alt + ←)", "Back (Alt + ←)");
+                    if icon_button(ui, Icon::Back, back, self.history.can_go_back(), &palette)
+                        .clicked()
+                    {
+                        step = Some(false);
+                    }
+                    let next = lang.pick("Adelante (Alt + →)", "Forward (Alt + →)");
+                    let ahead = self.history.can_go_forward();
+                    if icon_button(ui, Icon::Forward, next, ahead, &palette).clicked() {
+                        step = Some(true);
+                    }
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    ui.add_space(8.0);
 
                     let tabs = [
                         (View::Library, lang.pick("Biblioteca", "Library")),
@@ -509,13 +592,15 @@ impl KomaApp {
                         }
                     });
 
-                    if self.suwayomi.config.enabled && !self.suwayomi.status.is_connected() {
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        window_buttons(ui, &palette, lang);
+                        if self.suwayomi.config.enabled && !self.suwayomi.status.is_connected() {
+                            ui.add_space(12.0);
                             let (label, color) =
                                 suwayomi_status(&self.suwayomi.status, lang, &palette);
                             status_dot(ui, color, label, &palette);
-                        });
-                    }
+                        }
+                    });
                 });
             });
         paint_bar_edges(ui.painter(), panel.response.rect, &palette);
@@ -523,6 +608,9 @@ impl KomaApp {
             && view != self.view
         {
             self.switch_view(view);
+        }
+        if let Some(forward) = step {
+            self.navigate(&ui.ctx().clone(), forward);
         }
     }
 
@@ -543,9 +631,126 @@ impl KomaApp {
         }
     }
 
+    /// El lugar actual, o nada mientras algo se está abriendo.
+    fn place(&self) -> Option<Place> {
+        let reading = if let Some(book) = &self.book {
+            Some(Reading::Local(book.item_id().to_owned()))
+        } else if let Some(reader) = &self.reader {
+            Some(match &self.reader_remote {
+                Some(remote) => Reading::Remote {
+                    server: remote.server.clone(),
+                    manga_id: remote.manga_id,
+                    chapter_id: reader.current_progress().chapter_id?,
+                    title: remote.manga_title.clone(),
+                },
+                None => Reading::Local(reader.item_id().to_owned()),
+            })
+        } else {
+            None
+        };
+        let loading =
+            self.opening.is_some() || (self.view == View::Explore && self.explore_view.busy());
+        if reading.is_none() && loading {
+            return None;
+        }
+        Some(Place {
+            view: self.view,
+            tab: self.library_tab,
+            local_detail: self.local_detail.clone(),
+            reading,
+            explore: self.explore_view.place(),
+            explore_books: self.settings.explore_books,
+        })
+    }
+
+    fn navigate(&mut self, ctx: &Context, forward: bool) {
+        let place = if forward {
+            self.history.forward()
+        } else {
+            self.history.back()
+        };
+        let Some(place) = place else {
+            return;
+        };
+        if let Some(reader) = self.reader.as_ref() {
+            let progress = reader.current_progress();
+            if self.apply_reader_progress(&progress) {
+                self.mark_library_dirty(ctx, false);
+            }
+        }
+        if self.reader.is_some() || self.book.is_some() {
+            self.reader = None;
+            self.reader_remote = None;
+            self.book = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.sync_folder(ctx, false);
+        }
+        self.opening = None;
+        self.reader_from_library = false;
+        self.switch_view(place.view);
+        self.library_tab = place.tab;
+        self.local_detail = place.local_detail;
+        if place.view == View::Explore {
+            self.settings.explore_books = place.explore_books;
+            self.explore_view.restore(place.explore);
+        }
+        match place.reading {
+            None => {}
+            Some(Reading::Local(id)) => self.open_reader(ctx, &id),
+            Some(Reading::Remote {
+                server,
+                manga_id,
+                chapter_id,
+                title,
+            }) => {
+                self.switch_view(View::Explore);
+                self.settings.explore_books = false;
+                self.explore_view
+                    .request_resume_chapter(server, chapter_id, manga_id, title);
+            }
+        }
+        ctx.request_repaint();
+    }
+
+    /// Alt+flechas y los botones laterales del mouse. Se consumen antes de que
+    /// el lector los tome como flechas sueltas.
+    fn history_keys(&mut self, ctx: &Context) {
+        let (back, forward) = ctx.input_mut(|input| {
+            let alt = egui::Modifiers::ALT;
+            let side = |button| input.pointer.button_clicked(button);
+            let mouse = (
+                side(egui::PointerButton::Extra1),
+                side(egui::PointerButton::Extra2),
+            );
+            (
+                input.consume_key(alt, egui::Key::ArrowLeft) | mouse.0,
+                input.consume_key(alt, egui::Key::ArrowRight) | mouse.1,
+            )
+        });
+        if back || forward {
+            self.navigate(ctx, forward && !back);
+        }
+    }
+
     fn show_wizard(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let lang = self.settings.language;
+        egui::Panel::top("koma_wizard_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.panel_bg)
+                    .inner_margin(Margin::same(8)),
+            )
+            .show(ui, |ui| {
+                drag_area(
+                    ui,
+                    ui.available_rect_before_wrap()
+                        .with_max_y(ui.max_rect().top() + 30.0),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    window_buttons(ui, &palette, lang);
+                });
+            });
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(palette.panel_bg))
             .show(ui, |ui| {
@@ -833,6 +1038,38 @@ impl KomaApp {
                                     ui.end_row();
                                 }
                             });
+                    });
+
+                    settings_card(ui, &palette, |ui| {
+                        ui.label(
+                            RichText::new(lang.pick("Lectura visual", "Reading looks"))
+                                .font(bold_font(14.0))
+                                .color(palette.text),
+                        );
+                        let view = &mut self.settings.reader_view;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Filtro nocturno", "Night filter"))
+                                    .color(palette.muted),
+                            );
+                            for filter in PageFilter::ALL {
+                                let button = secondary_button(filter.label(lang), &palette);
+                                if ui.add(button.selected(view.filter == filter)).clicked() {
+                                    view.filter = filter;
+                                }
+                            }
+                        });
+                        if view.filter != PageFilter::Off {
+                            let filter = view.filter;
+                            strength_slider(ui, &mut view.filter_strength, filter, lang, &palette);
+                        }
+                        ui.checkbox(
+                            &mut view.solid_bars,
+                            lang.pick(
+                                "Barras del lector opacas (sin transparencia)",
+                                "Opaque reader bars (no transparency)",
+                            ),
+                        );
                     });
 
                     settings_card(ui, &palette, |ui| {
@@ -1253,15 +1490,29 @@ impl KomaApp {
                         category: self.category_filter.as_deref(),
                         sort: self.settings.library_sort,
                     };
-                    let shown = shelf.local(&self.library);
-                    if shown.is_empty() {
+                    let all = shelf.local(&self.library);
+                    let kind = self.library_kind;
+                    let (books, comics): (Vec<_>, Vec<_>) = all
+                        .into_iter()
+                        .filter(|item| kind.keeps(item))
+                        .partition(|item| item.item_type == ItemType::Book);
+                    if books.is_empty() && comics.is_empty() {
                         no_matches(ui, &palette, lang);
+                    }
+                    let mut sections = Vec::new();
+                    for (title, items) in [
+                        (lang.pick("Libros", "Books"), books),
+                        ("Manhwa / Manga", comics),
+                    ] {
+                        if !items.is_empty() {
+                            sections.push((title, items));
+                        }
                     }
                     render_library_grid(
                         ui,
                         &ctx,
                         &mut self.cover_cache,
-                        &shown,
+                        &sections,
                         &self.library,
                         &mut self.category_menu,
                         &palette,
@@ -1518,6 +1769,22 @@ impl KomaApp {
         let palette = self.palette;
         let lang = self.settings.language;
         ui.horizontal(|ui| {
+            if self.library_tab == LibraryTab::Library {
+                let kinds = [
+                    (Kind::All, lang.pick("Todos", "All")),
+                    (Kind::Comics, "Manhwa/Manga"),
+                    (Kind::Books, lang.pick("Libros", "Books")),
+                ];
+                segmented_track(ui, &kinds.map(|(_, label)| label), &palette, |ui| {
+                    for (kind, label) in kinds {
+                        let selected = self.library_kind == kind;
+                        if segmented_tab(ui, label, selected, &palette).clicked() {
+                            self.library_kind = kind;
+                        }
+                    }
+                });
+                ui.add_space(8.0);
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.library_query)
                     .hint_text(
@@ -1969,7 +2236,10 @@ impl KomaApp {
         );
         reader.view = self.settings.reader_view;
         reader.keys = Keys::from_settings(&self.settings.shortcuts);
+        // Prestados por este frame: el lector los pinta y los cambia.
+        std::mem::swap(&mut reader.highlights, &mut self.library.highlights);
         let outcome = reader.show(ui, lang, &palette);
+        std::mem::swap(&mut reader.highlights, &mut self.library.highlights);
         self.settings.reader_view = reader.view;
         if let Some(zoom) = outcome.zoom_changed {
             self.settings.reader_page_zoom = zoom;
@@ -1995,7 +2265,7 @@ impl KomaApp {
         if let Some(progress) = &outcome.progress {
             progress_changed = self.apply_reader_progress(progress);
         }
-        if progress_changed {
+        if progress_changed || outcome.highlights_changed {
             self.library_dirty = true;
             // Sin correr el plazo: un scroll continuo no puede postergar el
             // guardado para siempre.
@@ -2207,6 +2477,9 @@ impl eframe::App for KomaApp {
             self.toasts.warn(error);
         }
         self.poll_books(&ctx);
+        if held.is_none() && self.settings.onboarding_done {
+            self.history_keys(&ctx);
+        }
 
         if self.book.is_some() {
             self.show_book(ui);
@@ -2264,6 +2537,10 @@ impl eframe::App for KomaApp {
         self.poll_library_save(&ctx);
         self.toasts
             .show(&ctx, &self.palette, self.settings.language);
+        if let Some(place) = self.place() {
+            self.history.observe(place);
+        }
+        resize_edges(&ctx);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -2359,12 +2636,14 @@ fn item_type_label(item_type: ItemType, lang: Language) -> &'static str {
     }
 }
 
+const SECTION_HEIGHT: f32 = 22.0;
+
 #[allow(clippy::too_many_arguments)]
 fn render_library_grid(
     ui: &mut Ui,
     ctx: &Context,
     cache: &mut CoverCache,
-    shown: &[&LibraryItem],
+    sections: &[(&str, Vec<&LibraryItem>)],
     library: &LibraryData,
     menu: &mut CategoryMenu,
     palette: &Palette,
@@ -2377,48 +2656,76 @@ fn render_library_grid(
     let cover_width = (cell_width - CARD_PADDING * 2.0 - 2.0).max(72.0);
     let cover = cover_size(cover_width);
     let card_height = cover.y + CARD_FIXED_EXTRA;
-    let row_count = shown.len().div_ceil(columns);
+    // Cada fila es el título de una sección o hasta `columns` portadas.
+    let rows: Vec<_> = sections
+        .iter()
+        .flat_map(|(title, items)| {
+            std::iter::once(Err(*title)).chain(items.chunks(columns).map(Ok))
+        })
+        .collect();
 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = GRID_GAP;
         ScrollArea::vertical()
             .id_salt("koma_library_grid")
             .auto_shrink([false, false])
-            .show_rows(ui, card_height, row_count, |ui, range| {
-                for row in range {
-                    ui.horizontal_top(|ui| {
-                        ui.spacing_mut().item_spacing.x = GRID_GAP;
-                        for column in 0..columns {
-                            let index = row * columns + column;
-                            let Some(item) = shown.get(index).copied() else {
-                                break;
-                            };
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(cell_width, card_height),
-                                Layout::top_down(Align::LEFT),
-                                |ui| {
-                                    let (read, details) = show_library_card(
-                                        ui,
-                                        ctx,
-                                        cache,
-                                        item,
-                                        library,
-                                        menu,
-                                        cover,
-                                        cell_width,
-                                        palette,
-                                        lang,
-                                        remove_local,
-                                    );
-                                    if read {
-                                        *open_item = Some(item.id.clone());
-                                    } else if details {
-                                        *open_detail = Some(item.id.clone());
+            .show_viewport(ui, |ui, viewport| {
+                // Alturas distintas por fila: se dibuja solo lo que se ve.
+                let height = |row: &Result<_, _>| match row {
+                    Ok(_) => card_height,
+                    Err(_) => SECTION_HEIGHT,
+                };
+                let total: f32 = rows.iter().map(|row| height(row) + GRID_GAP).sum();
+                ui.set_height((total - GRID_GAP).max(0.0));
+                let mut y = 0.0;
+                for row in &rows {
+                    let h = height(row);
+                    if y + h >= viewport.min.y && y <= viewport.max.y {
+                        let top = ui.max_rect().top() + y;
+                        let rect =
+                            egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + h);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match row {
+                            Err(title) => {
+                                ui.label(
+                                    RichText::new(*title)
+                                        .font(bold_font(15.0))
+                                        .color(palette.text),
+                                );
+                            }
+                            Ok(items) => {
+                                ui.horizontal_top(|ui| {
+                                    ui.spacing_mut().item_spacing.x = GRID_GAP;
+                                    for item in items.iter().copied() {
+                                        ui.allocate_ui_with_layout(
+                                            egui::vec2(cell_width, card_height),
+                                            Layout::top_down(Align::LEFT),
+                                            |ui| {
+                                                let (read, details) = show_library_card(
+                                                    ui,
+                                                    ctx,
+                                                    cache,
+                                                    item,
+                                                    library,
+                                                    menu,
+                                                    cover,
+                                                    cell_width,
+                                                    palette,
+                                                    lang,
+                                                    remove_local,
+                                                );
+                                                if read {
+                                                    *open_item = Some(item.id.clone());
+                                                } else if details {
+                                                    *open_detail = Some(item.id.clone());
+                                                }
+                                            },
+                                        );
                                     }
-                                },
-                            );
-                        }
-                    });
+                                });
+                            }
+                        });
+                    }
+                    y += h + GRID_GAP;
                 }
             });
     });

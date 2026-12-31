@@ -214,6 +214,24 @@ pub struct LibraryData {
     /// Último cambio de los marcadores de cada ítem, para sincronizarlos.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub marks_at: BTreeMap<String, DateTime<Utc>>,
+    /// Trazos del resaltador por título local o capítulo remoto. No se
+    /// sincronizan entre equipos; sí van en la copia de seguridad.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub highlights: BTreeMap<String, Vec<Highlight>>,
+}
+
+/// Un trazo del resaltador. Posiciones en diezmilésimas de la página entera.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Highlight {
+    pub page: u32,
+    pub color: u8,
+    /// Porcentaje.
+    pub opacity: u8,
+    /// Diezmilésimas del ancho de página.
+    pub width: u16,
+    /// Alto sobre ancho de la página al marcarla, en milésimas.
+    pub aspect: u16,
+    pub points: Vec<(u16, u16)>,
 }
 
 /// Un punto marcado de un título, con su nota.

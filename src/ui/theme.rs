@@ -167,6 +167,17 @@ impl Palette {
         self.panel_bg.blend(self.glass)
     }
 
+    /// Barra flotante del lector: deja ver la página de atrás. El tinte es lo
+    /// bastante denso para que el texto se lea sobre una página blanca o negra;
+    /// `solid` la vuelve opaca.
+    pub fn reader_bar(&self, solid: bool) -> Color32 {
+        if solid {
+            return self.bar_bg();
+        }
+        let [r, g, b, _] = self.bar_bg().to_srgba_unmultiplied();
+        Color32::from_rgba_unmultiplied(r, g, b, 232)
+    }
+
     /// Relleno de lo seleccionado: superficie teñida con el acento.
     pub fn selected_bg(&self) -> Color32 {
         lerp_color(
@@ -445,6 +456,32 @@ pub fn contrast_ratio(a: Color32, b: Color32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn translucent_reader_bars_stay_legible_over_white_and_black_pages() {
+        let channel = |value: u8| {
+            let value = f32::from(value) / 255.0;
+            if value <= 0.04045 {
+                value / 12.92
+            } else {
+                ((value + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let luminance = |color: Color32| {
+            0.2126 * channel(color.r()) + 0.7152 * channel(color.g()) + 0.0722 * channel(color.b())
+        };
+        for dark in [true, false] {
+            let palette = Palette::for_mode(dark);
+            for page in [Color32::WHITE, Color32::BLACK] {
+                let behind = luminance(page.blend(palette.reader_bar(false)));
+                for text in [palette.text, palette.muted] {
+                    let (a, b) = (luminance(text), behind);
+                    let contrast = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+                    assert!(contrast >= 4.5, "dark={dark} {page:?} {contrast}");
+                }
+            }
+        }
+    }
+
     use super::*;
 
     #[test]

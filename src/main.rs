@@ -14,6 +14,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Koma")
+            // Los botones de ventana los dibuja Koma (`ui::window`).
+            .with_decorations(false)
             .with_inner_size([1180.0, 800.0])
             .with_min_inner_size([760.0, 540.0]),
         ..Default::default()

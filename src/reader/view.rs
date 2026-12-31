@@ -22,6 +22,7 @@ use crate::core::settings::{
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
+use crate::reader::highlight::{COLORS, Highlighter, Highlights, Placement, Tool, WIDTHS};
 use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras, overlay, view_menu};
 use crate::reader::page_image::{FULL_PAGE, PageImage};
@@ -32,7 +33,9 @@ use crate::ui::theme::{
     Paper, READER_BG, READER_ERROR_PLACEHOLDER, READER_MUTED, READER_PAGE_PLACEHOLDER, READER_RULE,
     READER_TEXT, paper,
 };
+use crate::ui::theme::{RADIUS_CARD, lerp_color};
 use crate::ui::widgets::{compact_button, secondary_button};
+use crate::ui::window::window_buttons;
 
 mod paged;
 
@@ -115,6 +118,8 @@ pub struct ReaderOutcome {
     pub back: bool,
     /// Nuevo zoom (0.50..=1.00) si el usuario lo cambió.
     pub zoom_changed: Option<f32>,
+    /// Cambiaron los trazos del resaltador: hay que guardarlos.
+    pub highlights_changed: bool,
     /// Error contextual (por ejemplo, al cargar el capítulo siguiente).
     pub error: Option<String>,
 }
@@ -688,6 +693,45 @@ fn progress_bar(
     .then(|| number.saturating_sub(1) as usize)
 }
 
+/// Color por el que se multiplica la página: blanco (nada) hasta el del filtro.
+fn filter_tint(filter: PageFilter, strength: f32) -> Color32 {
+    let full = match filter {
+        PageFilter::Off => Color32::WHITE,
+        PageFilter::Dim => Color32::from_gray(150),
+        PageFilter::Warm => Color32::from_rgb(235, 200, 150),
+        PageFilter::Invert => Color32::from_gray(220),
+    };
+    lerp_color(Color32::WHITE, full, strength.clamp(0.0, 1.0))
+}
+
+/// Muestra de color del resaltador.
+fn swatch(
+    ui: &mut Ui,
+    (r, g, b): (u8, u8, u8),
+    name: &str,
+    selected: bool,
+    palette: &Palette,
+) -> bool {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::click());
+    let lit = selected || response.hovered() || response.has_focus();
+    let painter = ui.painter();
+    painter.circle_filled(
+        rect.center(),
+        if lit { 11.0 } else { 9.0 },
+        Color32::from_rgb(r, g, b),
+    );
+    if selected || response.has_focus() {
+        painter.circle_stroke(rect.center(), 12.5, egui::Stroke::new(2.0, palette.text));
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, name.to_owned())
+    });
+    response
+        .on_hover_text(name)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 /// Estado completo de una sesión de lectura.
 pub struct ReaderState {
     /// Un capítulo remoto abierto con «Continuar» vuelve a Biblioteca.
@@ -705,6 +749,11 @@ pub struct ReaderState {
     cache: PageCache,
     failed_pages: HashMap<usize, String>,
     controls: Controls,
+    highlighter: Highlighter,
+    /// Trazos guardados; la app los presta en cada frame, como `view`.
+    pub highlights: Highlights,
+    /// «Borrar capítulo» pide un segundo clic.
+    confirm_clear: bool,
     /// Filtro nocturno y ritmo del avance automático; la app los guarda.
     pub view: ReaderView,
     pub keys: Keys,
@@ -808,6 +857,9 @@ impl ReaderState {
             cache: PageCache::default(),
             failed_pages,
             controls: Controls::default(),
+            highlighter: Highlighter::default(),
+            highlights: Highlights::new(),
+            confirm_clear: false,
             view: ReaderView::default(),
             keys: Keys::default(),
             auto: AutoScroll::default(),
@@ -962,6 +1014,9 @@ impl ReaderState {
             cache: PageCache::default(),
             failed_pages: HashMap::new(),
             controls: Controls::default(),
+            highlighter: Highlighter::default(),
+            highlights: Highlights::new(),
+            confirm_clear: false,
             view: ReaderView::default(),
             keys: Keys::default(),
             auto: AutoScroll::default(),
@@ -1333,214 +1388,249 @@ impl ReaderState {
                 }
             });
 
+        self.highlighter.finish(&ctx, &mut self.highlights);
+        self.highlight_tools(&ctx, lang, palette);
+        outcome.highlights_changed = std::mem::take(&mut self.highlighter.changed);
+
         if self.controls.update(&ctx, &self.keys, self.typing_page) {
-            overlay(&ctx, "koma_reader_top_bar", false, palette, |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.horizontal(|ui| {
-                    let back_label = if self.is_remote() && !self.returns_to_library {
-                        lang.pick("Volver a Explorar", "Back to Explore")
-                    } else {
-                        lang.pick("Volver a Biblioteca", "Back to Library")
-                    };
-                    if ui.add(secondary_button(back_label, palette)).clicked() {
-                        self.back_requested = true;
-                    }
-                    ui.add_space(6.0);
-                    let title = truncate_chars(&self.title, 42);
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} / {}",
-                                progress.page + 1,
-                                progress.total_pages.max(1)
-                            ))
-                            .monospace()
-                            .size(12.5)
-                            .color(palette.text),
-                        );
+            overlay(
+                &ctx,
+                "koma_reader_top_bar",
+                false,
+                self.view.solid_bars,
+                palette,
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.horizontal(|ui| {
+                        let back_label = if self.is_remote() && !self.returns_to_library {
+                            lang.pick("Volver a Explorar", "Back to Explore")
+                        } else {
+                            lang.pick("Volver a Biblioteca", "Back to Library")
+                        };
+                        if ui.add(secondary_button(back_label, palette)).clicked() {
+                            self.back_requested = true;
+                        }
                         ui.add_space(6.0);
-                        view_menu(
-                            ui,
-                            lang,
-                            palette,
-                            &mut self.auto,
-                            &mut self.view.auto_seconds,
-                            &mut self.view.background,
-                            ViewExtras::Pages(&mut crop, &mut self.view.filter),
-                            !matches!(self.session, ReaderSession::Remote(_)),
-                        );
-                        // El título se queda con lo que sobra.
-                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(title)
-                                        .font(crate::ui::text::bold_font(13.0))
-                                        .color(palette.text),
-                                )
-                                .truncate(),
-                            )
-                            .on_hover_text(&self.title);
-                            if progress.chapter_name != self.title {
-                                ui.add_space(4.0);
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(truncate_chars(
-                                            &progress.chapter_name,
-                                            34,
-                                        ))
-                                        .size(12.0)
-                                        .color(palette.muted),
-                                    )
-                                    .truncate(),
-                                );
+                        let title = truncate_chars(&self.title, 42);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            window_buttons(ui, palette, lang);
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{} / {}",
+                                    progress.page + 1,
+                                    progress.total_pages.max(1)
+                                ))
+                                .monospace()
+                                .size(12.5)
+                                .color(palette.text),
+                            );
+                            ui.add_space(6.0);
+                            let pen = compact_button(lang.pick("Resaltar", "Highlight"), palette);
+                            let on = self.highlighter.on();
+                            if ui.add(pen.selected(on)).clicked() {
+                                self.highlighter.tool = if on { Tool::Off } else { Tool::Pen };
                             }
+                            view_menu(
+                                ui,
+                                lang,
+                                palette,
+                                &mut self.auto,
+                                &mut self.view.auto_seconds,
+                                &mut self.view.background,
+                                ViewExtras::Pages(
+                                    &mut crop,
+                                    &mut self.view.filter,
+                                    &mut self.view.filter_strength,
+                                ),
+                                !matches!(self.session, ReaderSession::Remote(_)),
+                            );
+                            // El título se queda con lo que sobra.
+                            ui.with_layout(
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(title)
+                                                .font(crate::ui::text::bold_font(13.0))
+                                                .color(palette.text),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&self.title);
+                                    if progress.chapter_name != self.title {
+                                        ui.add_space(4.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(truncate_chars(
+                                                    &progress.chapter_name,
+                                                    34,
+                                                ))
+                                                .size(12.0)
+                                                .color(palette.muted),
+                                            )
+                                            .truncate(),
+                                        );
+                                    }
+                                },
+                            );
                         });
                     });
-                });
 
-                ui.horizontal(|ui| {
-                    if chapter_total > 1 {
-                        let has_prev = active_chapter > 0;
-                        let has_next = active_chapter + 1 < chapter_total;
-                        if ui
-                            .add_enabled(
-                                has_prev,
-                                compact_button(lang.pick("Anterior", "Previous"), palette)
-                                    .min_size(egui::vec2(86.0, 28.0)),
-                            )
-                            .on_hover_text(if has_prev {
-                                self.chapter_name(active_chapter - 1)
-                            } else {
-                                lang.pick("Primer capítulo", "First chapter").to_owned()
-                            })
-                            .clicked()
-                        {
-                            jump_request = Some(active_chapter - 1);
+                    ui.horizontal(|ui| {
+                        if chapter_total > 1 {
+                            let has_prev = active_chapter > 0;
+                            let has_next = active_chapter + 1 < chapter_total;
+                            if ui
+                                .add_enabled(
+                                    has_prev,
+                                    compact_button(lang.pick("Anterior", "Previous"), palette)
+                                        .min_size(egui::vec2(86.0, 28.0)),
+                                )
+                                .on_hover_text(if has_prev {
+                                    self.chapter_name(active_chapter - 1)
+                                } else {
+                                    lang.pick("Primer capítulo", "First chapter").to_owned()
+                                })
+                                .clicked()
+                            {
+                                jump_request = Some(active_chapter - 1);
+                            }
+                            if ui
+                                .add_enabled(
+                                    has_next,
+                                    compact_button(lang.pick("Siguiente", "Next"), palette)
+                                        .min_size(egui::vec2(86.0, 28.0)),
+                                )
+                                .on_hover_text(if has_next {
+                                    self.chapter_name(active_chapter + 1)
+                                } else {
+                                    lang.pick("Último capítulo", "Last chapter").to_owned()
+                                })
+                                .clicked()
+                            {
+                                jump_request = Some(active_chapter + 1);
+                            }
+                            if chapter_pending || self.pending_jump_chapter.is_some() {
+                                ui.spinner();
+                                ui.label(
+                                    egui::RichText::new(lang.pick("Cargando…", "Loading…"))
+                                        .size(11.5)
+                                        .color(palette.muted),
+                                );
+                            }
                         }
-                        if ui
-                            .add_enabled(
-                                has_next,
-                                compact_button(lang.pick("Siguiente", "Next"), palette)
-                                    .min_size(egui::vec2(86.0, 28.0)),
-                            )
-                            .on_hover_text(if has_next {
-                                self.chapter_name(active_chapter + 1)
-                            } else {
-                                lang.pick("Último capítulo", "Last chapter").to_owned()
-                            })
-                            .clicked()
-                        {
-                            jump_request = Some(active_chapter + 1);
-                        }
-                        if chapter_pending || self.pending_jump_chapter.is_some() {
-                            ui.spinner();
+
+                        if let Some(outline) = &self.book {
+                            let mut number = progress.page + 1;
                             ui.label(
-                                egui::RichText::new(lang.pick("Cargando…", "Loading…"))
+                                egui::RichText::new(lang.pick("Página", "Page"))
                                     .size(11.5)
                                     .color(palette.muted),
                             );
+                            let field = ui.add(
+                                egui::DragValue::new(&mut number)
+                                    .range(1..=progress.total_pages.max(1))
+                                    .update_while_editing(false),
+                            );
+                            self.typing_page = field.has_focus();
+                            if field.changed() {
+                                page_request = Some(number.saturating_sub(1) as usize);
+                            }
+                            if !outline.is_empty() {
+                                ui.menu_button(lang.pick("Índice", "Contents"), |ui| {
+                                    egui::ScrollArea::vertical()
+                                        .max_height(420.0)
+                                        .show(ui, |ui| {
+                                            ui.set_min_width(300.0);
+                                            for entry in outline {
+                                                ui.horizontal(|ui| {
+                                                    ui.add_space(entry.depth as f32 * 14.0);
+                                                    let title = truncate_chars(&entry.title, 60);
+                                                    if ui.button(title).clicked() {
+                                                        page_request = Some(entry.page);
+                                                        ui.close();
+                                                    }
+                                                });
+                                            }
+                                        });
+                                });
+                            }
                         }
-                    }
 
-                    if let Some(outline) = &self.book {
-                        let mut number = progress.page + 1;
-                        ui.label(
-                            egui::RichText::new(lang.pick("Página", "Page"))
-                                .size(11.5)
-                                .color(palette.muted),
-                        );
-                        let field = ui.add(
-                            egui::DragValue::new(&mut number)
-                                .range(1..=progress.total_pages.max(1))
-                                .update_while_editing(false),
-                        );
-                        self.typing_page = field.has_focus();
-                        if field.changed() {
-                            page_request = Some(number.saturating_sub(1) as usize);
-                        }
-                        if !outline.is_empty() {
-                            ui.menu_button(lang.pick("Índice", "Contents"), |ui| {
-                                egui::ScrollArea::vertical()
-                                    .max_height(420.0)
-                                    .show(ui, |ui| {
-                                        ui.set_min_width(300.0);
-                                        for entry in outline {
-                                            ui.horizontal(|ui| {
-                                                ui.add_space(entry.depth as f32 * 14.0);
-                                                let title = truncate_chars(&entry.title, 60);
-                                                if ui.button(title).clicked() {
-                                                    page_request = Some(entry.page);
-                                                    ui.close();
-                                                }
-                                            });
-                                        }
-                                    });
-                            });
-                        }
-                    }
-
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 6.0;
-                        mode_request = self.mode_controls(ui, lang, palette);
-                        // El zoom solo aplica a la lectura continua.
-                        if self.paged.is_some() {
-                            return;
-                        }
-                        ui.add_space(12.0);
-                        if ui
-                            .add(compact_button(
-                                &format!("{} ({default_zoom}%)", lang.pick("Restablecer", "Reset")),
-                                palette,
-                            ))
-                            .clicked()
-                        {
-                            requested_zoom = Some(DEFAULT_READER_ZOOM);
-                        }
-                        if ui
-                            .add_enabled(
-                                self.zoom < MAX_READER_ZOOM - 0.001
-                                    && PAGE_BASE_WIDTH * self.zoom
-                                        < self.last_viewport_rect.width(),
-                                compact_button("+", palette).min_size(egui::vec2(32.0, 28.0)),
-                            )
-                            .on_hover_text(lang.pick("Acercar", "Zoom in"))
-                            .clicked()
-                        {
-                            requested_zoom = Some(self.zoom + READER_ZOOM_STEP);
-                        }
-                        if ui
-                            .add_enabled(
-                                self.zoom > MIN_READER_ZOOM + 0.001,
-                                compact_button("−", palette).min_size(egui::vec2(32.0, 28.0)),
-                            )
-                            .on_hover_text(lang.pick("Alejar", "Zoom out"))
-                            .clicked()
-                        {
-                            requested_zoom = Some(self.zoom - READER_ZOOM_STEP);
-                        }
-                        let (zoom_rect, _) =
-                            ui.allocate_exact_size(egui::vec2(48.0, 20.0), egui::Sense::hover());
-                        ui.painter_at(zoom_rect).text(
-                            zoom_rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            format!("{}%", zoom_percent(self.zoom)),
-                            egui::FontId::monospace(12.5),
-                            palette.text,
-                        );
-                        ui.label(
-                            egui::RichText::new(lang.pick("Zoom", "Zoom"))
-                                .size(11.5)
-                                .color(palette.muted),
-                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            mode_request = self.mode_controls(ui, lang, palette);
+                            // El zoom solo aplica a la lectura continua.
+                            if self.paged.is_some() {
+                                return;
+                            }
+                            ui.add_space(12.0);
+                            if ui
+                                .add(compact_button(
+                                    &format!(
+                                        "{} ({default_zoom}%)",
+                                        lang.pick("Restablecer", "Reset")
+                                    ),
+                                    palette,
+                                ))
+                                .clicked()
+                            {
+                                requested_zoom = Some(DEFAULT_READER_ZOOM);
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.zoom < MAX_READER_ZOOM - 0.001
+                                        && PAGE_BASE_WIDTH * self.zoom
+                                            < self.last_viewport_rect.width(),
+                                    compact_button("+", palette).min_size(egui::vec2(32.0, 28.0)),
+                                )
+                                .on_hover_text(lang.pick("Acercar", "Zoom in"))
+                                .clicked()
+                            {
+                                requested_zoom = Some(self.zoom + READER_ZOOM_STEP);
+                            }
+                            if ui
+                                .add_enabled(
+                                    self.zoom > MIN_READER_ZOOM + 0.001,
+                                    compact_button("−", palette).min_size(egui::vec2(32.0, 28.0)),
+                                )
+                                .on_hover_text(lang.pick("Alejar", "Zoom out"))
+                                .clicked()
+                            {
+                                requested_zoom = Some(self.zoom - READER_ZOOM_STEP);
+                            }
+                            let (zoom_rect, _) = ui
+                                .allocate_exact_size(egui::vec2(48.0, 20.0), egui::Sense::hover());
+                            ui.painter_at(zoom_rect).text(
+                                zoom_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                format!("{}%", zoom_percent(self.zoom)),
+                                egui::FontId::monospace(12.5),
+                                palette.text,
+                            );
+                            ui.label(
+                                egui::RichText::new(lang.pick("Zoom", "Zoom"))
+                                    .size(11.5)
+                                    .color(palette.muted),
+                            );
+                        });
                     });
-                });
-            });
-            overlay(&ctx, "koma_reader_progress_bar", true, palette, |ui| {
-                let rtl = self.paged.as_ref().is_some_and(|state| state.prefs.rtl);
-                if let Some(page) = progress_bar(ui, &progress, rtl, palette) {
-                    page_request = Some(page);
-                }
-            });
+                },
+            );
+            overlay(
+                &ctx,
+                "koma_reader_progress_bar",
+                true,
+                self.view.solid_bars,
+                palette,
+                |ui| {
+                    let rtl = self.paged.as_ref().is_some_and(|state| state.prefs.rtl);
+                    if let Some(page) = progress_bar(ui, &progress, rtl, palette) {
+                        page_request = Some(page);
+                    }
+                },
+            );
         } else {
             self.typing_page = false;
         }
@@ -1797,9 +1887,17 @@ impl ReaderState {
                     pressed(none, &[egui::Key::ArrowRight]),
                     pressed(none, &[self.keys.get(Action::Fullscreen)]),
                     // Con un menú abierto, Escape solo lo cierra.
-                    !menu_open && pressed(none, &[egui::Key::Escape]),
+                    // Con el resaltador abierto, lo cierra antes que nada.
+                    !menu_open && !self.highlighter.on() && pressed(none, &[egui::Key::Escape]),
                 )
             });
+
+        if !menu_open
+            && self.highlighter.on()
+            && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape))
+        {
+            self.highlighter.tool = Tool::Off;
+        }
 
         let keys = self.keys;
         self.auto
@@ -2245,6 +2343,13 @@ impl ReaderState {
             // Sin animación propia de egui: el teclado ya reparte su avance.
             .animated(false)
             .wheel_scroll_multiplier(egui::Vec2::splat(self.wheel_multiplier(ctx)));
+        if self.highlighter.on() {
+            // Arrastrar marca; se sigue avanzando con rueda, teclas y barra.
+            scroll = scroll.scroll_source(egui::scroll_area::ScrollSource {
+                drag: egui::scroll_area::DragScroll::Never,
+                ..egui::scroll_area::ScrollSource::ALL
+            });
+        }
         let requested = self.pending_scroll.take();
         if let Some(offset) = requested {
             scroll = scroll.vertical_scroll_offset(offset);
@@ -2287,10 +2392,11 @@ impl ReaderState {
                     egui::pos2(column_left + column_width, bottom),
                 );
 
+                if matches!(self.items[item_index], ReaderItem::Page { .. }) {
+                    self.draw_page_marked(ui, &painter, item_index, rect, lang);
+                }
                 match &self.items[item_index] {
-                    ReaderItem::Page { .. } => {
-                        self.draw_page_slot(&painter, item_index, rect, lang);
-                    }
+                    ReaderItem::Page { .. } => {}
                     ReaderItem::Between { next_chapter_pos } => {
                         draw_between_separator(
                             &painter,
@@ -2472,24 +2578,25 @@ impl ReaderState {
     }
 
     /// Dibuja la página del ítem, o su estado de carga o error.
-    fn draw_page_slot(&self, painter: &egui::Painter, item: usize, rect: Rect, lang: Language) {
+    fn draw_page_slot(
+        &self,
+        painter: &egui::Painter,
+        item: usize,
+        rect: Rect,
+        lang: Language,
+    ) -> bool {
         let Some(ReaderItem::Page {
             key, page_index, ..
         }) = self.items.get(item)
         else {
-            return;
+            return false;
         };
-        let tint = match self.view.filter {
-            PageFilter::Off => Color32::WHITE,
-            PageFilter::Dim => Color32::from_gray(150),
-            PageFilter::Warm => Color32::from_rgb(235, 200, 150),
-            PageFilter::Invert => Color32::from_gray(220),
-        };
+        let tint = filter_tint(self.view.filter, self.view.filter_strength);
         if self
             .cache
             .draw_page(painter, *key, rect, self.page_uv(*key), tint)
         {
-            return;
+            return true;
         }
         let page_number = page_index + 1;
         let (fill, rounding, message, size, color) = match self.failed_pages.get(key) {
@@ -2522,6 +2629,137 @@ impl ReaderState {
             egui::FontId::proportional(size),
             color,
         );
+        false
+    }
+
+    /// Página dibujada más su capa de resaltado.
+    fn draw_page_marked(
+        &mut self,
+        ui: &Ui,
+        painter: &egui::Painter,
+        item: usize,
+        rect: Rect,
+        lang: Language,
+    ) {
+        if !self.draw_page_slot(painter, item, rect, lang) {
+            return;
+        }
+        let Some(&ReaderItem::Page {
+            key,
+            chapter_pos,
+            page_index,
+        }) = self.items.get(item)
+        else {
+            return;
+        };
+        let Some(doc) = self.doc_key(chapter_pos) else {
+            return;
+        };
+        let uv = self.page_uv(key);
+        self.highlighter.page(
+            ui,
+            Placement { rect, uv },
+            &doc,
+            page_index as u32,
+            &mut self.highlights,
+        );
+    }
+
+    /// A qué título o capítulo pertenecen los trazos.
+    fn doc_key(&self, chapter_pos: usize) -> Option<String> {
+        match &self.session {
+            ReaderSession::Local(local) => {
+                local.chapters.get(chapter_pos).map(|item| item.id.clone())
+            }
+            ReaderSession::Remote(remote) => remote
+                .chapters
+                .get(chapter_pos)
+                .map(|chapter| format!("remote:{}:chapter:{}", remote.server, chapter.id)),
+        }
+    }
+
+    /// Barra flotante del resaltador, mientras está prendido.
+    fn highlight_tools(&mut self, ctx: &Context, lang: Language, palette: &Palette) {
+        if !self.highlighter.on() {
+            self.confirm_clear = false;
+            return;
+        }
+        let doc = self.doc_key(self.current_chapter_pos);
+        let page = self.current_page as u32;
+        let tool = &mut self.highlighter;
+        egui::Area::new(egui::Id::unique("koma_highlight_tools"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -64.0))
+            .fade_in(false)
+            .show(ctx, |ui| {
+                egui::Frame::new()
+                    .fill(palette.reader_bar(self.view.solid_bars))
+                    .stroke(egui::Stroke::new(1.0, palette.border_strong))
+                    .corner_radius(RADIUS_CARD)
+                    .inner_margin(egui::Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let names = [
+                                lang.pick("Amarillo", "Yellow"),
+                                lang.pick("Verde", "Green"),
+                                lang.pick("Celeste", "Blue"),
+                                lang.pick("Rosa", "Pink"),
+                            ];
+                            for (index, name) in names.into_iter().enumerate() {
+                                let selected =
+                                    tool.tool == Tool::Pen && usize::from(tool.color) == index;
+                                if swatch(ui, COLORS[index], name, selected, palette) {
+                                    tool.color = index as u8;
+                                    tool.tool = Tool::Pen;
+                                }
+                            }
+                            ui.separator();
+                            let labels = [
+                                lang.pick("Fino", "Thin"),
+                                lang.pick("Medio", "Medium"),
+                                lang.pick("Grueso", "Thick"),
+                            ];
+                            for (width, label) in WIDTHS.into_iter().zip(labels) {
+                                let button = compact_button(label, palette);
+                                if ui.add(button.selected(tool.width == width)).clicked() {
+                                    tool.width = width;
+                                }
+                            }
+                            ui.separator();
+                            let slider = egui::Slider::new(&mut tool.opacity, 20..=70).suffix("%");
+                            ui.add(slider)
+                                .on_hover_text(lang.pick("Opacidad", "Opacity"));
+                        });
+                        ui.horizontal(|ui| {
+                            let erasing = tool.tool == Tool::Eraser;
+                            let eraser = compact_button(lang.pick("Borrador", "Eraser"), palette);
+                            if ui.add(eraser.selected(erasing)).clicked() {
+                                tool.tool = if erasing { Tool::Pen } else { Tool::Eraser };
+                            }
+                            if let Some(doc) = &doc {
+                                let label = lang.pick("Borrar página", "Clear page");
+                                if ui.add(compact_button(label, palette)).clicked() {
+                                    tool.clear(&mut self.highlights, doc, Some(page));
+                                }
+                                let label = if self.confirm_clear {
+                                    lang.pick("¿Borrar todo el capítulo?", "Clear whole chapter?")
+                                } else {
+                                    lang.pick("Borrar capítulo", "Clear chapter")
+                                };
+                                if ui.add(compact_button(label, palette)).clicked() {
+                                    if self.confirm_clear {
+                                        tool.clear(&mut self.highlights, doc, None);
+                                    }
+                                    self.confirm_clear = !self.confirm_clear;
+                                }
+                            }
+                            let done = compact_button(lang.pick("Listo", "Done"), palette);
+                            if ui.add(done).clicked() {
+                                tool.tool = Tool::Off;
+                            }
+                        });
+                    });
+            });
     }
 
     /// Carga páginas visibles y precarga las cercanas.
@@ -4073,6 +4311,54 @@ mod tests {
         settle(&ctx, &mut reader);
         assert!((reader.layout.total_height() - full).abs() < 1.0);
         assert_eq!(reader.current_page(), page);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn filter_strength_goes_from_untouched_to_the_full_tint() {
+        for filter in PageFilter::ALL {
+            assert_eq!(filter_tint(filter, 0.0), Color32::WHITE);
+        }
+        assert_eq!(filter_tint(PageFilter::Dim, 1.0), Color32::from_gray(150));
+        let half = filter_tint(PageFilter::Dim, 0.5).r();
+        assert!((200..=205).contains(&half), "{half}");
+    }
+
+    #[test]
+    fn highlighter_draws_and_does_not_turn_pages() {
+        let dir = temp_dir("highlight");
+        write_pages(&dir, 3, 60, 90);
+        let ctx = Context::default();
+        let item = item_for(&dir, 0, 3);
+        for paged in [false, true] {
+            let mut reader = ReaderState::open(&ctx, &item).unwrap();
+            if paged {
+                reader.set_paged(Some(PagedPrefs::default()));
+            }
+            settle(&ctx, &mut reader);
+            reader.highlighter.tool = Tool::Pen;
+            let center = reader.last_viewport_rect.center();
+            let end = center + egui::vec2(60.0, 1.0);
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            let offset = reader.last_offset;
+            frame(&ctx, &mut reader, vec![egui::Event::PointerMoved(center)]);
+            frame(&ctx, &mut reader, vec![button(center, true)]);
+            frame(&ctx, &mut reader, vec![egui::Event::PointerMoved(end)]);
+            frame(&ctx, &mut reader, vec![button(end, false)]);
+            frame(&ctx, &mut reader, Vec::new());
+            let strokes = &reader.highlights[&item.id];
+            assert_eq!(strokes.len(), 1, "paged={paged}");
+            assert_eq!(strokes[0].points.len(), 2, "recto");
+            assert_eq!(reader.current_page, 0);
+            assert_eq!(reader.last_offset, offset);
+            let (outcome, _) = frame(&ctx, &mut reader, vec![key_event(Key::Escape)]);
+            assert!(!outcome.back && !reader.highlighter.on());
+        }
         fs::remove_dir_all(&dir).unwrap();
     }
 

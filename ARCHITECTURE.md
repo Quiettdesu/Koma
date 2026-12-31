@@ -68,7 +68,7 @@ como cliente sin apropiarse de su proceso.
 
 ```text
 src/
-├── main.rs              arranque de eframe y ventana
+├── main.rs              arranque de eframe y ventana (sin decoración del sistema)
 ├── app.rs               KomaApp: navegación (Biblioteca/Explorar/Extensiones/
 │                        Ajustes), asistente inicial, tema/idioma, pestañas de
 │                        Biblioteca, toasts, autoguardado y coordinación del lector
@@ -83,7 +83,8 @@ src/
 │   ├── pdf.rs           PdfDoc: páginas, dibujo e índice de un PDF
 │   ├── rar.rs           CBR: lista y lee páginas con `bsdtar`
 │   ├── xml.rs           ayudas de XML: codificación, atributos y entidades
-│   ├── shelf.rs         búsqueda, orden y filtro por categoría de la biblioteca
+│   ├── shelf.rs         búsqueda, orden y filtros por tipo y categoría de la biblioteca
+│   ├── history.rs       pila de Atrás y Adelante
 │   ├── backup.rs        copia de seguridad en un solo JSON
 │   ├── sync.rs          progreso y marcadores entre equipos por carpeta compartida
 │   ├── storage.rs       rutas nativas (datos y caché), normalización Windows,
@@ -95,6 +96,7 @@ src/
 │   ├── i18n.rs          Language y detección de extensiones multi-idioma
 │   ├── text.rs          fuentes de respaldo, limpieza de emojis, Markdown → egui
 │   ├── toast.rs         Toasts apilables (abajo al centro, cierre manual)
+│   ├── window.rs        botones de ventana e iconos, arrastre y bordes de tamaño
 │   └── widgets.rs       portadas 2:3 crop-to-fill, placeholder ajustado, chips,
 │                        barras de progreso
 ├── reader/
@@ -103,6 +105,7 @@ src/
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
 │   ├── options.rs       Avance automático y menú «Vista»
+│   ├── highlight.rs     resaltador sobre páginas (puntos relativos a la página)
 │   ├── keys.rs          Atajos que se pueden cambiar
 │   ├── help.rs          Ayuda de atajos (`?`), donde se cambian
 │   ├── marks.rs         Ventana de marcadores con nota
@@ -749,8 +752,10 @@ estado inline en su contexto, no como mensajes sueltos permanentes.
 Todos los valores visuales salen de `src/ui/theme.rs`:
 
 - **Glass:** `glass` es el tinte translúcido y `glass_edge` su borde superior.
-  egui/glow no desenfoca lo que hay detrás, así que las barras usan `bar_bg()`
-  (el tinte compuesto sobre el fondo, opaco) y lo que flota sobre portadas o
+  egui/glow no desenfoca lo que hay detrás. La barra de navegación usa
+  `bar_bg()` (opaco); las del lector, `reader_bar(solid)`, que deja ver la página
+  con contraste verificado sobre blanco y negro y se puede volver opaca desde
+  Ajustes (`reader_view.solid_bars`). Lo que flota sobre portadas o
   texto usa `glass_solid`, 92 % opaco.
 - **Acentos:** `Palette::with_accent` cambia solo el color de acento. Un test
   exige contraste WCAG AA para los seis en claro y oscuro.
@@ -894,3 +899,18 @@ timeouts explícitos; un servidor que no responde; descarga verificada por
 SHA-256 con archivo temporal; detección de Java; flags headless del comando de
 Suwayomi; terminación del proceso hijo al soltarlo; y validación de
 inicio/parada manual del servidor.
+
+## Resaltador, historial de navegación y ventana
+
+- **Resaltador:** `library.json` guarda `highlights`, un mapa del id del título
+  local (o `remote:<servidor>:chapter:<id>`) a sus trazos: página, color,
+  opacidad, grosor, proporción de la página y puntos en diezmilésimas. No
+  dependen del zoom ni del recorte. Si la proporción de una página cambia más de
+  3 %, sus trazos no se dibujan (quedan guardados). Viajan en la copia de
+  seguridad; no en la sincronización por carpeta. No hay resaltado en EPUB.
+- **Atrás y Adelante:** `KomaApp` observa en cada frame dónde está (vista,
+  pestaña, detalle y lectura) y `core/history.rs` lo apila. Cambiar de capítulo
+  dentro de una lectura no suma una entrada.
+- **Ventana:** se abre sin decoración; `ui/window.rs` pone los botones, el
+  arrastre desde la barra y el cambio de tamaño por los bordes. Minimizar
+  depende del compositor.

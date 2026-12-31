@@ -15,6 +15,7 @@ use crate::ui::Palette;
 use crate::ui::widgets::{
     compact_button, paint_bar_edges, segmented_tab, segmented_track, stepper,
 };
+use crate::ui::window::drag_area;
 
 /// Lugar donde espera el avance automático: capítulo y página.
 type Place = (usize, usize);
@@ -66,7 +67,7 @@ impl AutoScroll {
 
 /// Lo que cambia del menú según lo que se lee.
 pub enum ViewExtras<'a> {
-    Pages(&'a mut bool, &'a mut PageFilter),
+    Pages(&'a mut bool, &'a mut PageFilter, &'a mut f32),
     Book(&'a mut BookStyle),
 }
 
@@ -85,6 +86,34 @@ fn choice<T: Copy + PartialEq, const N: usize>(
             if segmented_tab(ui, label, *value == option, palette).clicked() {
                 *value = option;
             }
+        }
+    });
+}
+
+/// Intensidad del filtro, con su vuelta al 100 %.
+pub fn strength_slider(
+    ui: &mut Ui,
+    strength: &mut f32,
+    filter: PageFilter,
+    lang: Language,
+    palette: &Palette,
+) {
+    ui.horizontal(|ui| {
+        // Invertir es entero o nada: lo que se gradúa es cuánto se atenúa.
+        let name = if filter == PageFilter::Invert {
+            lang.pick("Atenuación", "Dimming")
+        } else {
+            lang.pick("Intensidad", "Intensity")
+        };
+        let label = ui.label(RichText::new(name).size(11.5).color(palette.muted));
+        let mut percent = (*strength * 100.0).round() as i32;
+        let slider = egui::Slider::new(&mut percent, 0..=100).suffix("%");
+        if ui.add(slider).labelled_by(label.id).changed() {
+            *strength = percent as f32 / 100.0;
+        }
+        let reset = compact_button(lang.pick("Restablecer", "Reset"), palette);
+        if ui.add_enabled(*strength < 1.0, reset).clicked() {
+            *strength = 1.0;
         }
     });
 }
@@ -115,7 +144,7 @@ pub fn view_menu(
                 palette,
             );
             match extras {
-                ViewExtras::Pages(crop, filter) => {
+                ViewExtras::Pages(crop, filter, strength) => {
                     ui.checkbox(crop, lang.pick("Recortar bordes", "Crop borders"));
                     choice(
                         ui,
@@ -124,6 +153,9 @@ pub fn view_menu(
                         filter,
                         palette,
                     );
+                    if *filter != PageFilter::Off {
+                        strength_slider(ui, strength, *filter, lang, palette);
+                    }
                 }
                 ViewExtras::Book(style) => {
                     choice(
@@ -259,6 +291,7 @@ pub fn overlay(
     ctx: &Context,
     id: &str,
     bottom: bool,
+    solid: bool,
     palette: &Palette,
     add: impl FnOnce(&mut Ui),
 ) {
@@ -274,18 +307,33 @@ pub fn overlay(
         .fade_in(false)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(palette.bar_bg())
+                .fill(palette.reader_bar(solid))
                 .inner_margin(egui::Margin::symmetric(16, 8))
                 .show(ui, |ui| {
                     ui.set_width(width - 32.0);
+                    if !bottom {
+                        // La primera fila también mueve la ventana.
+                        let top = ui.max_rect().top() - 8.0;
+                        let row = egui::Rect::from_min_size(
+                            egui::pos2(0.0, top),
+                            egui::vec2(width, 46.0),
+                        );
+                        drag_area(ui, row);
+                    }
                     add(ui);
                 });
         });
-    paint_bar_edges(
-        &ctx.layer_painter(area.response.layer_id),
-        area.response.rect,
-        palette,
-    );
+    let painter = ctx.layer_painter(area.response.layer_id);
+    let rect = area.response.rect;
+    paint_bar_edges(&painter, rect, palette);
+    if !solid {
+        // Reflejo corto bajo el canto de luz.
+        painter.hline(
+            rect.x_range(),
+            rect.top() + 1.5,
+            egui::Stroke::new(1.0, palette.glass_edge.gamma_multiply(0.35)),
+        );
+    }
 }
 
 #[cfg(test)]

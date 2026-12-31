@@ -365,10 +365,14 @@ impl ReaderState {
                     let rect =
                         Rect::from_min_size(egui::pos2(left, top), egui::vec2(width, height));
                     left += width;
-                    self.draw_page_slot(&painter, first_item + slot, rect, lang);
+                    self.draw_page_marked(ui, &painter, first_item + slot, rect, lang);
                 }
                 response
                     .clicked()
+                    .then_some(())
+                    // Con el resaltador, un clic no pasa de página.
+                    .filter(|_| !self.highlighter.on())
+                    .is_some()
                     .then(|| response.interact_pointer_pos())
                     .flatten()
                     .map(|position| position.x < area.center().x)

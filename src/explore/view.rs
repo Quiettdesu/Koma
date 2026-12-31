@@ -63,6 +63,20 @@ pub struct ExploreOutcome {
     pub open_item: Option<String>,
 }
 
+/// Dónde está parada la pestaña Explorar.
+#[derive(Debug, Clone, Default)]
+pub struct ExplorePlace {
+    source: Option<i64>,
+    detail: Option<(String, MangaSummary, bool)>,
+}
+
+impl PartialEq for ExplorePlace {
+    fn eq(&self, other: &Self) -> bool {
+        let series = |place: &Self| place.detail.as_ref().map(|(_, manga, _)| manga.id);
+        self.source == other.source && series(self) == series(other)
+    }
+}
+
 struct PendingResume {
     server: String,
     chapter_id: i64,
@@ -152,7 +166,8 @@ pub struct ExploreView {
     /// Reanudación en vuelo (época del pedido y título).
     resume_in_flight: Option<(u64, String)>,
     pending_open_from_library: bool,
-    pending_detail: Option<(String, MangaSummary)>,
+    /// El tercer valor es si «Volver» regresa a Biblioteca.
+    pending_detail: Option<(String, MangaSummary, bool)>,
     /// El detalle abierto se pidió desde Biblioteca: «Volver» regresa ahí.
     detail_from_library: bool,
 }
@@ -219,7 +234,41 @@ impl ExploreView {
 
     /// Pide abrir el detalle de una serie (por ejemplo desde Marcadores).
     pub fn request_open_detail(&mut self, server: String, manga: MangaSummary) {
-        self.pending_detail = Some((server, manga));
+        self.pending_detail = Some((server, manga, true));
+    }
+
+    /// Fuente y serie que se están mirando, para Atrás y Adelante.
+    pub fn place(&self) -> ExplorePlace {
+        let detail = self.detail.as_ref().zip(self.bound_server.clone());
+        ExplorePlace {
+            source: self.selected_source,
+            detail: detail
+                .map(|(detail, server)| (server, detail.summary.clone(), self.detail_from_library)),
+        }
+    }
+
+    /// Vuelve a un lugar guardado con [`Self::place`].
+    pub fn restore(&mut self, place: ExplorePlace) {
+        self.cancel_resume();
+        self.quick_loading = None;
+        self.chapter_loading = None;
+        self.chapter_epoch = self.chapter_epoch.wrapping_add(1);
+        if self.selected_source != place.source {
+            self.selected_source = place.source;
+            self.reset_results();
+            self.last_auto_key = None;
+        }
+        self.detail = None;
+        self.detail_epoch = self.detail_epoch.wrapping_add(1);
+        self.pending_detail = place.detail;
+    }
+
+    /// Falta algo por abrirse: todavía no es un lugar donde volver.
+    pub fn busy(&self) -> bool {
+        self.pending_detail.is_some()
+            || self.pending_resume.is_some()
+            || self.pending_open.is_some()
+            || self.resuming_title().is_some()
     }
 
     /// Pide reanudar un capítulo remoto (por ejemplo desde Historial).
@@ -374,11 +423,11 @@ impl ExploreView {
         }
 
         // Acciones pendientes desde Biblioteca (marcadores/historial)
-        if let Some((server, summary)) = self.pending_detail.take() {
+        if let Some((server, summary, from_library)) = self.pending_detail.take() {
             if server == server_url {
                 covers.cancel_pending();
                 self.open_detail(ctx, &server_url, summary);
-                self.detail_from_library = true;
+                self.detail_from_library = from_library;
             } else {
                 toasts.warn(lang.pick(
                     "Esa serie pertenece a otro servidor Suwayomi.",
