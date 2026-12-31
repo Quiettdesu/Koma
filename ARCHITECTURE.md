@@ -32,10 +32,10 @@ funcionamiento local completo y una integración opcional con un servidor
    oscuro), acento, carpeta de lecturas y repositorio de extensiones, reabrible
    desde **Ajustes**. El repositorio es obligatorio; sin conexión queda en
    `pending_repository` y Koma lo agrega cuando puede. El fondo se queda quieto
-   si el sistema pide movimiento reducido. En Ajustes viven también el filtro adulto, el zoom
-   guardado, el restablecimiento del asistente y toda la sección
-   **Repositorios y servidor** (Suwayomi, iniciar/detener, JAR/ruta, tiendas
-   `index.pb`, catálogos OPDS y URLs Koma v0.1).
+   si el sistema pide movimiento reducido. Ajustes tiene cinco pestañas: Estilo,
+   Lectura, Biblioteca, **Fuentes** (tiendas `index.pb`, catálogos OPDS, filtro
+   18+ y, en «Avanzado», el servidor Suwayomi y las URLs Koma v0.1) y
+   Conexiones.
 
 Koma es un **cliente HTTP/GraphQL** y, además, puede actuar como supervisor del
 proceso Suwayomi-Server externo: si está activado el inicio automático, lo
@@ -72,6 +72,7 @@ como cliente sin apropiarse de su proceso.
 ```text
 src/
 ├── main.rs              arranque de eframe y ventana (sin decoración del sistema)
+├── settings_view.rs     pantalla de Ajustes, por pestañas
 ├── app.rs               KomaApp: navegación (Biblioteca/Explorar/Extensiones/
 │                        Ajustes), asistente inicial, tema/idioma, pestañas de
 │                        Biblioteca, toasts, autoguardado y coordinación del lector
@@ -146,7 +147,7 @@ src/
     ├── images.rs        RemoteImageCache compartida: LRU de texturas, cola con
     │                    prioridad visible/prefetch, cancelación por época, caché
     │                    en disco y recorte 2:3
-    ├── settings.rs      RepoSettings: sección «Repositorios y servidor» de Ajustes
+    ├── settings.rs      RepoSettings: pestaña «Fuentes» de Ajustes
     └── view.rs          ExtensionsView: Actualizaciones / Instaladas / Disponibles,
                          «Actualizar todo», idiomas preferidos y acciones
 docs/
@@ -350,7 +351,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   cierra el lector.
 - `reader_wheel_step`: fracción de la ventana (`0.05..=0.50`, por defecto
   `0.15`) que avanza cada muesca de la rueda. El touchpad no se escala. Ambos
-  se ajustan en **Ajustes → Lector**.
+  se ajustan en **Ajustes → Lectura**.
 - `paged_series`: series que se leen en modo paginado. La clave es `local:<carpeta contenedora>` o
   `remote:<servidor>:<manga_id>`; el valor guarda dirección (`rtl`), doble
   página (`double`) y ajuste (`fit`: `height` | `width`).
@@ -852,7 +853,7 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   descripción Markdown limpia, chips de géneros, «Seguir», selector de grupo (si hay más de uno), CTA principal, cantidad y último capítulo, y
   lista de capítulos con búsqueda, solo no leídos, orden recientes/antiguos,
   menú «Marcar» (leído, no leído, anteriores), indicadores Leído/Leyendo y barra de progreso. Si Suwayomi está desconectado
-  muestra estado y acceso a **Ajustes → Repositorios y servidor**; los pedidos
+  muestra estado y acceso a **Ajustes → Fuentes**; los pedidos
   pendientes desde Biblioteca esperan mientras el servidor arranca.
 - **Extensiones:** pestaña principal con búsqueda, filtro adulto, chips de
   idiomas preferidos (agregar/quitar) y tres secciones con contador:
@@ -867,10 +868,11 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   popularidad, así que no se ordena por eso. Instalar, actualizar,
   desinstalar y actualizar todo se ejecutan en el servidor y su resultado llega
   como toast. Si no hay conexión, ofrece un botón directo a Ajustes.
-- **Ajustes:** una columna centrada de tarjetas con idioma, tema, acento, filtro adulto, zoom guardado (restablecer a 80 %),
-  botón para volver a mostrar el asistente y la sección **Repositorios y
-  servidor**.
-- **Repositorios y servidor (dentro de Ajustes):** activar/desactivar Suwayomi,
+- **Ajustes** (`settings_view.rs`): pestañas Estilo (idioma, tema, acento,
+  asistente), Lectura (zoom, pasos, filtro nocturno, barras, atajos),
+  Biblioteca (carpetas, copia de seguridad, sincronización), Fuentes y
+  Conexiones (AniList). Solo se dibuja la abierta.
+- **Fuentes** (los repositorios conocidos se agregan con un clic): activar/desactivar Suwayomi,
   URL, inicio y parada automáticos, ruta opcional a JAR/ejecutable, Guardar,
   Probar conexión, badge/detalle de estado, botones **Iniciar servidor** y
   **Detener** para el proceso administrado por Koma (también disponible con
@@ -902,13 +904,11 @@ con el marcador de posición: Suwayomi responde HTTP 500 sin red.
    sistema (Koma no descarga Java).
 2. Si ya hay un Suwayomi corriendo en `http://127.0.0.1:4567`, Koma lo detecta
    y lo usa sin lanzar otro ni cerrarlo al salir. También se puede indicar un
-   JAR o ejecutable propio en **Ajustes → Repositorios y servidor**, o
+   JAR o ejecutable propio en **Ajustes → Fuentes → Avanzado**, o
    desactivar el inicio automático y usar **Iniciar servidor**/**Detener** a
    mano.
-3. En **Ajustes → Repositorios y servidor**, agregar el índice de ejemplo en
-   «Repositorios del servidor»:
-   `https://github.com/ejemplo/extensions/raw/repo/index.pb`, o actualizar el
-   catálogo si ya existe.
+3. En **Ajustes → Fuentes**, tocar «Agregar ejemplo», o actualizar el
+   catálogo si ya está.
 4. Abrir la pestaña **Extensiones**, instalar las deseadas y pasar a
    **Explorar** para buscar y leer.
 5. Al cerrar Koma, el Suwayomi lanzado por Koma recibe `SIGTERM`/se termina y

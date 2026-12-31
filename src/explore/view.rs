@@ -740,8 +740,8 @@ impl ExploreView {
                         );
                         ui.label(
                             RichText::new(lang.pick(
-                                "Activalo en Ajustes, en Repositorios y servidor, para explorar catálogos online. La biblioteca local sigue disponible.",
-                                "Enable it in Settings, under Repositories & server, to explore online catalogs. Your local library stays available.",
+                                "Activalo en Ajustes, en la pestaña Fuentes, para explorar catálogos online. La biblioteca local sigue disponible.",
+                                "Enable it in Settings, in the Sources tab, to explore online catalogs. Your local library stays available.",
                             ))
                             .color(palette.muted),
                         );
@@ -793,7 +793,7 @@ impl ExploreView {
                 ui.add_space(8.0);
                 if ui
                     .add(secondary_button(
-                        lang.pick("Ir a Repositorios y servidor", "Go to Repositories & server"),
+                        lang.pick("Ir a Fuentes", "Go to Sources"),
                         palette,
                     ))
                     .clicked()

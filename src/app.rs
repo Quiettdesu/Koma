@@ -286,6 +286,7 @@ pub struct KomaApp {
     opening: Option<LocalOpening>,
     repos_store: ReposStore,
     repo_settings: RepoSettings,
+    settings_tab: SettingsTab,
     suwayomi: SuwayomiController,
     extensions_view: ExtensionsView,
     explore_view: ExploreView,
@@ -421,6 +422,7 @@ impl KomaApp {
             opening: None,
             repos_store,
             repo_settings,
+            settings_tab: SettingsTab::default(),
             suwayomi,
             extensions_view,
             explore_view,
@@ -946,346 +948,12 @@ impl KomaApp {
         }
     }
 
-    fn show_settings(&mut self, ui: &mut Ui) {
-        let ctx = ui.ctx().clone();
-        let palette = self.palette;
-        let lang = self.settings.language;
-        ScrollArea::vertical()
-            .id_salt("koma_settings_scroll")
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
-                // Una columna centrada: en pantallas anchas no queda todo a un costado.
-                let width = ui.available_width().min(760.0);
-                let side = ((ui.available_width() - width) / 2.0).floor();
-                ui.horizontal_top(|ui| {
-                    ui.add_space(side);
-                    ui.vertical(|ui| {
-                        ui.set_width(width);
-                        page_title(ui, lang.pick("Ajustes", "Settings"), &palette);
-                        ui.add_space(18.0);
-
-                        section(ui, &palette, |ui| {
-                            section_title(ui, lang.pick("Idioma", "Language"), &palette);
-                            segmented(
-                                ui,
-                                [Language::Es, Language::En]
-                                    .map(|language| (language, language.native_name())),
-                                &mut self.settings.language,
-                                &palette,
-                            );
-                        });
-
-                        section(ui, &palette, |ui| {
-                            let title = lang.pick("Apariencia y contenido", "Looks and content");
-                            section_title(ui, title, &palette);
-                            segmented(
-                                ui,
-                                [
-                                    ThemePreference::Light,
-                                    ThemePreference::Dark,
-                                    ThemePreference::System,
-                                ]
-                                .map(|theme| (theme, theme.label(lang))),
-                                &mut self.settings.theme,
-                                &palette,
-                            );
-                            if let Some(accent) =
-                                accent_picker(ui, self.settings.accent, &palette, lang)
-                            {
-                                self.settings.accent = accent;
-                            }
-                            ui.checkbox(
-                                &mut self.settings.show_adult,
-                                lang.pick(
-                                    "Incluir contenido adulto (18+) en Explorar y Extensiones",
-                                    "Include adult content (18+) in Explore and Extensions",
-                                ),
-                            );
-                        });
-
-                        section(ui, &palette, |ui| {
-                            section_title(ui, lang.pick("Lector", "Reader"), &palette);
-                            ui.horizontal(|ui| {
-                                let saved = lang.pick("Zoom guardado", "Saved zoom");
-                                ui.label(RichText::new(saved).color(palette.muted));
-                                let percent = (self.settings.reader_page_zoom * 100.0).round();
-                                ui.label(
-                                    RichText::new(format!("{percent}%"))
-                                        .font(bold_font(14.0))
-                                        .color(palette.text),
-                                );
-                                ui.add_space(32.0);
-                                if ui
-                                    .add(secondary_button(
-                                        &format!(
-                                            "{} {}%",
-                                            lang.pick("Restablecer a", "Reset to"),
-                                            (DEFAULT_READER_ZOOM * 100.0).round() as i32
-                                        ),
-                                        &palette,
-                                    ))
-                                    .clicked()
-                                {
-                                    self.settings.reader_page_zoom = DEFAULT_READER_ZOOM;
-                                }
-                            });
-                            egui::Grid::new("reader_steps")
-                                .num_columns(2)
-                                .show(ui, |ui| {
-                                    {
-                                        let mut percent = (self.settings.reader_scroll_step * 100.0)
-                                            .round()
-                                            as i32;
-                                        ui.label(
-                                            RichText::new(
-                                                lang.pick("Paso de scroll", "Scroll step"),
-                                            )
-                                            .color(palette.muted),
-                                        );
-                                        let slider = egui::Slider::new(&mut percent, 25..=100)
-                                            .step_by(5.0)
-                                            .suffix("%");
-                                        if ui
-                                            .add(slider)
-                                            .on_hover_text(lang.pick(
-                                                "Cuánto avanzan las teclas de bajar y subir.",
-                                                "How far the down and up keys move.",
-                                            ))
-                                            .changed()
-                                        {
-                                            self.settings.reader_scroll_step =
-                                                percent as f32 / 100.0;
-                                        }
-                                        ui.end_row();
-                                    }
-                                    {
-                                        let mut percent = (self.settings.reader_wheel_step * 100.0)
-                                            .round()
-                                            as i32;
-                                        ui.label(
-                                            RichText::new(
-                                                lang.pick("Velocidad de la rueda", "Wheel speed"),
-                                            )
-                                            .color(palette.muted),
-                                        );
-                                        let slider = egui::Slider::new(&mut percent, 5..=50)
-                                            .step_by(5.0)
-                                            .suffix("%");
-                                        if ui
-                                .add(slider)
-                                .on_hover_text(lang.pick(
-                                    "Parte de la ventana que avanza cada muesca de la rueda.",
-                                    "Share of the window each wheel notch moves.",
-                                ))
-                                .changed()
-                            {
-                                self.settings.reader_wheel_step = percent as f32 / 100.0;
-                            }
-                                        ui.end_row();
-                                    }
-                                });
-                        });
-
-                        section(ui, &palette, |ui| {
-                            section_title(
-                                ui,
-                                lang.pick("Lectura visual", "Reading looks"),
-                                &palette,
-                            );
-                            let view = &mut self.settings.reader_view;
-                            ui.horizontal(|ui| {
-                                ui.label(
-                                    RichText::new(lang.pick("Filtro nocturno", "Night filter"))
-                                        .color(palette.muted),
-                                );
-                                segmented(
-                                    ui,
-                                    PageFilter::ALL.map(|filter| (filter, filter.label(lang))),
-                                    &mut view.filter,
-                                    &palette,
-                                );
-                            });
-                            if view.filter != PageFilter::Off {
-                                let filter = view.filter;
-                                strength_slider(
-                                    ui,
-                                    &mut view.filter_strength,
-                                    filter,
-                                    lang,
-                                    &palette,
-                                );
-                            }
-                            ui.checkbox(
-                                &mut view.solid_bars,
-                                lang.pick(
-                                    "Barras del lector opacas (sin transparencia)",
-                                    "Opaque reader bars (no transparency)",
-                                ),
-                            );
-                        });
-
-                        section(ui, &palette, |ui| {
-                            section_title(
-                                ui,
-                                lang.pick("Atajos de teclado", "Keyboard shortcuts"),
-                                &palette,
-                            );
-                            if ui
-                                .add(secondary_button(
-                                    lang.pick("Ver y cambiar atajos", "View and change shortcuts"),
-                                    &palette,
-                                ))
-                                .clicked()
-                            {
-                                self.help.open = true;
-                            }
-                        });
-
-                        section(ui, &palette, |ui| {
-                            section_title(
-                                ui,
-                                lang.pick("Asistente inicial", "First-run wizard"),
-                                &palette,
-                            );
-                            ui.horizontal(|ui| {
-                                if ui
-                                    .add(secondary_button(
-                                        lang.pick(
-                                            "Volver a mostrar el asistente",
-                                            "Show the wizard again",
-                                        ),
-                                        &palette,
-                                    ))
-                                    .clicked()
-                                {
-                                    self.settings.onboarding_done = false;
-                                    self.onboarding.restart(reduced_motion());
-                                }
-                            });
-                        });
-
-                        section(ui, &palette, |ui| self.show_backup(ui));
-                        section(ui, &palette, |ui| self.show_sync(ui));
-                        let lang = self.settings.language;
-                        section(ui, &palette, |ui| {
-                            self.anilist.show_settings(ui, &palette, lang)
-                        });
-
-                        // Toda la gestión de Repositorios y servidor vive en Ajustes.
-                        self.repo_settings.show(
-                            ui,
-                            &ctx,
-                            &mut self.repos_store,
-                            &mut self.suwayomi,
-                            &palette,
-                            lang,
-                            &mut self.toasts,
-                        );
-                    });
-                });
-            });
-    }
-
-    fn show_sync(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
-        let lang = self.settings.language;
-        section_title(
-            ui,
-            lang.pick("Sincronizar entre computadoras", "Sync between computers"),
-            &palette,
-        );
-        ui.label(
-            RichText::new(lang.pick(
-                "Elegí una carpeta que se copie sola entre tus equipos (Syncthing, Dropbox…). Viajan el progreso y los marcadores de tu biblioteca local, no los archivos ni las series de Suwayomi. Cada cómic se reconoce por su nombre y el de la carpeta que lo contiene.",
-                "Pick a folder that is copied between your computers (Syncthing, Dropbox…). Progress and bookmarks of your local library travel, not the files or Suwayomi series. Each comic is matched by its name and its parent folder's name.",
-            ))
-            .color(palette.muted),
-        );
-        if let Some(dir) = &self.settings.sync_dir {
-            ui.label(RichText::new(dir).color(palette.text));
-        }
-        ui.horizontal(|ui| {
-            let choose = lang.pick("Elegir carpeta…", "Choose folder…");
-            if ui.add(secondary_button(choose, &palette)).clicked()
-                && let Some(dir) = rfd::FileDialog::new().pick_folder()
-            {
-                self.settings.sync_dir = Some(dir.to_string_lossy().into_owned());
-                self.sync_folder(true);
-            }
-            if self.settings.sync_dir.is_none() {
-                return;
-            }
-            let now = lang.pick("Sincronizar ahora", "Sync now");
-            if ui.add(secondary_button(now, &palette)).clicked() {
-                self.sync_folder(true);
-            }
-            let stop = lang.pick("Dejar de sincronizar", "Stop syncing");
-            if ui.add(quiet_button(stop, &palette)).clicked() {
-                self.settings.sync_dir = None;
-            }
-        });
-    }
-
-    fn show_backup(&mut self, ui: &mut Ui) {
-        let palette = self.palette;
-        let lang = self.settings.language;
-        section_title(ui, lang.pick("Copia de seguridad", "Backup"), &palette);
-        ui.label(
-            RichText::new(lang.pick(
-                "Guarda biblioteca, series seguidas, categorías, progreso y ajustes. No incluye tus archivos ni las descargas.",
-                "Saves library, followed series, categories, progress and settings. Not your files or downloads.",
-            ))
-            .color(palette.muted),
-        );
-        ui.horizontal(|ui| {
-            let save = lang.pick("Guardar copia…", "Save backup…");
-            if ui.add(secondary_button(save, &palette)).clicked() {
-                self.save_backup();
-            }
-            let restore = lang.pick("Restaurar copia…", "Restore backup…");
-            if ui.add(secondary_button(restore, &palette)).clicked()
-                && let Some(path) = rfd::FileDialog::new()
-                    .add_filter("Koma", &["json"])
-                    .pick_file()
-            {
-                match read_backup(&path) {
-                    Ok(backup) => self.pending_restore = Some(Box::new(backup)),
-                    Err(error) => self.toasts.error(format!(
-                        "{}: {error}",
-                        lang.pick("No es una copia de Koma", "Not a Koma backup")
-                    )),
-                }
-            }
-        });
-        let Some(backup) = &self.pending_restore else {
-            return;
-        };
-        let (books, series) = (
-            backup.library.items.len(),
-            backup.library.remote_bookmarks.len(),
-        );
-        let mut restore = false;
-        let mut cancel = false;
-        ui.label(if lang == Language::Es {
-            format!(
-                "La copia tiene {books} libros y {series} series seguidas. Reemplaza tu biblioteca y ajustes actuales; antes se guarda una copia de ellos."
-            )
-        } else {
-            format!(
-                "The backup has {books} books and {series} followed series. It replaces your current library and settings; a copy of them is saved first."
-            )
-        });
-        ui.horizontal(|ui| {
-            let yes = lang.pick("Sí, restaurar", "Yes, restore");
-            restore = ui.add(compact_button(yes, &palette)).clicked();
-            let no = lang.pick("Cancelar", "Cancel");
-            cancel = ui.add(quiet_button(no, &palette)).clicked();
-        });
-        if restore && let Some(backup) = self.pending_restore.take() {
-            self.restore_backup(ui.ctx(), *backup);
-        } else if cancel {
-            self.pending_restore = None;
-        }
+    /// Los enlaces a repositorios y servidor caen en su pestaña, con el
+    /// servidor a la vista.
+    fn open_sources(&mut self) {
+        self.settings_tab = SettingsTab::Sources;
+        self.repo_settings.reveal_server = true;
+        self.switch_view(View::Settings);
     }
 
     fn save_backup(&mut self) {
@@ -1985,7 +1653,7 @@ impl KomaApp {
         if go_extensions {
             self.switch_view(View::Extensions);
         } else if go_settings {
-            self.switch_view(View::Settings);
+            self.open_sources();
         }
         if let Some(open) = outcome.open_chapter {
             self.reader_from_library = outcome.from_library;
@@ -2686,7 +2354,7 @@ impl eframe::App for KomaApp {
                             &mut self.toasts,
                         );
                         if outcome.go_server_settings {
-                            self.switch_view(View::Settings);
+                            self.open_sources();
                         }
                     }
                     View::Settings => self.show_settings(ui),
@@ -3104,9 +2772,10 @@ fn recent(library: &LibraryData) -> Vec<Comic<'_>> {
         .local_history()
         .into_iter()
         .filter(|item| item.started())
-        .map(|item| {
+        .filter_map(|item| {
             let at = item.opened_at.unwrap_or(item.updated_at);
-            (at.max(item.updated_at), Comic::File(item))
+            let next = unfinished_from(&library.items, item)?;
+            Some((at.max(item.updated_at), Comic::File(next)))
         });
     let remote = library
         .remote_history()
@@ -3115,6 +2784,21 @@ fn recent(library: &LibraryData) -> Vec<Comic<'_>> {
     let mut all: Vec<_> = local.chain(remote).collect();
     all.sort_by_key(|(at, _)| Reverse(*at));
     all.into_iter().take(3).map(|(_, comic)| comic).collect()
+}
+
+/// `item` si le queda algo por leer; si no, el primero sin terminar de los que
+/// le siguen en su carpeta.
+fn unfinished_from<'a>(items: &'a [LibraryItem], item: &'a LibraryItem) -> Option<&'a LibraryItem> {
+    if item.fraction() < 1.0 {
+        return Some(item);
+    }
+    let id = series_siblings(items, item)
+        .into_iter()
+        .skip_while(|other| other.id != item.id)
+        .skip(1)
+        .find(|other| other.fraction() < 1.0 || !other.started())?
+        .id;
+    items.iter().find(|other| other.id == id)
 }
 
 /// Devuelve la serie tocada y si fue en «Continuar» (o en el resto de la tarjeta).
@@ -4034,6 +3718,10 @@ fn show_local_detail(
     (back, read)
 }
 
+#[path = "settings_view.rs"]
+mod settings_view;
+use settings_view::SettingsTab;
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4070,5 +3758,35 @@ mod tests {
             }
             assert_eq!(asked, [expected, (false, false), (false, false)]);
         }
+    }
+
+    #[test]
+    fn finished_chapter_offers_the_next_one_of_its_folder() {
+        let chapter = |name: &str, last_page: u32| LibraryItem {
+            id: name.into(),
+            title: name.into(),
+            path: format!("/serie/{name}.cbz"),
+            item_type: ItemType::Manga,
+            last_chapter: None,
+            last_page,
+            total_pages: 10,
+            updated_at: Utc::now(),
+            opened_at: (last_page > 0).then(Utc::now),
+            author: None,
+            chapter_permille: 0,
+            stamp: None,
+        };
+        let mut library = LibraryData {
+            items: vec![chapter("10", 0), chapter("2", 9), chapter("3", 0)],
+            ..LibraryData::default()
+        };
+        let shown = |library: &LibraryData| match recent(library).as_slice() {
+            [Comic::File(item)] => item.id.clone(),
+            other => format!("{} tarjetas", other.len()),
+        };
+        assert_eq!(shown(&library), "3");
+
+        library.items = vec![chapter("1", 9)];
+        assert_eq!(shown(&library), "0 tarjetas");
     }
 }

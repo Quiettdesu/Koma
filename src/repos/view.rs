@@ -30,7 +30,7 @@ const ICON_SIZE: f32 = 36.0;
 /// Resultado de dibujar la pestaña Extensiones.
 #[derive(Debug, Default)]
 pub struct ExtensionsOutcome {
-    /// El usuario pidió ir a Ajustes → Repositorios y servidor.
+    /// El usuario pidió ir a Ajustes → Fuentes.
     pub go_server_settings: bool,
 }
 
@@ -114,10 +114,7 @@ impl ExtensionsView {
                 "Connect to Suwayomi to browse and manage extensions.",
             ));
             ui.add_space(8.0);
-            let go = lang.pick(
-                "Ir a Repositorios y servidor",
-                "Go to Repositories & server",
-            );
+            let go = lang.pick("Ir a Fuentes", "Go to Sources");
             if ui.add(secondary_button(go, palette)).clicked() {
                 outcome.go_server_settings = true;
             }

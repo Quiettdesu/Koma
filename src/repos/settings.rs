@@ -1,10 +1,11 @@
-//! Sección «Repositorios y servidor» dentro de Ajustes: configuración de
+//! Pestaña «Fuentes» de Ajustes: configuración de
 //! Suwayomi, inicio/detención del proceso administrado, tiendas de extensiones
 //! del servidor, catálogos de libros OPDS y URLs Koma heredadas de v0.1.
 
 use eframe::egui::{self, Align, Context, Layout, RichText, Stroke, Ui};
 
 use crate::core::settings::Language;
+use crate::onboarding::REPOS;
 use crate::repos::opds::QUICK_CATALOGS;
 use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{ConnectionStatus, SuwayomiConfig, SuwayomiController};
@@ -26,6 +27,8 @@ pub struct RepoSettings {
     catalog_name_draft: String,
     catalog_url_draft: String,
     legacy_url_draft: String,
+    /// Abrir «Avanzado» al llegar desde un enlace al servidor.
+    pub reveal_server: bool,
 }
 
 impl RepoSettings {
@@ -39,6 +42,7 @@ impl RepoSettings {
             catalog_name_draft: String::new(),
             catalog_url_draft: String::new(),
             legacy_url_draft: String::new(),
+            reveal_server: false,
         }
     }
 
@@ -49,14 +53,14 @@ impl RepoSettings {
         ctx: &Context,
         store: &mut ReposStore,
         suwayomi: &mut SuwayomiController,
+        show_adult: &mut bool,
         palette: &Palette,
         lang: Language,
         toasts: &mut Toasts,
     ) {
-        ui.add_space(16.0);
         ui.horizontal(|ui| {
             ui.label(
-                RichText::new(lang.pick("Repositorios y servidor", "Repositories & server"))
+                RichText::new(lang.pick("Fuentes", "Sources"))
                     .font(bold_font(17.0))
                     .color(palette.text),
             );
@@ -69,8 +73,8 @@ impl RepoSettings {
         ui.add(
             egui::Label::new(
                 RichText::new(lang.pick(
-                    "Configurá el servidor Suwayomi y sus repositorios de extensiones. Las extensiones se administran en la pestaña Extensiones.",
-                    "Configure the Suwayomi server and its extension repositories. Extensions are managed in the Extensions tab.",
+                    "De dónde salen las series y los libros. Las extensiones se instalan en la pestaña Extensiones.",
+                    "Where series and books come from. Extensions are installed in the Extensions tab.",
                 ))
                 .size(12.0)
                 .color(palette.muted),
@@ -84,6 +88,9 @@ impl RepoSettings {
         let mut stop_server = false;
         let mut refresh_catalog = false;
         let mut add_store = false;
+        let mut add_legacy = false;
+        let mut remove_legacy: Option<usize> = None;
+        let mut add_known: Option<&str> = None;
         let mut remove_store: Option<String> = None;
 
         let saved_config = store.suwayomi_config();
@@ -91,262 +98,6 @@ impl RepoSettings {
             || self.url_draft.trim() != saved_config.url
             || self.auto_start_draft != saved_config.auto_start
             || self.executable_draft.trim() != saved_config.executable;
-
-        // --- Servidor --------------------------------------------------------
-        section(ui, palette, |ui| {
-            section_title(
-                ui,
-                lang.pick("Servidor Suwayomi", "Suwayomi server"),
-                palette,
-            );
-            ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                ui.checkbox(
-                    &mut self.enabled_draft,
-                    lang.pick("Usar servidor Suwayomi", "Use Suwayomi server"),
-                );
-                ui.add_enabled(
-                    self.enabled_draft,
-                    egui::Checkbox::new(
-                        &mut self.auto_start_draft,
-                        lang.pick(
-                            "Iniciar y detener automáticamente",
-                            "Start and stop automatically",
-                        ),
-                    ),
-                );
-                if dirty {
-                    ui.label(
-                        RichText::new(lang.pick("Cambios sin guardar", "Unsaved changes"))
-                            .size(11.5)
-                            .color(palette.warn),
-                    );
-                }
-            });
-
-            ui.horizontal(|ui| {
-                let buttons_width = 238.0;
-                let input_width = (ui.available_width() - buttons_width).max(160.0);
-                ui.add(
-                    text_input(&mut self.url_draft, "http://127.0.0.1:4567")
-                        .desired_width(input_width),
-                );
-                if primary_button(ui, lang.pick("Guardar", "Save"), palette).clicked() {
-                    persist = true;
-                }
-                if ui
-                    .add(secondary_button(
-                        lang.pick("Probar conexión", "Test connection"),
-                        palette,
-                    ))
-                    .clicked()
-                {
-                    persist = true;
-                    probe = true;
-                }
-            });
-
-            if self.enabled_draft {
-                ui.horizontal(|ui| {
-                    let buttons_width = 196.0;
-                    let input_width = (ui.available_width() - buttons_width).max(140.0);
-                    ui.add(
-                        text_input(
-                            &mut self.executable_draft,
-                            lang.pick(
-                                "JAR o ejecutable (vacío = administrado)",
-                                "JAR or executable (empty = managed)",
-                            ),
-                        )
-                        .desired_width(input_width),
-                    );
-                    if ui
-                        .add(secondary_button(lang.pick("Elegir…", "Choose…"), palette))
-                        .clicked()
-                        && let Some(path) = rfd::FileDialog::new()
-                            .set_title(lang.pick(
-                                "Elegir Suwayomi-Server.jar o ejecutable",
-                                "Choose Suwayomi-Server.jar or executable",
-                            ))
-                            .add_filter("Suwayomi-Server", &["jar"])
-                            .pick_file()
-                    {
-                        self.executable_draft = path.display().to_string();
-                    }
-                    if !self.executable_draft.trim().is_empty()
-                        && ui
-                            .add(secondary_button(lang.pick("Quitar", "Clear"), palette))
-                            .clicked()
-                    {
-                        self.executable_draft.clear();
-                    }
-                });
-                let hint = if self.executable_draft.trim().is_empty() {
-                    if lang == Language::Es {
-                        format!(
-                            "Vacío: Koma descarga y usa Suwayomi-Server {} en su carpeta de datos.",
-                            crate::repos::process::SUWAYOMI_VERSION
-                        )
-                    } else {
-                        format!(
-                            "Empty: Koma downloads and runs Suwayomi-Server {} in its data folder.",
-                            crate::repos::process::SUWAYOMI_VERSION
-                        )
-                    }
-                } else {
-                    lang.pick(
-                        "Se usará este JAR/ejecutable con los datos de Koma.",
-                        "This JAR/executable will use Koma's data folder.",
-                    )
-                    .to_owned()
-                };
-                ui.label(RichText::new(hint).size(11.5).color(palette.muted));
-            }
-
-            match &suwayomi.status {
-                ConnectionStatus::Connected { name, version } => {
-                    ui.label(
-                        RichText::new(if lang == Language::Es {
-                            format!("Conectado a {name} {version}")
-                        } else {
-                            format!("Connected to {name} {version}")
-                        })
-                        .size(12.0)
-                        .color(palette.ok),
-                    );
-                }
-                ConnectionStatus::Starting => {
-                    let detail = suwayomi
-                        .startup_detail
-                        .as_deref()
-                        .unwrap_or(lang.pick("Preparando Suwayomi…", "Preparing Suwayomi…"));
-                    ui.label(RichText::new(detail).size(12.0).color(palette.warn));
-                }
-                ConnectionStatus::Checking => {
-                    ui.label(
-                        RichText::new(lang.pick("Comprobando conexión…", "Checking connection…"))
-                            .size(12.0)
-                            .color(palette.muted),
-                    );
-                }
-                ConnectionStatus::Disabled => {
-                    ui.label(
-                        RichText::new(lang.pick("Conexión desactivada.", "Connection disabled."))
-                            .size(12.0)
-                            .color(palette.muted),
-                    );
-                }
-                ConnectionStatus::Disconnected(message) => {
-                    ui.label(
-                        RichText::new(format!(
-                            "{}: {message}",
-                            lang.pick("Desconectado", "Disconnected")
-                        ))
-                        .size(12.0)
-                        .color(palette.warn),
-                    );
-                }
-                ConnectionStatus::Error(message) => {
-                    ui.label(
-                        RichText::new(format!("Error: {message}"))
-                            .size(12.0)
-                            .color(palette.error),
-                    );
-                }
-            }
-
-            // Inicio / detención manual del proceso administrado por Koma.
-            let connected = suwayomi.status.is_connected();
-            let starting = matches!(suwayomi.status, ConnectionStatus::Starting);
-            let managed = suwayomi.is_managed_running();
-            let can_start_local = suwayomi.can_start_locally();
-            ui.horizontal_wrapped(|ui| {
-                if starting {
-                    ui.spinner();
-                    if ui
-                        .add(secondary_button(lang.pick("Detener", "Stop"), palette))
-                        .on_hover_text(lang.pick(
-                            "Cancelar el inicio y detener Suwayomi",
-                            "Cancel startup and stop Suwayomi",
-                        ))
-                        .clicked()
-                    {
-                        stop_server = true;
-                    }
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "Suwayomi se está iniciando…",
-                            "Suwayomi is starting…",
-                        ))
-                        .size(12.0)
-                        .color(palette.muted),
-                    );
-                } else if connected {
-                    if managed
-                        && ui
-                            .add(secondary_button(lang.pick("Detener", "Stop"), palette))
-                            .on_hover_text(lang.pick(
-                                "Detiene el proceso Suwayomi lanzado por Koma",
-                                "Stop the Suwayomi process launched by Koma",
-                            ))
-                            .clicked()
-                    {
-                        stop_server = true;
-                    }
-                    if !managed {
-                        ui.label(
-                            RichText::new(lang.pick(
-                                "Instancia externa: Koma no detiene procesos que no lanzó.",
-                                "External instance: Koma does not stop processes it did not launch.",
-                            ))
-                            .size(11.5)
-                            .color(palette.muted),
-                        );
-                    }
-                } else if can_start_local {
-                    let enabled = !dirty;
-                    if ui
-                        .add_enabled(
-                            enabled,
-                            secondary_button(lang.pick("Iniciar servidor", "Start server"), palette),
-                        )
-                        .on_hover_text(if enabled {
-                            lang.pick(
-                                "Lanza Suwayomi con la configuración guardada",
-                                "Launch Suwayomi with the saved configuration",
-                            )
-                            .to_owned()
-                        } else {
-                            lang.pick(
-                                "Guardá los cambios antes de iniciar el servidor",
-                                "Save changes before starting the server",
-                            )
-                            .to_owned()
-                        })
-                        .clicked()
-                    {
-                        start_server = true;
-                    }
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "Inicio manual disponible aunque el inicio automático esté desactivado.",
-                            "Manual start is available even when auto-start is off.",
-                        ))
-                        .size(11.5)
-                        .color(palette.muted),
-                    );
-                } else if self.enabled_draft {
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "Las URLs remotas se conectan al sondear; no las inicia ni detiene Koma.",
-                            "Remote URLs are reached by probing; Koma neither starts nor stops them.",
-                        ))
-                        .size(11.5)
-                        .color(palette.muted),
-                    );
-                }
-            });
-        });
 
         // --- Tiendas del servidor -------------------------------------------
         section(ui, palette, |ui| {
@@ -375,6 +126,22 @@ impl RepoSettings {
                         refresh_catalog = true;
                     }
                 });
+            });
+
+            ui.horizontal_wrapped(|ui| {
+                let free = suwayomi.status.is_connected() && !suwayomi.store_busy;
+                for (name, _, url) in REPOS {
+                    if suwayomi.stores.iter().any(|store| store.index_url == url) {
+                        continue;
+                    }
+                    let label = format!("{} {name}", lang.pick("Agregar", "Add"));
+                    if ui
+                        .add_enabled(free, secondary_button(&label, palette))
+                        .clicked()
+                    {
+                        add_known = Some(url);
+                    }
+                }
             });
 
             if !suwayomi.status.is_connected() {
@@ -633,9 +400,281 @@ impl RepoSettings {
             }
         });
 
+        ui.checkbox(
+            show_adult,
+            lang.pick(
+                "Incluir contenido adulto (18+) en Explorar y Extensiones",
+                "Include adult content (18+) in Explore and Extensions",
+            ),
+        );
+        ui.add_space(8.0);
+
+        let reveal = std::mem::take(&mut self.reveal_server);
+        egui::CollapsingHeader::new(
+            RichText::new(lang.pick("Avanzado", "Advanced"))
+                .font(bold_font(14.0))
+                .color(palette.text),
+        )
+        .id_salt("koma_sources_advanced")
+        .open(reveal.then_some(true))
+        .show(ui, |ui| {
+        // --- Servidor --------------------------------------------------------
+        section(ui, palette, |ui| {
+            section_title(
+                ui,
+                lang.pick("Servidor Suwayomi", "Suwayomi server"),
+                palette,
+            );
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                ui.checkbox(
+                    &mut self.enabled_draft,
+                    lang.pick("Usar servidor Suwayomi", "Use Suwayomi server"),
+                );
+                ui.add_enabled(
+                    self.enabled_draft,
+                    egui::Checkbox::new(
+                        &mut self.auto_start_draft,
+                        lang.pick(
+                            "Iniciar y detener automáticamente",
+                            "Start and stop automatically",
+                        ),
+                    ),
+                );
+                if dirty {
+                    ui.label(
+                        RichText::new(lang.pick("Cambios sin guardar", "Unsaved changes"))
+                            .size(11.5)
+                            .color(palette.warn),
+                    );
+                }
+            });
+
+            ui.horizontal(|ui| {
+                let buttons_width = 238.0;
+                let input_width = (ui.available_width() - buttons_width).max(160.0);
+                ui.add(
+                    text_input(&mut self.url_draft, "http://127.0.0.1:4567")
+                        .desired_width(input_width),
+                );
+                if primary_button(ui, lang.pick("Guardar", "Save"), palette).clicked() {
+                    persist = true;
+                }
+                if ui
+                    .add(secondary_button(
+                        lang.pick("Probar conexión", "Test connection"),
+                        palette,
+                    ))
+                    .clicked()
+                {
+                    persist = true;
+                    probe = true;
+                }
+            });
+
+            if self.enabled_draft {
+                ui.horizontal(|ui| {
+                    let buttons_width = 196.0;
+                    let input_width = (ui.available_width() - buttons_width).max(140.0);
+                    ui.add(
+                        text_input(
+                            &mut self.executable_draft,
+                            lang.pick(
+                                "JAR o ejecutable (vacío = administrado)",
+                                "JAR or executable (empty = managed)",
+                            ),
+                        )
+                        .desired_width(input_width),
+                    );
+                    if ui
+                        .add(secondary_button(lang.pick("Elegir…", "Choose…"), palette))
+                        .clicked()
+                        && let Some(path) = rfd::FileDialog::new()
+                            .set_title(lang.pick(
+                                "Elegir Suwayomi-Server.jar o ejecutable",
+                                "Choose Suwayomi-Server.jar or executable",
+                            ))
+                            .add_filter("Suwayomi-Server", &["jar"])
+                            .pick_file()
+                    {
+                        self.executable_draft = path.display().to_string();
+                    }
+                    if !self.executable_draft.trim().is_empty()
+                        && ui
+                            .add(secondary_button(lang.pick("Quitar", "Clear"), palette))
+                            .clicked()
+                    {
+                        self.executable_draft.clear();
+                    }
+                });
+                let hint = if self.executable_draft.trim().is_empty() {
+                    if lang == Language::Es {
+                        format!(
+                            "Vacío: Koma descarga y usa Suwayomi-Server {} en su carpeta de datos.",
+                            crate::repos::process::SUWAYOMI_VERSION
+                        )
+                    } else {
+                        format!(
+                            "Empty: Koma downloads and runs Suwayomi-Server {} in its data folder.",
+                            crate::repos::process::SUWAYOMI_VERSION
+                        )
+                    }
+                } else {
+                    lang.pick(
+                        "Se usará este JAR/ejecutable con los datos de Koma.",
+                        "This JAR/executable will use Koma's data folder.",
+                    )
+                    .to_owned()
+                };
+                ui.label(RichText::new(hint).size(11.5).color(palette.muted));
+            }
+
+            match &suwayomi.status {
+                ConnectionStatus::Connected { name, version } => {
+                    ui.label(
+                        RichText::new(if lang == Language::Es {
+                            format!("Conectado a {name} {version}")
+                        } else {
+                            format!("Connected to {name} {version}")
+                        })
+                        .size(12.0)
+                        .color(palette.ok),
+                    );
+                }
+                ConnectionStatus::Starting => {
+                    let detail = suwayomi
+                        .startup_detail
+                        .as_deref()
+                        .unwrap_or(lang.pick("Preparando Suwayomi…", "Preparing Suwayomi…"));
+                    ui.label(RichText::new(detail).size(12.0).color(palette.warn));
+                }
+                ConnectionStatus::Checking => {
+                    ui.label(
+                        RichText::new(lang.pick("Comprobando conexión…", "Checking connection…"))
+                            .size(12.0)
+                            .color(palette.muted),
+                    );
+                }
+                ConnectionStatus::Disabled => {
+                    ui.label(
+                        RichText::new(lang.pick("Conexión desactivada.", "Connection disabled."))
+                            .size(12.0)
+                            .color(palette.muted),
+                    );
+                }
+                ConnectionStatus::Disconnected(message) => {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {message}",
+                            lang.pick("Desconectado", "Disconnected")
+                        ))
+                        .size(12.0)
+                        .color(palette.warn),
+                    );
+                }
+                ConnectionStatus::Error(message) => {
+                    ui.label(
+                        RichText::new(format!("Error: {message}"))
+                            .size(12.0)
+                            .color(palette.error),
+                    );
+                }
+            }
+
+            // Inicio / detención manual del proceso administrado por Koma.
+            let connected = suwayomi.status.is_connected();
+            let starting = matches!(suwayomi.status, ConnectionStatus::Starting);
+            let managed = suwayomi.is_managed_running();
+            let can_start_local = suwayomi.can_start_locally();
+            ui.horizontal_wrapped(|ui| {
+                if starting {
+                    ui.spinner();
+                    if ui
+                        .add(secondary_button(lang.pick("Detener", "Stop"), palette))
+                        .on_hover_text(lang.pick(
+                            "Cancelar el inicio y detener Suwayomi",
+                            "Cancel startup and stop Suwayomi",
+                        ))
+                        .clicked()
+                    {
+                        stop_server = true;
+                    }
+                    ui.label(
+                        RichText::new(lang.pick(
+                            "Suwayomi se está iniciando…",
+                            "Suwayomi is starting…",
+                        ))
+                        .size(12.0)
+                        .color(palette.muted),
+                    );
+                } else if connected {
+                    if managed
+                        && ui
+                            .add(secondary_button(lang.pick("Detener", "Stop"), palette))
+                            .on_hover_text(lang.pick(
+                                "Detiene el proceso Suwayomi lanzado por Koma",
+                                "Stop the Suwayomi process launched by Koma",
+                            ))
+                            .clicked()
+                    {
+                        stop_server = true;
+                    }
+                    if !managed {
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "Instancia externa: Koma no detiene procesos que no lanzó.",
+                                "External instance: Koma does not stop processes it did not launch.",
+                            ))
+                            .size(11.5)
+                            .color(palette.muted),
+                        );
+                    }
+                } else if can_start_local {
+                    let enabled = !dirty;
+                    if ui
+                        .add_enabled(
+                            enabled,
+                            secondary_button(lang.pick("Iniciar servidor", "Start server"), palette),
+                        )
+                        .on_hover_text(if enabled {
+                            lang.pick(
+                                "Lanza Suwayomi con la configuración guardada",
+                                "Launch Suwayomi with the saved configuration",
+                            )
+                            .to_owned()
+                        } else {
+                            lang.pick(
+                                "Guardá los cambios antes de iniciar el servidor",
+                                "Save changes before starting the server",
+                            )
+                            .to_owned()
+                        })
+                        .clicked()
+                    {
+                        start_server = true;
+                    }
+                    ui.label(
+                        RichText::new(lang.pick(
+                            "Inicio manual disponible aunque el inicio automático esté desactivado.",
+                            "Manual start is available even when auto-start is off.",
+                        ))
+                        .size(11.5)
+                        .color(palette.muted),
+                    );
+                } else if self.enabled_draft {
+                    ui.label(
+                        RichText::new(lang.pick(
+                            "Las URLs remotas se conectan al sondear; no las inicia ni detiene Koma.",
+                            "Remote URLs are reached by probing; Koma neither starts nor stops them.",
+                        ))
+                        .size(11.5)
+                        .color(palette.muted),
+                    );
+                }
+            });
+        });
+
         // --- URLs Koma locales (v0.1) --------------------------------------
-        let mut add_legacy = false;
-        let mut remove_legacy: Option<usize> = None;
         section(ui, palette, |ui| {
             egui::CollapsingHeader::new(
                 RichText::new(lang.pick("URLs Koma locales (v0.1)", "Legacy Koma URLs (v0.1)"))
@@ -721,6 +760,8 @@ impl RepoSettings {
             });
         });
 
+        });
+
         if persist {
             self.persist_config(ctx, store, suwayomi, lang, toasts, probe);
         }
@@ -745,6 +786,11 @@ impl RepoSettings {
                 Ok(()) => self.repo_url_draft.clear(),
                 Err(error) => toasts.error(error),
             }
+        }
+        if let Some(url) = add_known
+            && let Err(error) = suwayomi.add_store(url, ctx)
+        {
+            toasts.error(error);
         }
         if let Some(index_url) = remove_store
             && let Err(error) = suwayomi.remove_store(&index_url, ctx)

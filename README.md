@@ -85,7 +85,7 @@ Koma no incluye ni aloja contenido.
 ```text
 src/
 ├── main.rs      arranque y ventana
-├── app.rs       navegación, Biblioteca, Ajustes y asistente inicial
+├── app.rs       navegación, Biblioteca y asistente inicial (Ajustes: settings_view.rs)
 ├── core/        modelos, biblioteca, guardado, PDF, búsqueda y copia de seguridad
 ├── reader/      el lector (continuo y paginado) y los libros EPUB
 ├── explore/     Explorar (manga y libros), detalle de series, novedades y descargas
@@ -193,7 +193,7 @@ Koma does not include or host any content.
 
 ## Modifying it
 
-The code map above applies: `app.rs` (navigation, library, settings), `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi and OPDS) and `ui/`.
+The code map above applies: `app.rs` (navigation, library), `settings_view.rs`, `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi and OPDS) and `ui/`.
 
 - Every interface string has both languages: `lang.pick("español", "english")`.
 - The UI thread never waits for the network or slow disk work; that runs on other threads.
