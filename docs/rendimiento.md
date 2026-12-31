@@ -38,6 +38,20 @@ a 1 minuto y no a 5.
 CPU de Koma al quedar quieta: 0,0 %. Primer cuadro: 88–129 ms. Binario:
 21,3 MiB (22 359 912 bytes).
 
-La Biblioteca quieta usa más RAM que antes (197 contra 79–137 MiB); falta ver
-por qué. El apagado de Suwayomi a los 20 minutos solo está probado con reloj
-simulado.
+El apagado de Suwayomi a los 20 minutos solo está probado con reloj simulado.
+
+### Biblioteca quieta, comparada en las mismas condiciones
+
+La fila de la Biblioteca quieta de las dos tablas no se puede comparar: repetida
+una detrás de otra, con Suwayomi activo, la versión de antes tampoco vuelve a
+dar 79–137 MiB.
+
+| Koma a los 4 min | `46f7c44` | `4fc9080` |
+| --- | --- | --- |
+| RAM | 181 MiB | 141 MiB |
+| de eso, propia (`Pss_Anon`) | 70 MiB | 44 MiB |
+| Video | 262 MiB | 36 MiB |
+
+Para comparar dos versiones hay que medirlas seguidas: la RAM de las
+bibliotecas compartidas (LLVM, controlador de video) depende de qué más esté
+abierto.
