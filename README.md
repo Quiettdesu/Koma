@@ -23,7 +23,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Modo paginado para manga: derecha a izquierda, una página, dos páginas o dos páginas con la portada sola (con `O` se alterna entre estas dos), ajuste a lo alto o a lo ancho. Los PDF abren en dos páginas con la portada sola, de izquierda a derecha.
 - Cada serie local abre sola en su modo (un manga, paginado; las tiras largas, continuo) y recuerda el que elijas.
 - Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
-- Controles ocultos mientras leés: aparecen al llevar el mouse arriba o abajo (`H` los deja fijos), con barra para saltar de página.
+- Controles ocultos mientras leés (`H` los deja fijos): al llevar el mouse arriba aparece la barra para volver y cambiar de capítulo; abajo, un panel con la tira de páginas, el número de página editable, el modo de lectura, el zoom, el resaltador, los filtros, los marcadores y el índice.
 - Recorte de bordes lisos, por serie.
 - Fondo normal, negro, gris o sepia.
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
@@ -34,7 +34,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
 - Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
 - En los EPUB el mismo botón resalta el texto que arrastrás; la marca sigue en su lugar aunque cambies la letra. Borrador y limpieza por capítulo.
-- Filtros nocturnos con intensidad de 0 a 100 %, y barras del lector translúcidas (u opacas, en Ajustes).
+- Filtros nocturnos con intensidad de 0 a 100 %, y barras del lector apenas translúcidas (u opacas, en Ajustes).
 - Biblioteca en una sola pestaña, con secciones de Libros y de Manhwa/Manga y filtro rápido. Las series que leés en Suwayomi aparecen solas, con su último capítulo y progreso.
 - Atrás y Adelante entre vistas y lecturas (`Alt + ←` / `Alt + →`, o los botones laterales del mouse).
 - Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
@@ -50,7 +50,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Descargar capítulos para leerlos sin internet.
 - Administrar extensiones. Koma puede descargar, iniciar y detener el servidor solo.
 
-**Interfaz:** español o inglés, tema claro, oscuro o del sistema, seis colores de acento.
+**Interfaz:** español o inglés, tema claro, oscuro o del sistema, ocho colores de acento. Las fuentes (Literata y Source Sans 3, licencia SIL OFL, en `assets/fonts/`) van dentro del programa.
 
 ## Frente a otros programas
 
@@ -88,7 +88,7 @@ src/
 ├── reader/      el lector (continuo y paginado) y los libros EPUB
 ├── explore/     Explorar (manga y libros), detalle de series, novedades y descargas
 ├── repos/       Suwayomi (cliente, proceso y extensiones) y catálogos OPDS
-└── ui/          colores, fuentes y piezas de interfaz
+└── ui/          colores, fuentes, menú lateral y piezas de interfaz
 ```
 
 - Los textos de la interfaz van en los dos idiomas: `lang.pick("español", "english")`.
@@ -132,7 +132,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Paged mode for manga: right to left, one page, two pages, or two pages with the cover alone (`O` switches between those two), fit height or width. PDFs open in two pages with the cover alone, left to right.
 - Each local series opens in its own mode (manga paged, long strips continuous) and remembers the one you pick.
 - Reopening in continuous mode returns to the same height inside the page.
-- Controls stay out of the way while you read: move the mouse to the top or bottom (`H` pins them), with a bar to jump between pages.
+- Controls stay out of the way while you read (`H` pins them): move the mouse to the top for the back and chapter bar, or to the bottom for a panel with the page strip, an editable page number, reading mode, zoom, highlighter, filters, bookmarks and contents.
 - Crops blank page borders, per series.
 - Default, black, gray or sepia background.
 - Night filters: dim, warm or inverted (artwork keeps its hues).
@@ -143,7 +143,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Bookmarks with notes in your library's books and comics (`D` bookmarks, `L` opens the list).
 - Highlighter for comics and PDFs: the **Highlight** button in the reader, four colors, three widths, opacity, eraser, and clear by page or chapter. A nearly horizontal stroke is straightened. Saved in your library.
 - In EPUBs the same button highlights the text you drag over; the mark stays put when you change the font. Eraser and clear by chapter.
-- Night filters with 0–100 % strength, and translucent reader bars (or opaque, from Settings).
+- Night filters with 0–100 % strength, and slightly translucent reader bars (or opaque, from Settings).
 - One Library tab with Books and Manhwa/Manga sections and a quick filter. Series you read through Suwayomi show up on their own, with the latest chapter and progress.
 - Back and Forward through views and reading (`Alt + ←` / `Alt + →`, or the mouse side buttons).
 - Keyboard shortcuts for all of the above: `?` opens the help, where you can change them (also from Settings).
@@ -159,7 +159,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Download chapters to read offline.
 - Manage extensions. Koma can download, start and stop the server for you.
 
-**Interface:** Spanish or English, light, dark or system theme, six accent colors.
+**Interface:** Spanish or English, light, dark or system theme, eight accent colors. The fonts (Literata and Source Sans 3, SIL OFL license, in `assets/fonts/`) are built into the program.
 
 ## Compared with other software
 

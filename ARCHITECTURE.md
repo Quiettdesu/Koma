@@ -22,7 +22,7 @@ funcionamiento local completo y una integración opcional con un servidor
    preferidas, búsqueda, recientes, grilla/lista persistente, overlay de
    bookmark/lectura rápida y detalle estilo Tachimanga con metadatos, géneros,
    «Seguir», grupo de traducción, marcar leídos, CTA, filtros/orden de capítulos y progreso.
-4. **Navegación y Extensiones:** la barra superior es **Biblioteca | Explorar
+4. **Navegación y Extensiones:** el menú lateral es **Biblioteca | Explorar
    | Extensiones | Ajustes**. **Extensiones** enfoca actualizaciones pendientes
    (con «Actualizar todo» y salto directo a Instaladas si no hay updates),
    instaladas con acciones rápidas y disponibles priorizadas por idioma de UI e
@@ -93,8 +93,9 @@ src/
 ├── ui/
 │   ├── theme.rs         Palette claro/oscuro, acentos, glass, sombras, radios,
 │   │                    movimiento y detección de tema del SO
+│   ├── shell.rs         menú lateral: marca, Atrás/Adelante y secciones
 │   ├── i18n.rs          Language y detección de extensiones multi-idioma
-│   ├── text.rs          fuentes de respaldo, limpieza de emojis, Markdown → egui
+│   ├── text.rs          fuentes propias y de respaldo, emojis, Markdown → egui
 │   ├── toast.rs         Toasts apilables (abajo al centro, cierre manual)
 │   ├── window.rs        botones de ventana e iconos, arrastre y bordes de tamaño
 │   └── widgets.rs       portadas 2:3 crop-to-fill, placeholder ajustado, chips,
@@ -104,7 +105,8 @@ src/
 │   │                    de portada y decodificación
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
-│   ├── options.rs       Avance automático y menú «Vista»
+│   ├── chrome.rs        barra superior, panel inferior y tira de páginas
+│   ├── options.rs       avance automático, filtros y cuándo se ven los controles
 │   ├── highlight.rs     resaltador: trazos sobre páginas y tramos de texto en EPUB
 │   ├── keys.rs          Atajos que se pueden cambiar
 │   ├── help.rs          Ayuda de atajos (`?`), donde se cambian
@@ -312,8 +314,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `theme`: `light`, `dark` o `system` (por defecto). En Windows se consulta
   `AppsUseLightTheme` en el registro; en Linux `gsettings`/`gtk-theme` y
   `settings.ini`; si no se puede detectar, se usa oscuro.
-- `accent`: `orange` (Ámbar, por defecto), `indigo`, `blue`, `teal`, `green` o
-  `pink`. Un nombre desconocido se lee como `orange`.
+- `accent`: `amber` (por defecto; también se lee `orange`, su nombre anterior),
+  `tangerine`, `sand`, `indigo`, `blue`, `teal`, `green` o `pink`. Un nombre
+  desconocido se lee como `indigo`.
 - `onboarding_done`: `false` muestra el asistente inicial de idioma, tema y acento.
 - `preferred_languages`: códigos cortos normalizados (sin duplicados ni el
   idioma de UI) usados para priorizar extensiones/fuentes disponibles.
@@ -535,10 +538,13 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   `F` alterna pantalla completa (`ViewportCommand::Fullscreen`); `Esc` sale de
   pantalla completa; sin pantalla completa, guarda y vuelve a Biblioteca (local)
   o a Explorar (remoto).
-- Controles: flotan sobre la página (`options::Controls`), así mostrarlos no
-  mueve el texto. Se ven 3 s al abrir, con el mouse cerca del borde superior o
-  inferior, con un menú abierto o fijados con `H`. Abajo hay una barra para
-  saltar de página (en EPUB no).
+- Controles (`chrome.rs`): flotan sobre la página, así mostrarlos no mueve el
+  texto. `options::Controls` decide: la barra superior aparece con el mouse
+  arriba y el panel inferior con el mouse abajo; los dos se ven 3 s al abrir,
+  con un menú abierto, con el foco del teclado o fijados con `H`. El panel tiene
+  la tira (un tramo por página, o una barra continua si no entran; en EPUB, un
+  tramo por sección) y abajo modo, zoom, resaltador, filtros, marcadores e
+  índice.
 - Posición exacta: además de la página se guarda qué milésima de ella quedó
   arriba (`chapter_permille` local, `permille` remoto). Al reabrir se vuelve a
   ese punto cuando la página terminó de cargar, salvo que ya te hayas movido.
@@ -555,8 +561,8 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   y `crops` lo recuerda aunque la página salga de la caché.
 - Atenuado y cálido son un tinte al dibujar. Invertido cambia la luminosidad de
   los píxeles en el hilo que decodifica, así que cambiarlo recarga las páginas.
-- `options.rs` tiene el avance automático y el menú «Vista», comunes a páginas y
-  EPUB. En lectura continua baja `alto / auto_seconds` por segundo; en modo
+- `options.rs` tiene el avance automático y el menú de filtros, comunes a páginas
+  y EPUB. En lectura continua baja `alto / auto_seconds` por segundo; en modo
   paginado espera `auto_seconds` y pasa. No avanza mientras falten páginas en
   pantalla y se detiene al final de la serie.
 - Atajos: `A` avance automático, `,` y `.` más lento o más rápido, `C` recorte,
@@ -566,7 +572,7 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
 
 ### Modo paginado (manga)
 
-El botón **Continuo/Paginado** de la barra cambia el modo de la serie abierta,
+El botón **Continuo/Paginado** del panel cambia el modo de la serie abierta,
 local o remota. Se muestra un pliego por pantalla, sin zoom. Sin una elección
 guardada, un manga local abre paginado, salvo que la página del medio sea más
 de dos veces más alta que ancha (tiras).
@@ -743,8 +749,8 @@ páginas de más de 256 MiB. Los timeouts son explícitos en
 
 ### Interfaz
 
-La UI se apoya en `src/ui/`: paleta claro/oscuro y tema del sistema, fuentes de
-respaldo del sistema (`DejaVuSans`, `NotoSansSymbols`, `NotoEmoji`, `seguisym`,
+La UI se apoya en `src/ui/`: paleta claro/oscuro y tema del sistema, Source Sans 3
+y Literata dentro del binario (`assets/fonts/`), fuentes de respaldo del sistema (`DejaVuSans`, `NotoSansSymbols`, `NotoEmoji`, `seguisym`,
 etc.) para evitar cuadritos, limpieza de emojis problemáticos, parser Markdown
 ligero (encabezados, negritas, listas, enlaces y `<br>`), toasts contextuales y
 widgets de portada 2:3. Los avisos de carga/acción se muestran como toast o
@@ -753,13 +759,13 @@ estado inline en su contexto, no como mensajes sueltos permanentes.
 Todos los valores visuales salen de `src/ui/theme.rs`:
 
 - **Glass:** `glass` es el tinte translúcido y `glass_edge` su borde superior.
-  egui/glow no desenfoca lo que hay detrás. La barra de navegación usa
-  `bar_bg()` (opaco); las del lector, `reader_bar(solid)`, que deja ver la página
+  egui/glow no desenfoca lo que hay detrás. Las barras del lector usan
+  `reader_bar(solid)`, que deja ver apenas la página
   con contraste verificado sobre blanco y negro y se puede volver opaca desde
   Ajustes (`reader_view.solid_bars`). Lo que flota sobre portadas o
   texto usa `glass_solid`, 92 % opaco.
 - **Acentos:** `Palette::with_accent` cambia solo el color de acento. Un test
-  exige contraste WCAG AA para los seis en claro y oscuro.
+  exige contraste WCAG AA para los ocho en claro y oscuro.
 - **Sombras y radios:** `shadows(lift)` da dos capas; los radios son constantes
   `RADIUS_*`.
 - **Movimiento:** `MOTION` (160 ms) para pestañas, hover, portadas y avisos. Los
@@ -773,8 +779,8 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   tarjeta o fila abre el detalle. Las series remotas usan el detalle de Explorar
   (con «Volver a Biblioteca»); los ítems locales, uno propio con portada,
   progreso y los demás de su carpeta.
-- **Biblioteca:** una barra con las pestañas, el filtro de formato, la
-  búsqueda, el orden y «Elegir carpeta» (dos filas si la ventana es angosta).
+- **Biblioteca:** título y búsqueda arriba; debajo las pestañas, «Elegir
+  carpeta», el filtro de formato y el orden.
   Las acciones de cada tarjeta aparecen sobre la portada al pasar el mouse o
   con el foco del teclado, y con clic derecho. Pestañas **Biblioteca**
   (grilla virtualizada de portadas 2:3 locales), **Siguiendo** (series
@@ -804,7 +810,7 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   acotadas (portada 48×72, información truncada y acciones apiladas dentro de
   una fila de 88 px) para evitar filas gigantes. El overlay de la grilla se
   pinta e interactúa con `Painter` + `Ui::interact` sin `Ui::put` ni
-  asignaciones de layout, de modo que pulsar «Seguir» no cambia el tamaño de
+  asignaciones de layout, de modo que seguir una serie desde «Opciones» no cambia el tamaño de
   la tarjeta ni provoca saltos. El detalle
   va en dos columnas (portada y acciones a la izquierda) y muestra título, autor/artista, estado, fuente, 18+,
   descripción Markdown limpia, chips de géneros, «Seguir», selector de grupo (si hay más de uno), CTA principal, cantidad y último capítulo, y
@@ -920,5 +926,5 @@ inicio/parada manual del servidor.
   pestaña, detalle y lectura) y `core/history.rs` lo apila. Cambiar de capítulo
   dentro de una lectura no suma una entrada.
 - **Ventana:** se abre sin decoración; `ui/window.rs` pone los botones, el
-  arrastre desde la barra y el cambio de tamaño por los bordes. Minimizar
+  arrastre desde la franja superior y el cambio de tamaño por los bordes. Minimizar
   depende del compositor.

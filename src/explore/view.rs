@@ -8,15 +8,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{
-    self, Align, Color32, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui,
-};
+use eframe::egui::{self, Align, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui};
 
 use super::books::BooksView;
 use super::chapters::{chapter_key, chapter_keys, groups, ordered_chapters, version_ids};
 use super::downloads::{ChapterDownload, Downloads};
 use crate::core::models::{LibraryData, RemoteBookmark, RemoteProgress};
-use crate::core::settings::{AppSettings, Language};
+use crate::core::settings::{AppSettings, Language, language_label};
 use crate::core::workers::BgPool;
 pub use crate::reader::view::{RemoteChapterInfo, RemoteChapterOpen};
 use crate::repos::anilist::AniList;
@@ -28,20 +26,23 @@ use crate::repos::suwayomi::{
 };
 use crate::ui::Palette;
 use crate::ui::i18n::is_multi_language;
-use crate::ui::text::{bold_font, markdown_ui, plain_text};
-use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_CONTROL, RADIUS_COVER, lerp_color};
+use crate::ui::text::{bold_font, markdown_ui, plain_text, serif_font, title_font};
+use crate::ui::theme::{
+    CONTROL_HEIGHT, MOTION, RADIUS_CARD, RADIUS_CONTROL, RADIUS_COVER, lerp_color,
+};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    chip, chip_accent, chip_colored, compact_button, cover_size, paint_shadow, primary_button,
-    primary_button_sized, progress_bar, remote_cover, secondary_button, segmented_tab,
-    segmented_track, text_input,
+    CARD_FIXED_EXTRA, chip, chip_colored, compact_button, cover_card, cover_size, initials,
+    page_title, paint_shadow, primary_button, primary_button_sized, quiet_button, remote_cover,
+    secondary_button, section_title, segmented, text_input,
 };
+use crate::ui::window::{Icon, icon_button, paint_icon};
 
 const MAX_ACTIVE_SOURCES: usize = 6;
 /// Espera máxima a las fuentes lentas antes de mostrar lo que ya llegó.
 const PARTIAL_AFTER: Duration = Duration::from_secs(2);
 const GRID_TARGET_WIDTH: f32 = 156.0;
-pub(super) const GRID_GAP: f32 = 14.0;
+pub(super) const GRID_GAP: f32 = 22.0;
 /// Altura de la tarjeta de fila (portada 48×72 + margen 8 arriba/abajo). El
 /// `ScrollArea::show_rows` suma automáticamente el espaciado vertical (6 px).
 const LIST_ROW_HEIGHT: f32 = 90.0;
@@ -49,7 +50,7 @@ const LOAD_MORE_FOOTER: f32 = 58.0;
 #[cfg(test)]
 const LIST_ROW_GAP: f32 = 6.0;
 const LIST_COVER_SIZE: egui::Vec2 = egui::vec2(48.0, 72.0);
-const CHAPTER_ROW_HEIGHT: f32 = 64.0;
+const CHAPTER_ROW_HEIGHT: f32 = 56.0;
 
 /// Resultado de dibujar Explorar en un frame.
 #[derive(Default)]
@@ -156,6 +157,7 @@ pub struct ExploreView {
     detail_epoch: u64,
     chapter_search: String,
     chapter_unread_only: bool,
+    synopsis_open: bool,
     chapter_descending: bool,
 
     chapter_loading: Option<i64>,
@@ -212,6 +214,7 @@ impl ExploreView {
             detail_epoch: 0,
             chapter_search: String::new(),
             chapter_unread_only: false,
+            synopsis_open: false,
             chapter_descending: true,
             chapter_loading: None,
             chapter_error: None,
@@ -346,50 +349,46 @@ impl ExploreView {
             settings.explore_books = false;
         }
         let mut layout_changed = false;
-        ui.horizontal(|ui| {
-            ui.heading(lang.pick("Explorar", "Explore"));
-            ui.add_space(8.0);
-            let books_label = lang.pick("Libros", "Books");
-            segmented_track(ui, &["Manga", books_label], palette, |ui| {
-                for (label, books) in [("Manga", false), (books_label, true)] {
-                    if segmented_tab(ui, label, settings.explore_books == books, palette).clicked()
-                        && settings.explore_books != books
-                    {
-                        settings.explore_books = books;
-                        self.cancel_resume();
-                        // Un capítulo pedido recién no debe abrirse sobre los libros.
-                        self.chapter_epoch = self.chapter_epoch.wrapping_add(1);
-                        self.quick_loading = None;
-                        self.chapter_loading = None;
-                        layout_changed = true;
+        let header =
+            self.detail.is_none() || settings.explore_books || !suwayomi.status.is_connected();
+        if header {
+            ui.horizontal(|ui| {
+                page_title(ui, lang.pick("Explorar", "Explore"), palette);
+                ui.add_space(16.0);
+                let mut books = settings.explore_books;
+                let options = [(false, "Manga"), (true, lang.pick("Libros", "Books"))];
+                if segmented(ui, options, &mut books, palette) {
+                    settings.explore_books = books;
+                    self.cancel_resume();
+                    // Un capítulo pedido recién no debe abrirse sobre los libros.
+                    self.chapter_epoch = self.chapter_epoch.wrapping_add(1);
+                    self.quick_loading = None;
+                    self.chapter_loading = None;
+                    layout_changed = true;
+                }
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if self.detail.is_none() && !settings.explore_books {
+                        let options = [
+                            (false, lang.pick("Lista", "List")),
+                            (true, lang.pick("Grilla", "Grid")),
+                        ];
+                        // De derecha a izquierda se agrega al revés.
+                        ui.scope(|ui| {
+                            layout_changed |= segmented(
+                                ui,
+                                [options[1], options[0]],
+                                &mut settings.explore_grid,
+                                palette,
+                            );
+                        });
                     }
-                }
+                });
             });
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.detail.is_none() && !settings.explore_books {
-                    let grid_label = lang.pick("Grilla", "Grid");
-                    let list_label = lang.pick("Lista", "List");
-                    segmented_track(ui, &[grid_label, list_label], palette, |ui| {
-                        if segmented_tab(ui, grid_label, settings.explore_grid, palette).clicked()
-                            && !settings.explore_grid
-                        {
-                            settings.explore_grid = true;
-                            layout_changed = true;
-                        }
-                        if segmented_tab(ui, list_label, !settings.explore_grid, palette).clicked()
-                            && settings.explore_grid
-                        {
-                            settings.explore_grid = false;
-                            layout_changed = true;
-                        }
-                    });
-                }
-            });
-        });
+            ui.add_space(16.0);
+        }
         if layout_changed {
             covers.cancel_pending();
         }
-        ui.add_space(10.0);
 
         if settings.explore_books {
             let shown = self.books.show(
@@ -526,6 +525,7 @@ impl ExploreView {
             palette,
             lang,
             toasts,
+            go_extensions,
         );
         if self.results_epoch != epoch_before_toolbar {
             // Cambió la búsqueda, la fuente o el filtro: descartar portadas de
@@ -928,6 +928,7 @@ impl ExploreView {
         palette: &Palette,
         lang: Language,
         toasts: &mut Toasts,
+        go_extensions: &mut bool,
     ) {
         let mut new_selection: Option<Option<i64>> = None;
         let mut start_kind: Option<SourceMangaKind> = None;
@@ -951,126 +952,144 @@ impl ExploreView {
         };
 
         ui.horizontal(|ui| {
-            let label = format!("{}: {selected_text}", lang.pick("Fuente", "Source"));
-            let button = secondary_button(&label, palette).min_size(egui::vec2(220.0, 32.0));
-            // Los clics adentro no lo cierran: se busca, se tilda 18+ y recién se elige.
+            let (dot, _) = ui.allocate_exact_size(egui::vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, palette.ok);
+            let label = format!("{}: {selected_text}  ⏷", lang.pick("Fuente", "Source"));
+            let button = secondary_button(&label, palette);
+            // Los clics adentro no lo cierran: primero se busca y recién se elige.
             egui::containers::menu::MenuButton::from_button(button)
                 .config(
                     egui::containers::menu::MenuConfig::new()
                         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
                 )
                 .ui(ui, |ui| {
-                    ui.set_width(300.0);
+                    ui.set_width(320.0);
                     let hint = lang.pick("Buscar fuente…", "Find a source…");
                     ui.add(text_input(&mut self.source_filter, hint).desired_width(f32::INFINITY));
                     let filter = self.source_filter.trim().to_lowercase();
                     ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         ui.set_width(ui.available_width());
+                        ui.spacing_mut().item_spacing.y = 2.0;
                         let all = lang.pick("Todas las preferidas", "All preferred");
+                        let count = active_source_ids(sources).len().to_string();
+                        let chosen = self.selected_source.is_none();
                         if filter.is_empty()
-                            && ui
-                                .selectable_label(self.selected_source.is_none(), all)
-                                .clicked()
+                            && source_row(ui, &count, all, "", false, chosen, palette).clicked()
                         {
                             new_selection = Some(None);
                             ui.close();
                         }
                         for source in sources {
-                            let mut label = source_label(source);
-                            if source.is_adult() {
-                                label.push_str(" · 18+");
-                            }
-                            if !label.to_lowercase().contains(&filter) {
+                            let name = if source.name.trim().is_empty() {
+                                source_label(source)
+                            } else {
+                                source.name.trim().to_owned()
+                            };
+                            if !source_label(source).to_lowercase().contains(&filter) {
                                 continue;
                             }
                             let selected = self.selected_source == Some(source.id);
-                            if ui.selectable_label(selected, label).clicked() {
+                            let code = source.lang.to_uppercase();
+                            let adult = source.is_adult();
+                            let tile = initials(&name);
+                            if source_row(ui, &tile, &name, &code, adult, selected, palette)
+                                .clicked()
+                            {
                                 new_selection = Some(Some(source.id));
                                 ui.close();
                             }
                         }
                     });
                     ui.separator();
-                    let adult = lang.pick(
-                        "Incluir contenido adulto (18+)",
-                        "Include adult content (18+)",
-                    );
-                    if ui.checkbox(&mut settings.show_adult, adult).changed() {
-                        self.last_auto_key = None;
-                    }
-                    let hidden = suwayomi.sources.len().saturating_sub(sources.len());
-                    if hidden > 0 && !settings.show_adult {
-                        let text = if lang == Language::Es {
-                            format!("{hidden} fuente(s) oculta(s) por contenido adulto o mixto")
-                        } else {
-                            format!("{hidden} source(s) hidden for adult or mixed content")
-                        };
-                        ui.label(RichText::new(text).small().color(palette.muted));
-                    }
-                    ui.separator();
-                    if ui
-                        .add_enabled(
-                            !suwayomi.sources_loading,
-                            secondary_button(
-                                lang.pick("Recargar fuentes", "Reload sources"),
-                                palette,
-                            ),
-                        )
-                        .clicked()
-                    {
-                        refresh_sources = true;
-                    }
+                    ui.horizontal(|ui| {
+                        let manage = lang.pick("Administrar extensiones", "Manage extensions");
+                        if ui.add(quiet_button(manage, palette)).clicked() {
+                            *go_extensions = true;
+                            ui.close();
+                        }
+                        let reload = quiet_button(lang.pick("Recargar", "Reload"), palette);
+                        if ui.add_enabled(!suwayomi.sources_loading, reload).clicked() {
+                            refresh_sources = true;
+                        }
+                    });
                 });
             if suwayomi.sources_loading {
                 ui.spinner();
             }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let can_search = !self.query.trim().is_empty();
+                let search_clicked = ui
+                    .add_enabled_ui(can_search, |ui| {
+                        primary_button(ui, lang.pick("Buscar", "Search"), palette)
+                    })
+                    .inner
+                    .clicked();
+                let hint = lang.pick("Buscar serie…", "Search series…");
+                let width = (ui.available_width() - 20.0).clamp(140.0, 300.0);
+                let input = ui.add(text_input(&mut self.query, hint).desired_width(width));
+                let enter =
+                    input.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
+                if search_clicked || (enter && can_search) {
+                    start_kind = Some(SourceMangaKind::Search);
+                }
+            });
+        });
+
+        ui.add_space(12.0);
+
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 8.0);
+            let mut kind = self.results_kind;
+            let popular = (SourceMangaKind::Popular, lang.pick("Populares", "Popular"));
+            let latest = (SourceMangaKind::Latest, lang.pick("Recientes", "Latest"));
+            let changed = if supports_latest {
+                segmented(ui, [popular, latest], &mut kind, palette)
+            } else {
+                segmented(ui, [popular], &mut kind, palette)
+            };
+            if changed {
+                start_kind = Some(kind);
+            }
+            let mut hide_adult = !settings.show_adult;
+            let adult = lang.pick("Ocultar contenido 18+", "Hide 18+ content");
+            if ui.checkbox(&mut hide_adult, adult).changed() {
+                settings.show_adult = !hide_adult;
+                self.last_auto_key = None;
+            }
+            let reload = secondary_button(lang.pick("Actualizar", "Refresh"), palette);
+            if ui.add_enabled(!self.results_loading, reload).clicked() {
+                start_kind = Some(self.results_kind);
+                // Una búsqueda borrada se actualiza como los populares.
+                if self.results_kind == SourceMangaKind::Search && self.query.trim().is_empty() {
+                    start_kind = Some(SourceMangaKind::Popular);
+                }
+            }
+            let hidden = suwayomi.sources.len().saturating_sub(sources.len());
             let active = active_source_ids(sources).len();
-            if self.selected_source.is_none()
+            let note = if hidden > 0 && !settings.show_adult {
+                Some(match (lang, hidden) {
+                    (Language::Es, 1) => "1 fuente oculta".to_owned(),
+                    (Language::Es, n) => format!("{n} fuentes ocultas"),
+                    (_, 1) => "1 source hidden".to_owned(),
+                    (_, n) => format!("{n} sources hidden"),
+                })
+            } else if self.selected_source.is_none()
                 && active == MAX_ACTIVE_SOURCES
                 && sources.len() > active
             {
-                let text = if lang == Language::Es {
+                Some(if lang == Language::Es {
                     format!("Se consultan {active} de {} fuentes", sources.len())
                 } else {
                     format!("Querying {active} of {} sources", sources.len())
-                };
-                ui.label(RichText::new(text).small().color(palette.muted));
+                })
+            } else {
+                None
+            };
+            if let Some(note) = note {
+                ui.label(RichText::new(note).size(13.0).color(palette.muted));
             }
             if let Some(error) = &suwayomi.sources_error {
-                ui.label(RichText::new(error).small().color(palette.error));
-            }
-        });
-
-        ui.add_space(8.0);
-
-        ui.horizontal(|ui| {
-            let buttons_width = if supports_latest { 258.0 } else { 170.0 };
-            let input_width = (ui.available_width() - buttons_width).max(140.0);
-            let hint = lang.pick("Buscar serie…", "Search series…");
-            let input = ui.add(text_input(&mut self.query, hint).desired_width(input_width - 20.0));
-            let enter = input.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
-            let can_search = !self.query.trim().is_empty();
-            let search_clicked = ui
-                .add_enabled_ui(can_search, |ui| {
-                    primary_button(ui, lang.pick("Buscar", "Search"), palette)
-                })
-                .inner
-                .clicked();
-            if search_clicked || (enter && can_search) {
-                start_kind = Some(SourceMangaKind::Search);
-            }
-            if ui
-                .add(secondary_button(lang.pick("Populares", "Popular"), palette))
-                .clicked()
-            {
-                start_kind = Some(SourceMangaKind::Popular);
-            }
-            if supports_latest
-                && ui
-                    .add(secondary_button(lang.pick("Recientes", "Latest"), palette))
-                    .clicked()
-            {
-                start_kind = Some(SourceMangaKind::Latest);
+                ui.label(RichText::new(error).size(13.0).color(palette.error));
             }
         });
 
@@ -1430,6 +1449,7 @@ impl ExploreView {
 
     fn open_detail(&mut self, ctx: &Context, server_url: &str, summary: MangaSummary) {
         self.detail_from_library = false;
+        self.synopsis_open = false;
         let client = match SuwayomiClient::for_api(server_url) {
             Ok(client) => client,
             Err(error) => {
@@ -1728,14 +1748,14 @@ impl ExploreView {
         let mut read_chapter: Option<Chapter> = None;
 
         let back_label = if self.detail_from_library {
-            lang.pick("Volver a Biblioteca", "Back to Library")
+            lang.pick("‹ Biblioteca", "‹ Library")
         } else {
-            lang.pick("Volver a resultados", "Back to results")
+            lang.pick("‹ Resultados", "‹ Results")
         };
-        if ui.add(secondary_button(back_label, palette)).clicked() {
+        if ui.add(quiet_button(back_label, palette)).clicked() {
             go_back = true;
         }
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         if let Some(detail) = self.detail.as_ref() {
             let summary = detail.summary.clone();
@@ -1752,7 +1772,10 @@ impl ExploreView {
                 .source_id
                 .and_then(|source_id| sources.iter().find(|source| source.id == source_id));
             let source_name = source
-                .map(source_label)
+                .map(|source| match source.name.trim() {
+                    "" => source_label(source),
+                    name => name.to_owned(),
+                })
                 .unwrap_or_else(|| lang.pick("Fuente desconocida", "Unknown source").to_owned());
             let is_adult = source.is_some_and(Source::is_adult)
                 || source
@@ -1771,7 +1794,6 @@ impl ExploreView {
                 outcome.library_changed |= library.mark_seen(server_url, summary.id, &keys);
             }
             let total_chapters = ordered.len();
-            let last_chapter_name = ordered.last().map(chapter_display_name);
             let progress_index = progress.as_ref().and_then(|progress| {
                 ordered
                     .iter()
@@ -1795,23 +1817,38 @@ impl ExploreView {
                         .cloned()
                 })
                 .or_else(|| ordered.first().cloned());
-            let cta_label = if progress.is_some() && progress_chapter_available(&ordered, &progress)
-            {
-                lang.pick("Continuar leyendo", "Continue reading")
-            } else {
-                lang.pick("Comenzar a leer", "Start reading")
+            let resuming = progress.is_some() && progress_chapter_available(&ordered, &progress);
+            let cta_label = match cta_chapter.as_ref().and_then(|c| c.chapter_number) {
+                Some(number) if resuming => format!(
+                    "{} {}",
+                    lang.pick("Continuar: capítulo", "Continue: chapter"),
+                    format_number(number)
+                ),
+                _ if resuming => lang
+                    .pick("Continuar leyendo", "Continue reading")
+                    .to_owned(),
+                _ => lang.pick("Comenzar a leer", "Start reading").to_owned(),
             };
+            let next = cta_chapter.as_ref().map(|chapter| chapter.id);
+            let unread = ordered
+                .iter()
+                .filter(|chapter| !read.contains(&chapter_key(chapter)))
+                .count();
+            let downloaded = ordered
+                .iter()
+                .filter(|chapter| downloads.state(chapter) == ChapterDownload::Done)
+                .count();
 
             // Portada y acciones fijas a la izquierda; a la derecha, los datos y
             // debajo los capítulos, que son lo único que se desplaza.
             let side_width = if ui.available_width() >= 760.0 {
                 220.0
             } else {
-                150.0
+                180.0
             };
             let height = ui.available_height();
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 24.0;
+                ui.spacing_mut().item_spacing.x = 28.0;
                 ui.allocate_ui_with_layout(
                     egui::vec2(side_width, height),
                     Layout::top_down(Align::LEFT),
@@ -1831,28 +1868,17 @@ impl ExploreView {
                             &summary.title,
                             Sense::hover(),
                         );
-                        let full = egui::vec2(side_width, 32.0);
                         if let Some(chapter) = &cta_chapter {
                             let enabled = !loading && !ordered.is_empty();
                             if ui
                                 .add_enabled_ui(enabled, |ui| {
-                                    primary_button_sized(ui, cta_label, Some(side_width), palette)
+                                    primary_button_sized(ui, &cta_label, Some(side_width), palette)
                                 })
                                 .inner
                                 .clicked()
                             {
                                 read_chapter = Some(chapter.clone());
                             }
-                        }
-                        let bookmark_label = if bookmarked {
-                            lang.pick("Siguiendo", "Following")
-                        } else {
-                            lang.pick("Seguir", "Follow")
-                        };
-                        let follow =
-                            secondary_button(bookmark_label, palette).selected(bookmarked);
-                        if ui.add_sized(full, follow).clicked() {
-                            bookmark_clicked = true;
                         }
                         let pending: Vec<i64> = ordered
                             .iter()
@@ -1862,83 +1888,132 @@ impl ExploreView {
                             })
                             .map(|chapter| chapter.id)
                             .collect();
-                        if !pending.is_empty() {
-                            let label = format!(
-                                "{} ({})",
-                                lang.pick("Descargar no leídos", "Download unread"),
-                                pending.len()
-                            );
-                            let button = secondary_button(&label, palette);
-                            if ui.add_sized(full, button).clicked() {
-                                download = Some(DownloadAction::Enqueue(pending));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let width = if pending.is_empty() {
+                                side_width
+                            } else {
+                                (side_width - 8.0) / 2.0
+                            };
+                            let size = egui::vec2(width, CONTROL_HEIGHT);
+                            let label = if bookmarked {
+                                lang.pick("Siguiendo", "Following")
+                            } else {
+                                lang.pick("Seguir", "Follow")
+                            };
+                            let follow = secondary_button(label, palette).selected(bookmarked);
+                            if ui.add_sized(size, follow).clicked() {
+                                bookmark_clicked = true;
                             }
-                        }
+                            if !pending.is_empty() {
+                                let label = lang.pick("Descargar", "Download");
+                                let hint = if lang == Language::Es {
+                                    format!("Descargar los {} capítulos sin leer", pending.len())
+                                } else {
+                                    format!("Download the {} unread chapters", pending.len())
+                                };
+                                let button = secondary_button(label, palette);
+                                if ui.add_sized(size, button).on_hover_text(hint).clicked() {
+                                    download = Some(DownloadAction::Enqueue(pending));
+                                }
+                            }
+                        });
                         anilist.show_link(ui, server_url, summary.id, &summary.title, palette, lang);
                     },
                 );
 
                 ui.vertical(|ui| {
                     ui.set_width(ui.available_width().max(200.0));
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.spacing_mut().item_spacing.y = 8.0;
                     ui.add(
                         egui::Label::new(
-                            RichText::new(&summary.title).heading().color(palette.text),
+                            RichText::new(&summary.title)
+                                .font(title_font(32.0))
+                                .color(palette.text),
                         )
                         .wrap(),
                     );
-                    let mut creators = Vec::new();
-                    if let Some(author) = clean_optional(&summary.author) {
-                        creators.push(format!("{}: {author}", lang.pick("Autor", "Author")));
-                    }
-                    if let Some(artist) = clean_optional(&summary.artist)
-                        && clean_optional(&summary.author).as_deref() != Some(artist.as_str())
-                    {
-                        creators.push(format!("{}: {artist}", lang.pick("Artista", "Artist")));
+                    let mut creators: Vec<String> = [&summary.author, &summary.artist]
+                        .into_iter()
+                        .filter_map(clean_optional)
+                        .collect();
+                    creators.dedup();
+                    let mut about = if lang == Language::Es {
+                        format!("En {source_name}")
+                    } else {
+                        format!("On {source_name}")
+                    };
+                    if let Some(source) = source {
+                        let chapters_in = lang.pick("capítulos en", "chapters in");
+                        let mut name = language_label(&source.lang, lang);
+                        if lang == Language::Es {
+                            name = name.to_lowercase();
+                        }
+                        about.push_str(&format!(", {chapters_in} {name}"));
                     }
                     if !creators.is_empty() {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = 16.0;
-                            for creator in &creators {
-                                ui.label(RichText::new(creator).size(12.5).color(palette.muted));
-                            }
-                        });
+                        about = format!("{}. {about}", creators.join(", "));
                     }
+                    ui.add(
+                        egui::Label::new(RichText::new(about).size(13.0).color(palette.muted))
+                            .wrap(),
+                    );
 
+                    ui.add_space(4.0);
                     ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                        chip(ui, &status_label(&summary.status, lang), palette);
-                        chip(ui, &source_name, palette);
-                        if is_adult {
-                            chip_colored(
-                                ui,
-                                "18+",
-                                lerp_color(palette.card_bg, palette.warn, 0.22),
-                                palette.warn,
-                                palette,
-                            );
-                        }
-                        if progress.is_some() {
-                            chip_accent(ui, lang.pick("Leyendo", "Reading"), palette);
+                        ui.spacing_mut().item_spacing = egui::vec2(24.0, 8.0);
+                        let counts = [
+                            (lang.pick("Capítulos", "Chapters"), total_chapters),
+                            (lang.pick("Sin leer", "Unread"), unread),
+                            (lang.pick("Descargados", "Downloaded"), downloaded),
+                        ];
+                        stat(ui, lang.pick("Estado", "Status"), &status_label(&summary.status, lang), palette);
+                        for (label, value) in counts {
+                            let value = if loading { "…".to_owned() } else { value.to_string() };
+                            stat(ui, label, &value, palette);
                         }
                     });
 
                     if let Some(description) = summary.description.as_deref() {
-                        ui.add_space(2.0);
+                        ui.add_space(4.0);
                         // 65 caracteres por línea, para que se pueda leer de corrido.
                         let measure = ui.available_width().min(520.0);
-                        ScrollArea::vertical()
-                            .id_salt("koma_explore_description")
-                            .max_height(110.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                ui.set_max_width(measure);
-                                markdown_ui(ui, description, palette);
-                            });
+                        if self.synopsis_open {
+                            ScrollArea::vertical()
+                                .id_salt("koma_explore_description")
+                                .max_height(150.0)
+                                .auto_shrink([false, true])
+                                .show(ui, |ui| {
+                                    ui.set_max_width(measure);
+                                    markdown_ui(ui, description, palette);
+                                });
+                        } else {
+                            let mut job = egui::text::LayoutJob::simple(
+                                plain_text(description, 600),
+                                serif_font(15.0),
+                                palette.text_soft,
+                                measure,
+                            );
+                            job.wrap.max_rows = 3;
+                            ui.label(job);
+                        }
+                        let more = if self.synopsis_open {
+                            lang.pick("Leer menos", "Show less")
+                        } else {
+                            lang.pick("Leer más", "Read more")
+                        };
+                        if ui.add(quiet_button(more, palette)).clicked() {
+                            self.synopsis_open = !self.synopsis_open;
+                        }
                     }
 
-                    if !summary.genre.is_empty() {
+                    if is_adult || !summary.genre.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                            if is_adult {
+                                let fill = lerp_color(palette.card_bg, palette.warn, 0.22);
+                                chip_colored(ui, "18+", fill, palette.warn, palette);
+                            }
                             for genre in &summary.genre {
                                 let clean = plain_text(genre, 28);
                                 if !clean.is_empty() {
@@ -1947,93 +2022,88 @@ impl ExploreView {
                             }
                         });
                     }
+                    ui.add_space(8.0);
 
-                    let mut info = if lang == Language::Es {
-                        format!("{total_chapters} capítulos")
-                    } else {
-                        format!("{total_chapters} chapters")
-                    };
-                    if let Some(last) = &last_chapter_name {
-                        info.push_str(&format!(" · {}: {last}", lang.pick("Último", "Latest")));
-                    }
-                    ui.label(RichText::new(info).size(11.5).color(palette.muted));
-                    ui.separator();
-                    ui.add_space(2.0);
-            if loading {
-                skeleton_chapters(ui, palette, lang);
-            } else if let Some(error) = error {
-                ui.label(RichText::new(error).color(palette.error));
-                if ui
-                    .add(secondary_button(lang.pick("Reintentar", "Retry"), palette))
-                    .clicked()
-                {
-                    retry_detail = true;
-                }
-            } else if chapters_snapshot.is_empty() {
-                ui.label(
-                    RichText::new(lang.pick(
-                        "Esta serie no tiene capítulos listados.",
-                        "This series has no listed chapters.",
-                    ))
-                    .color(palette.muted),
-                );
-            } else {
-                if let Some(reason) = &stale {
-                    let text = lang.pick(
-                        "La fuente no responde: se muestra lo que Suwayomi tiene guardado. Solo los capítulos descargados se pueden leer sin internet.",
-                        "The source is not answering: showing what Suwayomi has saved. Only downloaded chapters can be read without internet.",
-                    );
-                    ui.label(RichText::new(text).color(palette.warn))
-                        .on_hover_text(reason);
-                    ui.add_space(6.0);
-                }
-                // Con un solo grupo no hay nada que elegir.
-                if group_names.len() > 1 {
-                    let name_of = |name: &str| {
-                        if name.is_empty() {
-                            lang.pick("Sin grupo", "No group").to_owned()
-                        } else {
-                            plain_text(name, 60)
+                    if loading {
+                        skeleton_chapters(ui, palette, lang);
+                    } else if let Some(error) = error {
+                        ui.label(RichText::new(error).color(palette.error));
+                        if ui
+                            .add(secondary_button(lang.pick("Reintentar", "Retry"), palette))
+                            .clicked()
+                        {
+                            retry_detail = true;
                         }
-                    };
-                    let automatic = lang.pick("Automático", "Automatic");
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(lang.pick("Grupo", "Group")).color(palette.muted));
-                        egui::ComboBox::from_id_salt("koma_chapter_group")
-                            .selected_text(
-                                group
-                                    .as_deref()
-                                    .map_or_else(|| automatic.to_owned(), name_of),
-                            )
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(group.is_none(), automatic).clicked() {
-                                    group_choice = Some(None);
+                    } else if chapters_snapshot.is_empty() {
+                        ui.label(
+                            RichText::new(lang.pick(
+                                "Esta serie no tiene capítulos listados.",
+                                "This series has no listed chapters.",
+                            ))
+                            .color(palette.muted),
+                        );
+                    } else {
+                        if let Some(reason) = &stale {
+                            let text = lang.pick(
+                                "La fuente no responde: se muestra lo que Suwayomi tiene guardado. Solo los capítulos descargados se pueden leer sin internet.",
+                                "The source is not answering: showing what Suwayomi has saved. Only downloaded chapters can be read without internet.",
+                            );
+                            ui.label(RichText::new(text).color(palette.warn))
+                                .on_hover_text(reason);
+                        }
+                        // Con un solo grupo no hay nada que elegir.
+                        if group_names.len() > 1 {
+                            let name_of = |name: &str| {
+                                if name.is_empty() {
+                                    lang.pick("Sin grupo", "No group").to_owned()
+                                } else {
+                                    plain_text(name, 60)
                                 }
-                                for name in &group_names {
-                                    let selected = group.as_deref() == Some(name.as_str());
-                                    if ui.selectable_label(selected, name_of(name)).clicked() {
-                                        group_choice = Some(Some(name.clone()));
-                                    }
-                                }
+                            };
+                            let automatic = lang.pick("Automático", "Automatic");
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(lang.pick("Grupo", "Group")).color(palette.muted),
+                                );
+                                egui::ComboBox::from_id_salt("koma_chapter_group")
+                                    .selected_text(
+                                        group
+                                            .as_deref()
+                                            .map_or_else(|| automatic.to_owned(), name_of),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_label(group.is_none(), automatic)
+                                            .clicked()
+                                        {
+                                            group_choice = Some(None);
+                                        }
+                                        for name in &group_names {
+                                            let selected = group.as_deref() == Some(name.as_str());
+                                            if ui.selectable_label(selected, name_of(name)).clicked()
+                                            {
+                                                group_choice = Some(Some(name.clone()));
+                                            }
+                                        }
+                                    });
                             });
-                    });
-                    ui.add_space(6.0);
-                }
-                self.show_chapter_list(
-                    ui,
-                    server_url,
-                    &ordered_chapters(&chapters_snapshot, group.as_deref(), None),
-                    &chapters_snapshot,
-                    &read,
-                    library,
-                    palette,
-                    lang,
-                    &mut read_chapter,
-                    &mut mark,
-                    downloads,
-                    &mut download,
-                );
-            }
+                        }
+                        self.show_chapter_list(
+                            ui,
+                            server_url,
+                            &ordered_chapters(&chapters_snapshot, group.as_deref(), None),
+                            &chapters_snapshot,
+                            &read,
+                            next,
+                            library,
+                            palette,
+                            lang,
+                            &mut read_chapter,
+                            &mut mark,
+                            downloads,
+                            &mut download,
+                        );
+                    }
                 });
             });
             // También cuenta lo marcado a mano y lo leído antes de vincular.
@@ -2113,6 +2183,7 @@ impl ExploreView {
         versions: &[Chapter],
         chapters: &[Chapter],
         read: &HashSet<String>,
+        next: Option<i64>,
         library: &LibraryData,
         palette: &Palette,
         lang: Language,
@@ -2143,18 +2214,15 @@ impl ExploreView {
             .collect();
 
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-            ui.label(
-                RichText::new(if lang == Language::Es {
-                    format!("Capítulos ({} de {})", filtered.len(), versions.len())
-                } else {
-                    format!("Chapters ({} of {})", filtered.len(), versions.len())
-                })
-                .font(bold_font(13.5))
-                .color(palette.text),
-            );
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 8.0);
+            section_title(ui, lang.pick("Capítulos", "Chapters"), palette);
+            if filtered.len() != versions.len() {
+                let of = lang.pick("de", "of");
+                let count = format!("{} {of} {}", filtered.len(), versions.len());
+                ui.label(RichText::new(count).color(palette.muted));
+            }
             let hint = lang.pick("Buscar capítulo…", "Search chapter…");
-            ui.add(text_input(&mut self.chapter_search, hint).desired_width(180.0));
+            ui.add(text_input(&mut self.chapter_search, hint).desired_width(160.0));
             ui.checkbox(
                 &mut self.chapter_unread_only,
                 lang.pick("Solo no leídos", "Unread only"),
@@ -2174,7 +2242,6 @@ impl ExploreView {
         }
 
         if filtered.is_empty() {
-            ui.add_space(6.0);
             ui.label(
                 RichText::new(lang.pick(
                     "Ningún capítulo coincide con el filtro.",
@@ -2187,241 +2254,246 @@ impl ExploreView {
 
         let chapter_loading = self.chapter_loading;
         let mut open_chapter: Option<Chapter> = None;
-        ScrollArea::vertical()
-            .id_salt("koma_explore_chapters")
-            .auto_shrink([false, false])
-            .show_rows(ui, CHAPTER_ROW_HEIGHT, filtered.len(), |ui, range| {
-                for index in range {
-                    let chapter = filtered[index];
-                    let progress: Option<&RemoteProgress> =
-                        library.remote_progress(server_url, chapter.id);
-                    let completed = read.contains(&chapter_key(chapter));
-                    let in_progress = progress.is_some() && !completed;
-                    let row_width = ui.available_width();
-                    let row_rect = egui::Rect::from_min_size(
-                        ui.cursor().min,
-                        egui::vec2(row_width, CHAPTER_ROW_HEIGHT),
-                    );
-                    let row_response = ui.interact(
-                        row_rect,
-                        ui.make_persistent_id(("chapter", chapter.id)),
-                        Sense::click(),
-                    );
-                    let hover_t = ui.ctx().animate_bool_with_time(
-                        row_response.id.with("ch_hover"),
-                        row_response.hovered(),
-                        MOTION,
-                    );
-                    let inner_height = CHAPTER_ROW_HEIGHT - 12.0;
-                    let mut row_clicked = false;
-                    let mut button_clicked = false;
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ScrollArea::vertical()
+                .id_salt("koma_explore_chapters")
+                .auto_shrink([false, false])
+                .show_rows(ui, CHAPTER_ROW_HEIGHT, filtered.len(), |ui, range| {
+                    for index in range {
+                        let chapter = filtered[index];
+                        let progress: Option<&RemoteProgress> =
+                            library.remote_progress(server_url, chapter.id);
+                        let completed = read.contains(&chapter_key(chapter));
+                        let progress = progress.filter(|_| !completed);
+                        let size = egui::vec2(ui.available_width(), CHAPTER_ROW_HEIGHT);
+                        let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                        // Antes que los botones, para que ellos reciban su clic.
+                        let row = ui
+                            .interact(
+                                rect,
+                                ui.make_persistent_id(("chapter", chapter.id)),
+                                Sense::click(),
+                            )
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let painter = ui.painter_at(rect);
+                        let is_next = next == Some(chapter.id);
+                        if is_next {
+                            let tint = palette.accent.gamma_multiply(0.12);
+                            painter.rect_filled(rect, RADIUS_CONTROL, tint);
+                        }
+                        if row.hovered() {
+                            let hover = palette.card_hover.gamma_multiply(0.6);
+                            painter.rect_filled(rect, RADIUS_CONTROL, hover);
+                        }
+                        if row.has_focus() {
+                            painter.rect_stroke(
+                                rect,
+                                RADIUS_CONTROL,
+                                Stroke::new(2.0, palette.accent),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        painter.hline(
+                            rect.x_range(),
+                            rect.bottom() - 0.5,
+                            Stroke::new(1.0, palette.border),
+                        );
 
-                    egui::Frame::new()
-                        .fill(palette.card_hover.gamma_multiply(hover_t))
-                        .corner_radius(RADIUS_CARD)
-                        .inner_margin(Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.set_width((row_width - 20.0).max(80.0));
-                            ui.set_height(inner_height);
-                            ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
-                            ui.horizontal(|ui| {
-                                let remaining = ui.available_width().max(100.0);
-                                let right_width = 58.0 + 8.0 + 88.0 + 8.0 + 64.0 + 8.0 + 108.0;
-                                let info_width = (remaining - right_width - 12.0).max(80.0);
+                        let (status, color) = if chapter_loading == Some(chapter.id) {
+                            (
+                                lang.pick("Cargando…", "Loading…").to_owned(),
+                                palette.accent,
+                            )
+                        } else if completed {
+                            (lang.pick("Leído", "Read").to_owned(), palette.muted)
+                        } else if let Some(progress) = progress {
+                            let total = progress.total_pages.max(1);
+                            let page = progress.last_page.saturating_add(1).min(total);
+                            let word = lang.pick("Pág.", "Page");
+                            let of = lang.pick("de", "of");
+                            (format!("{word} {page} {of} {total}"), palette.accent)
+                        } else if is_next {
+                            (lang.pick("Siguiente", "Next").to_owned(), palette.accent)
+                        } else {
+                            (
+                                lang.pick("Sin leer", "Unread").to_owned(),
+                                palette.text_soft,
+                            )
+                        };
+                        let date = chapter.upload_date.and_then(|ms| format_date(ms, lang));
+                        // Sin lugar, la fecha y el estado pasan debajo del nombre.
+                        let wide = rect.width() >= 620.0;
+                        let actions = 150.0;
+                        let columns = if wide { 230.0 } else { 0.0 };
+                        let info = (rect.width() - actions - columns - 24.0).max(60.0);
+                        let left = rect.left() + 10.0;
 
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(info_width, inner_height),
-                                    Layout::top_down(Align::LEFT),
-                                    |ui| {
-                                        ui.set_width(info_width);
-                                        ui.set_height(inner_height);
-                                        ui.spacing_mut().item_spacing.y = 3.0;
-                                        let title_text =
-                                            RichText::new(chapter_display_name(chapter));
-                                        let title_text = if completed {
-                                            title_text.size(13.0).color(palette.muted)
-                                        } else {
-                                            title_text.font(bold_font(13.0)).color(palette.text)
-                                        };
-                                        ui.add(egui::Label::new(title_text).truncate());
-
-                                        let mut meta = Vec::new();
-                                        if let Some(date) =
-                                            chapter.upload_date.and_then(|ms| format_date(ms, lang))
-                                        {
-                                            meta.push(date);
-                                        }
-                                        if let Some(scanlator) = clean_optional(&chapter.scanlator)
-                                        {
-                                            meta.push(scanlator);
-                                        }
-                                        if chapter.page_count > 0 {
-                                            meta.push(format!(
-                                                "{} {}",
-                                                chapter.page_count,
-                                                lang.pick("págs.", "pages")
-                                            ));
-                                        }
-                                        if let Some(progress) = progress.filter(|_| !completed) {
-                                            meta.push(if lang == Language::Es {
-                                                format!(
-                                                    "pág. {}/{}",
-                                                    progress
-                                                        .last_page
-                                                        .saturating_add(1)
-                                                        .min(progress.total_pages.max(1)),
-                                                    progress.total_pages.max(1)
-                                                )
-                                            } else {
-                                                format!(
-                                                    "page {}/{}",
-                                                    progress
-                                                        .last_page
-                                                        .saturating_add(1)
-                                                        .min(progress.total_pages.max(1)),
-                                                    progress.total_pages.max(1)
-                                                )
-                                            });
-                                        }
-                                        if !meta.is_empty() {
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(meta.join(" · "))
-                                                        .size(11.5)
-                                                        .color(palette.muted),
-                                                )
-                                                .truncate(),
-                                            );
-                                        }
-                                        if let Some(progress) = progress.filter(|_| !completed) {
-                                            let fraction = (progress.last_page.saturating_add(1)
-                                                as f32
-                                                / progress.total_pages.max(1) as f32)
-                                                .clamp(0.0, 1.0);
-                                            ui.add_space(3.0);
-                                            progress_bar(
-                                                ui,
-                                                fraction,
-                                                info_width.min(160.0),
-                                                palette,
-                                            );
-                                        }
-                                    },
+                        let mut meta = Vec::new();
+                        if !wide {
+                            meta.push(status.clone());
+                            meta.extend(date.clone());
+                        }
+                        meta.extend(clean_optional(&chapter.scanlator));
+                        if chapter.page_count > 0 && progress.is_none() {
+                            let pages = lang.pick("págs.", "pages");
+                            meta.push(format!("{} {pages}", chapter.page_count));
+                        }
+                        let name = chapter_display_name(chapter);
+                        let (name_font, name_color) = if completed {
+                            (egui::FontId::proportional(14.0), palette.muted)
+                        } else {
+                            (bold_font(14.0), palette.text)
+                        };
+                        let center = rect.center().y;
+                        let name_y = if meta.is_empty() {
+                            center
+                        } else {
+                            center - 9.0
+                        };
+                        paint_line(
+                            &painter,
+                            egui::pos2(left, name_y),
+                            &name,
+                            name_font,
+                            name_color,
+                            info,
+                        );
+                        if !meta.is_empty() {
+                            let color = if wide { palette.muted } else { color };
+                            paint_line(
+                                &painter,
+                                egui::pos2(left, center + 10.0),
+                                &meta.join(", "),
+                                egui::FontId::proportional(12.0),
+                                color,
+                                info,
+                            );
+                        }
+                        if wide {
+                            let mut x = left + info + 8.0;
+                            if let Some(date) = &date {
+                                let font = egui::FontId::proportional(13.0);
+                                paint_line(
+                                    &painter,
+                                    egui::pos2(x, center),
+                                    date,
+                                    font,
+                                    palette.muted,
+                                    90.0,
                                 );
-
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(right_width, inner_height),
-                                    Layout::right_to_left(Align::Center),
-                                    |ui| {
-                                        ui.set_width(right_width);
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        // Si no, los botones miden 32 y se desalinean.
-                                        ui.spacing_mut().interact_size.y = 28.0;
-                                        let is_loading = chapter_loading == Some(chapter.id);
-                                        let label = if completed {
-                                            lang.pick("Abrir", "Open")
-                                        } else if in_progress {
-                                            lang.pick("Continuar", "Continue")
-                                        } else {
-                                            lang.pick("Leer", "Read")
-                                        };
-                                        let button_label = if is_loading {
-                                            lang.pick("Cargando…", "Loading…")
-                                        } else {
-                                            label
-                                        };
-                                        if ui
-                                            .add_enabled(
-                                                chapter_loading.is_none(),
-                                                compact_button(button_label, palette)
-                                                    .min_size(egui::vec2(88.0, 28.0)),
-                                            )
-                                            .clicked()
-                                        {
-                                            button_clicked = true;
-                                        }
-
-                                        download_control(
-                                            ui,
-                                            downloads.state(chapter),
-                                            chapter.id,
-                                            palette,
-                                            lang,
-                                            download,
-                                        );
-
-                                        let mark_label = lang.pick("Marcar", "Mark");
-                                        egui::containers::menu::MenuButton::from_button(
-                                            compact_button(mark_label, palette)
-                                                .min_size(egui::vec2(64.0, 28.0)),
-                                        )
-                                        .ui(ui, |ui| {
-                                            let (label, value) = if completed {
-                                                (lang.pick("No leído", "Unread"), false)
-                                            } else {
-                                                (lang.pick("Leído", "Read"), true)
-                                            };
-                                            if ui.button(label).clicked() {
-                                                *mark =
-                                                    Some((version_ids(chapters, chapter), value));
-                                                ui.close();
-                                            }
-                                            let previous = lang
-                                                .pick("Anteriores como leídos", "Previous as read");
-                                            if ui.button(previous).clicked() {
-                                                let ids = versions
-                                                    .iter()
-                                                    .take_while(|other| other.id != chapter.id)
-                                                    .flat_map(|other| version_ids(chapters, other))
-                                                    .collect();
-                                                *mark = Some((ids, true));
-                                                ui.close();
-                                            }
-                                        });
-
-                                        let (slot, _) = ui.allocate_exact_size(
-                                            egui::vec2(58.0, 18.0),
-                                            Sense::hover(),
-                                        );
-                                        if completed {
-                                            ui.painter_at(slot).text(
-                                                slot.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                lang.pick("Leído", "Read"),
-                                                egui::FontId::proportional(11.5),
-                                                palette.muted,
-                                            );
-                                        } else if in_progress {
-                                            ui.painter_at(slot).text(
-                                                slot.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                lang.pick("Leyendo", "Reading"),
-                                                egui::FontId::proportional(11.5),
-                                                palette.accent,
-                                            );
-                                        }
-                                    },
-                                );
-                            });
+                            }
+                            x += 100.0;
+                            if completed {
+                                let at = egui::pos2(x + 6.0, center);
+                                paint_icon(&painter, Icon::Check, at, 7.0, color);
+                                x += 18.0;
+                            }
+                            let font = egui::FontId::proportional(13.0);
+                            paint_line(
+                                &painter,
+                                egui::pos2(x, center),
+                                &status,
+                                font,
+                                color,
+                                110.0,
+                            );
+                        }
+                        row.widget_info(|| {
+                            let label = format!("{name}, {status}");
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
                         });
-                    ui.painter().hline(
-                        row_rect.x_range().shrink(10.0),
-                        row_rect.bottom(),
-                        Stroke::new(1.0, palette.border),
-                    );
-                    if row_response.clicked() {
-                        row_clicked = true;
+
+                        let mark_menu = |ui: &mut Ui, mark: &mut Option<(Vec<i64>, bool)>| {
+                            let (label, value) = if completed {
+                                (lang.pick("Marcar como no leído", "Mark as unread"), false)
+                            } else {
+                                (lang.pick("Marcar como leído", "Mark as read"), true)
+                            };
+                            if ui.button(label).clicked() {
+                                *mark = Some((version_ids(chapters, chapter), value));
+                                ui.close();
+                            }
+                            let previous = lang
+                                .pick("Marcar los anteriores como leídos", "Mark previous as read");
+                            if ui.button(previous).clicked() {
+                                let ids = versions
+                                    .iter()
+                                    .take_while(|other| other.id != chapter.id)
+                                    .flat_map(|other| version_ids(chapters, other))
+                                    .collect();
+                                *mark = Some((ids, true));
+                                ui.close();
+                            }
+                        };
+                        let slot = egui::Rect::from_min_max(
+                            egui::pos2(rect.right() - actions, rect.top()),
+                            egui::pos2(rect.right() - 6.0, rect.bottom()),
+                        );
+                        let mut buttons = ui.new_child(
+                            egui::UiBuilder::new()
+                                .id_salt(("chapter_actions", chapter.id))
+                                .max_rect(slot)
+                                .layout(Layout::right_to_left(Align::Center)),
+                        );
+                        buttons.spacing_mut().item_spacing.x = 4.0;
+                        let label = lang.pick("Marcar", "Mark");
+                        let more = icon_button(&mut buttons, Icon::More, label, true, palette);
+                        egui::Popup::menu(&more).show(|ui| mark_menu(ui, mark));
+                        download_control(
+                            &mut buttons,
+                            downloads.state(chapter),
+                            chapter.id,
+                            palette,
+                            lang,
+                            download,
+                        );
+                        row.context_menu(|ui| mark_menu(ui, mark));
+                        if row.clicked() && chapter_loading.is_none() {
+                            open_chapter = Some(chapter.clone());
+                        }
                     }
-                    if (row_clicked || button_clicked) && chapter_loading.is_none() {
-                        open_chapter = Some(chapter.clone());
-                    }
-                }
-            });
+                });
+        });
 
         if let Some(chapter) = open_chapter {
             *read_chapter = Some(chapter);
         }
     }
+}
+
+/// Un dato de la ficha: qué es, y debajo cuánto.
+fn stat(ui: &mut Ui, label: &str, value: &str, palette: &Palette) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.label(RichText::new(label).size(12.0).color(palette.muted));
+        ui.label(
+            RichText::new(value)
+                .font(bold_font(15.0))
+                .color(palette.text),
+        );
+    });
+}
+
+/// Un renglón recortado, centrado en alto sobre `at`.
+fn paint_line(
+    painter: &egui::Painter,
+    at: egui::Pos2,
+    text: &str,
+    font: egui::FontId,
+    color: egui::Color32,
+    width: f32,
+) {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap.max_width = width.max(20.0);
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    let galley = painter.layout_job(job);
+    painter.galley(
+        egui::pos2(at.x, at.y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
 }
 
 /// «Descargar», o el estado con su acción en un menú.
@@ -2434,15 +2506,14 @@ fn download_control(
     download: &mut Option<DownloadAction>,
 ) {
     let ids = || vec![chapter_id];
-    let size = egui::vec2(108.0, 28.0);
+    let size = egui::vec2(100.0, 28.0);
     ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
         ui.set_min_size(size);
         let cancel = lang.pick("Cancelar", "Cancel");
         let title = match state {
             ChapterDownload::Missing => {
                 let label = lang.pick("Descargar", "Download");
-                let button = compact_button(label, palette).min_size(size);
-                if ui.add(button).clicked() {
+                if icon_button(ui, Icon::Download, label, true, palette).clicked() {
                     *download = Some(DownloadAction::Enqueue(ids()));
                 }
                 return;
@@ -2486,6 +2557,67 @@ fn format_date(millis: i64, lang: Language) -> Option<String> {
             .format(format)
             .to_string(),
     )
+}
+
+/// Fila del menú de fuentes: ficha, nombre, 18+, idioma y la marca de elegida.
+fn source_row(
+    ui: &mut Ui,
+    badge: &str,
+    name: &str,
+    code: &str,
+    adult: bool,
+    selected: bool,
+    palette: &Palette,
+) -> egui::Response {
+    let size = egui::vec2(ui.available_width(), 40.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::Button, true, selected, name.to_owned())
+    });
+    let painter = ui.painter_at(rect);
+    if response.hovered() || response.has_focus() {
+        painter.rect_filled(rect, RADIUS_CONTROL, palette.card_hover);
+    }
+    let tile = egui::Rect::from_center_size(
+        egui::pos2(rect.left() + 20.0, rect.center().y),
+        egui::vec2(28.0, 28.0),
+    );
+    painter.rect_filled(tile, RADIUS_CONTROL, palette.chip_bg);
+    painter.text(
+        tile.center(),
+        egui::Align2::CENTER_CENTER,
+        badge,
+        bold_font(12.0),
+        palette.text,
+    );
+    let mut right = rect.right() - 30.0;
+    let tags = [
+        (code, palette.muted),
+        (if adult { "18+" } else { "" }, palette.warn),
+    ];
+    for (tag, color) in tags {
+        if tag.is_empty() {
+            continue;
+        }
+        let galley = painter.layout_no_wrap(tag.to_owned(), bold_font(11.5), color);
+        right -= galley.size().x;
+        let at = egui::pos2(right, rect.center().y - galley.size().y / 2.0);
+        painter.galley(at, galley, color);
+        right -= 10.0;
+    }
+    paint_line(
+        &painter,
+        egui::pos2(tile.right() + 10.0, rect.center().y),
+        name,
+        egui::FontId::proportional(14.0),
+        palette.text,
+        right - tile.right() - 16.0,
+    );
+    if selected {
+        let at = egui::pos2(rect.right() - 16.0, rect.center().y);
+        paint_icon(&painter, Icon::Check, at, 8.0, palette.accent);
+    }
+    response
 }
 
 fn source_label(source: &Source) -> String {
@@ -2744,9 +2876,8 @@ fn render_results_grid(
 ) -> Option<ResultAction> {
     let mut action: Option<ResultAction> = None;
     let (columns, cell_width) = grid_metrics(ui.available_width());
-    let cover_width = (cell_width - 14.0).max(80.0);
-    let cover_size = cover_size(cover_width);
-    let card_height = cover_size.y + 66.0;
+    let cover_size = cover_size(cell_width);
+    let card_height = cover_size.y + CARD_FIXED_EXTRA;
     // Lo que falta llegar se dibuja como huecos al final de la grilla.
     let cells = if loading_more {
         (results.len().div_ceil(columns) + 1) * columns
@@ -2778,247 +2909,72 @@ fn render_results_grid(
                             let has_progress = library
                                 .latest_progress_for_manga(server_url, manga.id)
                                 .is_some();
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(cell_width, card_height),
-                                Layout::top_down(Align::LEFT),
+                            let source_name = manga
+                                .source_id
+                                .and_then(|id| sources.iter().find(|source| source.id == id))
+                                .map(source_label)
+                                .or_else(|| clean_optional(&manga.author))
+                                .unwrap_or_default();
+                            let meta = if bookmarked {
+                                let following = lang.pick("Siguiendo", "Following");
+                                RichText::new(format!("{following}, {source_name}"))
+                                    .color(palette.accent)
+                            } else {
+                                RichText::new(source_name).color(palette.muted)
+                            };
+                            let read_label = if quick_loading == Some(manga.id) {
+                                lang.pick("Cargando…", "Loading…")
+                            } else if has_progress {
+                                lang.pick("Continuar", "Continue")
+                            } else {
+                                lang.pick("Leer", "Read")
+                            };
+                            let mut toggle = false;
+                            let (read, open) = cover_card(
+                                ui,
+                                ui.make_persistent_id(("explore_grid_card", server_url, manga.id)),
+                                cover_size,
+                                cell_width,
+                                palette,
+                                lang,
                                 |ui| {
-                                    ui.set_width(cell_width);
-                                    ui.spacing_mut().item_spacing.y = 0.0;
-                                    let card_rect = egui::Rect::from_min_size(
-                                        ui.cursor().min,
-                                        egui::vec2(cell_width, card_height),
-                                    );
-                                    let card_response = ui.interact(
-                                        card_rect,
-                                        ui.make_persistent_id((
-                                            "explore_grid_card",
-                                            server_url,
-                                            manga.id,
-                                        )),
-                                        Sense::click(),
-                                    );
-                                    let hovered = ui.rect_contains_pointer(card_rect);
-                                    let t = ui.ctx().animate_bool_with_time(
-                                        card_response.id.with("hover_t"),
-                                        hovered,
-                                        MOTION,
-                                    );
-                                    paint_shadow(ui.painter(), card_rect, palette, t);
-                                    let quick_busy = quick_loading == Some(manga.id);
-
-                                    let mut overlay_bookmark = false;
-                                    let mut overlay_read = false;
-                                    let mut title_clicked = false;
-                                    let mut cover_clicked = false;
-
-                                    let overlay_height = 64.0;
-                                    // 6 de margen + 1 del borde de la tarjeta: calza justo sobre la portada.
-                                    let overlay_rect = egui::Rect::from_min_max(
-                                        egui::pos2(
-                                            card_rect.left() + 7.0,
-                                            card_rect.top() + 7.0 + cover_size.y - overlay_height,
-                                        ),
-                                        egui::pos2(
-                                            card_rect.left() + 7.0 + cover_width,
-                                            card_rect.top() + 7.0 + cover_size.y,
-                                        ),
-                                    );
-                                    let pointer_over_overlay = hovered
-                                        && ui
-                                            .ctx()
-                                            .pointer_interact_pos()
-                                            .is_some_and(|pos| overlay_rect.contains(pos));
-
-                                    egui::Frame::new()
-                                        .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-                                        .stroke(Stroke::new(
-                                            1.0,
-                                            lerp_color(palette.border, palette.accent, t * 0.55),
-                                        ))
-                                        .corner_radius(RADIUS_CARD)
-                                        .inner_margin(Margin::same(6))
-                                        .show(ui, |ui| {
-                                            ui.set_width(cover_width);
-                                            ui.set_height(card_height - 14.0);
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-
-                                            let (cover_rect, cover_response) = remote_cover(
-                                                ui,
-                                                covers,
-                                                server_url,
-                                                manga.thumbnail_url.as_deref(),
-                                                cover_size,
-                                                260,
-                                                palette,
-                                                lang,
-                                                &manga.title,
-                                                Sense::click(),
-                                            );
-                                            let cover_response = cover_response
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                            cover_clicked = cover_response.clicked();
-
-                                            if hovered {
-                                                // Overlay pintado e interactuado sin `Ui::put`:
-                                                // así no se asigna ni avanza el cursor del layout
-                                                // (causa del recuadro/salto gigante al marcar).
-                                                let painter = ui.painter_at(cover_rect);
-                                                let bg = palette.glass_solid.gamma_multiply(t);
-                                                painter.rect_filled(
-                                                    overlay_rect,
-                                                    egui::CornerRadius {
-                                                        nw: 0,
-                                                        ne: 0,
-                                                        sw: RADIUS_COVER,
-                                                        se: RADIUS_COVER,
-                                                    },
-                                                    bg,
-                                                );
-                                                let inner =
-                                                    overlay_rect.shrink2(egui::vec2(5.0, 4.0));
-                                                let gap = 4.0;
-                                                let button_height = (inner.height() - gap) / 2.0;
-                                                let bookmark_rect = egui::Rect::from_min_size(
-                                                    inner.min,
-                                                    egui::vec2(inner.width(), button_height),
-                                                );
-                                                let read_rect = egui::Rect::from_min_size(
-                                                    egui::pos2(
-                                                        inner.left(),
-                                                        bookmark_rect.bottom() + gap,
-                                                    ),
-                                                    egui::vec2(inner.width(), button_height),
-                                                );
-                                                let bookmark_tooltip = if bookmarked {
-                                                    lang.pick("Dejar de seguir", "Unfollow")
-                                                } else {
-                                                    lang.pick("Seguir", "Follow")
-                                                };
-                                                let bookmark_label = if bookmarked {
-                                                    lang.pick("Siguiendo", "Following")
-                                                } else {
-                                                    lang.pick("Seguir", "Follow")
-                                                };
-                                                let bookmark_response = ui
-                                                    .interact(
-                                                        bookmark_rect,
-                                                        ui.make_persistent_id((
-                                                            "explore_cover_bookmark",
-                                                            server_url,
-                                                            manga.id,
-                                                        )),
-                                                        Sense::click(),
-                                                    )
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .on_hover_text(bookmark_tooltip);
-                                                paint_overlay_button(
-                                                    &painter,
-                                                    bookmark_rect,
-                                                    bookmark_label,
-                                                    palette.elevated,
-                                                    if bookmarked {
-                                                        palette.accent
-                                                    } else {
-                                                        palette.text
-                                                    },
-                                                    bookmark_response.hovered(),
-                                                    t,
-                                                );
-                                                if bookmark_response.clicked() {
-                                                    overlay_bookmark = true;
-                                                }
-
-                                                let read_label = if quick_busy {
-                                                    lang.pick("Cargando…", "Loading…")
-                                                } else if has_progress {
-                                                    lang.pick("Continuar", "Continue")
-                                                } else {
-                                                    lang.pick("Leer", "Read")
-                                                };
-                                                let read_response = ui.interact(
-                                                    read_rect,
-                                                    ui.make_persistent_id((
-                                                        "explore_cover_read",
-                                                        server_url,
-                                                        manga.id,
-                                                    )),
-                                                    Sense::click(),
-                                                );
-                                                let read_response = if quick_busy {
-                                                    read_response
-                                                } else {
-                                                    read_response.on_hover_cursor(
-                                                        egui::CursorIcon::PointingHand,
-                                                    )
-                                                };
-                                                paint_overlay_button(
-                                                    &painter,
-                                                    read_rect,
-                                                    read_label,
-                                                    palette.accent,
-                                                    palette.on_accent,
-                                                    read_response.hovered(),
-                                                    t,
-                                                );
-                                                if read_response.clicked() && !quick_busy {
-                                                    overlay_read = true;
-                                                }
-                                            }
-
-                                            ui.add_space(8.0);
-                                            let title_response = ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&manga.title)
-                                                        .font(bold_font(13.0))
-                                                        .color(palette.text),
-                                                )
-                                                .truncate(),
-                                            );
-                                            if title_response
-                                                .interact(Sense::click())
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                title_clicked = true;
-                                            }
-                                            title_response.on_hover_text(&manga.title);
-                                            ui.add_space(2.0);
-                                            let source_name = manga
-                                                .source_id
-                                                .and_then(|id| {
-                                                    sources.iter().find(|source| source.id == id)
-                                                })
-                                                .map(source_label)
-                                                .unwrap_or_default();
-                                            let meta = if source_name.is_empty() {
-                                                clean_optional(&manga.author).unwrap_or_default()
-                                            } else {
-                                                source_name
-                                            };
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(meta)
-                                                        .size(11.5)
-                                                        .color(palette.muted),
-                                                )
-                                                .truncate(),
-                                            );
-                                        });
-
-                                    let clicked_cover = (cover_clicked || card_response.clicked())
-                                        && !pointer_over_overlay
-                                        && !overlay_bookmark
-                                        && !overlay_read;
-
-                                    if overlay_bookmark {
-                                        action = Some(ResultAction::ToggleBookmark(manga.clone()));
-                                    } else if overlay_read {
-                                        action = Some(ResultAction::QuickRead(manga.clone()));
-                                    } else if clicked_cover || title_clicked {
-                                        action = Some(ResultAction::Open(manga.clone()));
+                                    remote_cover(
+                                        ui,
+                                        covers,
+                                        server_url,
+                                        manga.thumbnail_url.as_deref(),
+                                        cover_size,
+                                        260,
+                                        palette,
+                                        lang,
+                                        &manga.title,
+                                        Sense::hover(),
+                                    )
+                                    .0
+                                },
+                                &manga.title,
+                                meta,
+                                None,
+                                Some(read_label),
+                                |ui| {
+                                    let label = if bookmarked {
+                                        lang.pick("Dejar de seguir", "Unfollow")
+                                    } else {
+                                        lang.pick("Seguir", "Follow")
+                                    };
+                                    if ui.button(label).clicked() {
+                                        toggle = true;
+                                        ui.close();
                                     }
                                 },
                             );
+                            if toggle {
+                                action = Some(ResultAction::ToggleBookmark(manga.clone()));
+                            } else if read {
+                                action = Some(ResultAction::QuickRead(manga.clone()));
+                            } else if open {
+                                action = Some(ResultAction::Open(manga.clone()));
+                            }
                         }
                     });
                 }
@@ -3042,40 +2998,6 @@ fn render_results_grid(
             });
     });
     action
-}
-
-fn paint_overlay_button(
-    painter: &egui::Painter,
-    rect: egui::Rect,
-    label: &str,
-    fill: Color32,
-    text_color: Color32,
-    hovered: bool,
-    opacity: f32,
-) {
-    let fill = if hovered {
-        fill.gamma_multiply(1.14)
-    } else {
-        fill
-    }
-    .gamma_multiply(opacity);
-    let text_color = text_color.gamma_multiply(opacity);
-    painter.rect_filled(rect, RADIUS_CONTROL, fill);
-    let max_width = (rect.width() - 10.0).max(1.0);
-    let mut size = 12.0_f32;
-    loop {
-        let galley = painter.layout_no_wrap(
-            label.to_owned(),
-            egui::FontId::proportional(size),
-            text_color,
-        );
-        if galley.size().x <= max_width || size <= 8.0 {
-            let pos = rect.center() - galley.size() * 0.5;
-            painter.galley(pos, galley, text_color);
-            break;
-        }
-        size = (size - 0.5).max(8.0);
-    }
 }
 
 pub(super) fn prefetch_cover_if_any(
@@ -3319,29 +3241,19 @@ fn skeleton_grid(ui: &mut Ui, palette: &Palette, lang: Language) {
 
 /// El hueco de una tarjeta que todavía no llegó, con su misma forma.
 fn skeleton_card(ui: &mut Ui, palette: &Palette, cell_width: f32) {
-    let cover_width = (cell_width - 14.0).max(80.0);
-    let cover_size = cover_size(cover_width);
-    let card_height = cover_size.y + 66.0;
-    egui::Frame::new()
-        .fill(palette.card_bg)
-        .stroke(Stroke::new(1.0, palette.border))
-        .corner_radius(RADIUS_CARD)
-        .inner_margin(Margin::same(6))
-        .show(ui, |ui| {
-            ui.set_width(cell_width - 14.0);
-            ui.set_height(card_height - 14.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let (rect, _) = ui.allocate_exact_size(cover_size, Sense::hover());
-            ui.painter()
-                .rect_filled(rect, RADIUS_COVER, palette.chip_bg);
-            ui.add_space(10.0);
-            for (share, height) in [(0.85, 11.0), (0.55, 9.0)] {
-                let size = egui::vec2(cover_width * share, height);
-                let (line, _) = ui.allocate_exact_size(size, Sense::hover());
-                ui.painter().rect_filled(line, 4.0, palette.chip_bg);
-                ui.add_space(6.0);
-            }
-        });
+    let cover_size = cover_size(cell_width);
+    let size = egui::vec2(cell_width, cover_size.y + CARD_FIXED_EXTRA);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    let painter = ui.painter();
+    let cover = egui::Rect::from_min_size(rect.min, cover_size);
+    painter.rect_filled(cover, RADIUS_COVER, palette.chip_bg);
+    for (top, share, height) in [(18.0, 0.85, 12.0), (38.0, 0.55, 10.0)] {
+        let line = egui::Rect::from_min_size(
+            egui::pos2(rect.left(), cover.bottom() + top),
+            egui::vec2(cell_width * share, height),
+        );
+        painter.rect_filled(line, 4.0, palette.chip_bg);
+    }
 }
 
 fn skeleton_list(ui: &mut Ui, palette: &Palette, lang: Language) {
@@ -3871,7 +3783,7 @@ mod tests {
             .iter()
             .find_map(|clipped| match &clipped.shape {
                 egui::epaint::Shape::Rect(rect)
-                    if rect.fill == palette.chip_bg && rect.rect.height() > 120.0 =>
+                    if rect.fill == palette.elevated && rect.rect.height() > 120.0 =>
                 {
                     Some(rect.rect)
                 }
@@ -3879,67 +3791,68 @@ mod tests {
             })
             .expect("debe dibujarse la portada de reemplazo");
 
-        // Botón «Para leer» del overlay: mitad superior de los 64 px inferiores.
-        let overlay =
-            egui::Rect::from_min_max(egui::pos2(cover.left(), cover.bottom() - 64.0), cover.max);
-        let inner = overlay.shrink2(egui::vec2(5.0, 4.0));
-        let bookmark_center = egui::pos2(inner.center().x, inner.top() + 13.0);
+        fn click(pos: egui::Pos2, pressed: bool) -> Vec<egui::Event> {
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        }
+        let text_center = |output: &egui::FullOutput, wanted: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Text(text) if text.galley.text() == wanted => {
+                        Some(text.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+        };
+        let placeholder = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .find_map(|clipped| match &clipped.shape {
+                    egui::epaint::Shape::Rect(rect)
+                        if rect.fill == palette.elevated && rect.rect.height() > 120.0 =>
+                    {
+                        Some(rect.rect)
+                    }
+                    _ => None,
+                })
+                .expect("la portada debe seguir dibujándose")
+        };
 
-        // Primero el puntero entra en la portada: el overlay aparece y sus
-        // botones quedan registrados para el hit-test del siguiente frame.
-        let (action, _) = run(
-            vec![egui::Event::PointerMoved(bookmark_center)],
-            &mut covers,
-        );
+        // El puntero entra en la portada: aparecen «Leer» y «Opciones», y la
+        // portada no cambia de tamaño.
+        let hover = vec![egui::Event::PointerMoved(cover.center())];
+        let (action, _) = run(hover.clone(), &mut covers);
         assert!(action.is_none());
+        let (_, output) = run(hover, &mut covers);
+        let cover_after = placeholder(&output);
+        assert!(
+            (cover_after.width() - cover.width()).abs() < 0.5
+                && (cover_after.height() - cover.height()).abs() < 0.5,
+            "las acciones no deben alterar el layout: antes {cover:?}, después {cover_after:?}"
+        );
 
-        let press = vec![
-            egui::Event::PointerMoved(bookmark_center),
-            egui::Event::PointerButton {
-                pos: bookmark_center,
-                button: egui::PointerButton::Primary,
-                pressed: true,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        let (action, _) = run(press, &mut covers);
-        assert!(action.is_none(), "el clic todavía está presionado");
-
-        let release = vec![
-            egui::Event::PointerMoved(bookmark_center),
-            egui::Event::PointerButton {
-                pos: bookmark_center,
-                button: egui::PointerButton::Primary,
-                pressed: false,
-                modifiers: egui::Modifiers::NONE,
-            },
-        ];
-        let (action, output) = run(release, &mut covers);
+        // «Seguir» está dentro de «Opciones».
+        let options = text_center(&output, "Opciones").expect("falta «Opciones»");
+        run(click(options, true), &mut covers);
+        run(click(options, false), &mut covers);
+        let (_, output) = run(Vec::new(), &mut covers);
+        let follow = text_center(&output, "Seguir").expect("falta «Seguir» en el menú");
+        run(click(follow, true), &mut covers);
+        let (action, _) = run(click(follow, false), &mut covers);
         match action {
             Some(ResultAction::ToggleBookmark(manga)) => assert_eq!(manga.id, 42),
-            _ => panic!("el botón «Para leer» del overlay debe activar el bookmark"),
+            _ => panic!("«Seguir» debe activar el bookmark"),
         }
-
-        // La portada sigue exactamente en el mismo rectángulo: el overlay no
-        // agranda ni desplaza la tarjeta.
-        let cover_after = output
-            .shapes
-            .iter()
-            .find_map(|clipped| match &clipped.shape {
-                egui::epaint::Shape::Rect(rect)
-                    if rect.fill == palette.chip_bg && rect.rect.height() > 120.0 =>
-                {
-                    Some(rect.rect)
-                }
-                _ => None,
-            })
-            .expect("la portada debe seguir dibujándose");
-        assert!(
-            (cover_after.top() - cover.top()).abs() < 0.5
-                && (cover_after.width() - cover.width()).abs() < 0.5
-                && (cover_after.height() - cover.height()).abs() < 0.5,
-            "el overlay no debe alterar el layout: antes {cover:?}, después {cover_after:?}"
-        );
 
         drop(covers);
         std::fs::remove_dir_all(&dir).unwrap();

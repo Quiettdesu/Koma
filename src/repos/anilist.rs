@@ -17,9 +17,8 @@ use serde_json::{Value, json};
 use crate::core::settings::Language;
 use crate::core::storage::{load_json, save_json};
 use crate::core::workers::BgPool;
-use crate::ui::text::bold_font;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{quiet_button, secondary_button, text_input};
+use crate::ui::widgets::{quiet_button, secondary_button, section_title, text_input};
 
 const API: &str = "https://graphql.anilist.co";
 const DEVELOPER_PAGE: &str = "https://anilist.co/settings/developer";
@@ -246,11 +245,7 @@ impl AniList {
     /// Tarjeta de Ajustes.
     pub fn show_settings(&mut self, ui: &mut Ui, palette: &Palette, lang: Language) {
         let muted = |text: &str| RichText::new(text).color(palette.muted);
-        ui.label(
-            RichText::new("AniList")
-                .font(bold_font(14.0))
-                .color(palette.text),
-        );
+        section_title(ui, "AniList", palette);
         ui.label(muted(lang.pick(
             "Anota en tu lista de AniList hasta qué capítulo leíste las series de Suwayomi que vincules.",
             "Records on your AniList list how far you have read the Suwayomi series you link.",

@@ -12,7 +12,8 @@ use crate::ui::Palette;
 use crate::ui::text::bold_font;
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    chip, compact_button, primary_button, secondary_button, section_card, status_dot, text_input,
+    chip, compact_button, primary_button, secondary_button, section, section_title, status_dot,
+    text_input,
 };
 
 /// Estado efímero de los borradores de configuración de repositorios.
@@ -92,11 +93,11 @@ impl RepoSettings {
             || self.executable_draft.trim() != saved_config.executable;
 
         // --- Servidor --------------------------------------------------------
-        section_card(ui, palette, |ui| {
-            ui.label(
-                RichText::new(lang.pick("Servidor Suwayomi", "Suwayomi server"))
-                    .font(bold_font(14.0))
-                    .color(palette.text),
+        section(ui, palette, |ui| {
+            section_title(
+                ui,
+                lang.pick("Servidor Suwayomi", "Suwayomi server"),
+                palette,
             );
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 16.0;
@@ -348,12 +349,12 @@ impl RepoSettings {
         });
 
         // --- Tiendas del servidor -------------------------------------------
-        section_card(ui, palette, |ui| {
+        section(ui, palette, |ui| {
             ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(lang.pick("Repositorios del servidor", "Server repositories"))
-                        .font(bold_font(14.0))
-                        .color(palette.text),
+                section_title(
+                    ui,
+                    lang.pick("Repositorios del servidor", "Server repositories"),
+                    palette,
                 );
                 if suwayomi.catalog_loading || suwayomi.store_busy {
                     ui.spinner();
@@ -513,7 +514,7 @@ impl RepoSettings {
         // --- Catálogos de libros (OPDS) ------------------------------------
         let mut add_catalog: Option<(String, String)> = None;
         let mut remove_catalog: Option<usize> = None;
-        section_card(ui, palette, |ui| {
+        section(ui, palette, |ui| {
             ui.label(
                 RichText::new(lang.pick("Catálogos de libros (OPDS)", "Book catalogs (OPDS)"))
                     .font(bold_font(14.0))
@@ -635,7 +636,7 @@ impl RepoSettings {
         // --- URLs Koma locales (v0.1) --------------------------------------
         let mut add_legacy = false;
         let mut remove_legacy: Option<usize> = None;
-        section_card(ui, palette, |ui| {
+        section(ui, palette, |ui| {
             egui::CollapsingHeader::new(
                 RichText::new(lang.pick("URLs Koma locales (v0.1)", "Legacy Koma URLs (v0.1)"))
                     .font(bold_font(14.0))

@@ -14,7 +14,7 @@ use eframe::egui::{
 use crate::core::settings::{AccentColor, Language};
 use crate::repos::images::{RemoteImageCache, RemoteImageState, remote_cover_key};
 use crate::repos::suwayomi::resolve_image_url;
-use crate::ui::text::bold_font;
+use crate::ui::text::{bold_font, serif_font, title_font};
 use crate::ui::theme::{
     CONTROL_HEIGHT, MOTION, Palette, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_COVER,
     RADIUS_TRACK, lerp_color,
@@ -65,20 +65,6 @@ pub fn paint_glass(
     );
 }
 
-/// Barra de lado a lado: brillo arriba y línea de separación abajo.
-pub fn paint_bar_edges(painter: &egui::Painter, rect: egui::Rect, palette: &Palette) {
-    painter.hline(
-        rect.x_range(),
-        rect.top() + 0.5,
-        Stroke::new(1.0, palette.glass_edge),
-    );
-    painter.hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, palette.border),
-    );
-}
-
 // ---------------------------------------------------------------------------
 // Botones
 // ---------------------------------------------------------------------------
@@ -97,7 +83,7 @@ pub fn primary_button_sized(
     palette: &Palette,
 ) -> Response {
     let enabled = ui.is_enabled();
-    let font = bold_font(13.0);
+    let font = bold_font(14.0);
     let galley_width = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
@@ -165,7 +151,7 @@ pub fn primary_button_sized(
 
 /// Botón secundario estándar, del alto común con borde sutil y estados hover nativos.
 pub fn secondary_button(label: &str, _palette: &Palette) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(label.to_owned()).size(13.0))
+    egui::Button::new(RichText::new(label.to_owned()).size(14.0))
         .corner_radius(RADIUS_CONTROL)
         .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
 }
@@ -181,7 +167,7 @@ pub fn text_input<'t>(text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
 
 /// Botón compacto de 28 px para filas densas (nunca colapsa a altura de texto).
 pub fn compact_button(label: &str, _palette: &Palette) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(label.to_owned()).size(12.0))
+    egui::Button::new(RichText::new(label.to_owned()).size(13.0))
         .corner_radius(RADIUS_CONTROL)
         .min_size(egui::vec2(0.0, 28.0))
 }
@@ -236,7 +222,7 @@ pub fn segmented_track(
     palette: &Palette,
     add_contents: impl FnOnce(&mut Ui),
 ) -> Response {
-    let font = egui::FontId::proportional(12.5);
+    let font = egui::FontId::proportional(13.5);
     let tab_widths: Vec<f32> = labels
         .iter()
         .map(|label| {
@@ -253,8 +239,8 @@ pub fn segmented_track(
     let outer_size = egui::vec2(content_width + 6.0, CONTROL_HEIGHT);
     let (outer_rect, response) = ui.allocate_exact_size(outer_size, Sense::hover());
 
-    let painter = ui.painter_at(outer_rect);
-    paint_glass(&painter, outer_rect, RADIUS_TRACK, palette.glass, palette);
+    ui.painter_at(outer_rect)
+        .rect_filled(outer_rect, RADIUS_TRACK, palette.card_bg);
 
     let inner_rect = outer_rect.shrink(3.0);
     let mut child_ui = ui.new_child(
@@ -291,12 +277,12 @@ fn slide_tab_indicator(ui: &Ui, rect: egui::Rect, underline: bool, palette: &Pal
     let rect = egui::Rect::from_x_y_ranges(origin + left..=origin + right, rect.y_range());
     let shape = if underline {
         let line = egui::Rect::from_x_y_ranges(
-            rect.x_range().shrink(10.0),
+            rect.x_range().shrink(4.0),
             rect.bottom() - 2.0..=rect.bottom(),
         );
         Shape::rect_filled(line, 1.0, palette.accent)
     } else {
-        Shape::rect_filled(rect, RADIUS_CONTROL - 2, palette.selected_bg())
+        Shape::rect_filled(rect, RADIUS_CONTROL - 1, palette.selected)
     };
     ui.painter().set(slot, shape);
 }
@@ -304,20 +290,41 @@ fn slide_tab_indicator(ui: &Ui, rect: egui::Rect, underline: bool, palette: &Pal
 /// Pestaña segmentada. El ancho no cambia al seleccionarse.
 pub fn segmented_tab(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
     let size = egui::vec2(24.0, CONTROL_HEIGHT - 6.0);
-    sliding_tab(ui, label, selected, 12.5, size, false, palette)
-}
-
-/// Pestaña principal de la barra superior.
-pub fn nav_tab(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
     sliding_tab(
         ui,
         label,
         selected,
-        13.0,
-        egui::vec2(28.0, 36.0),
-        true,
+        egui::FontId::proportional(13.5),
+        size,
+        false,
         palette,
     )
+}
+
+/// Pestaña de página, subrayada.
+pub fn page_tab(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
+    let size = egui::vec2(16.0, 36.0);
+    sliding_tab(ui, label, selected, bold_font(15.0), size, true, palette)
+}
+
+/// Elegir una entre pocas opciones. Devuelve si cambió.
+pub fn segmented<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui,
+    options: [(T, &str); N],
+    value: &mut T,
+    palette: &Palette,
+) -> bool {
+    let labels = options.map(|(_, label)| label);
+    let mut changed = false;
+    segmented_track(ui, &labels, palette, |ui| {
+        for (option, label) in options {
+            if segmented_tab(ui, label, *value == option, palette).clicked() && *value != option {
+                *value = option;
+                changed = true;
+            }
+        }
+    });
+    changed
 }
 
 /// `extra`: margen horizontal total y alto de la pestaña. `underline`: el
@@ -326,12 +333,11 @@ fn sliding_tab(
     ui: &mut Ui,
     label: &str,
     selected: bool,
-    font_size: f32,
+    font: egui::FontId,
     extra: egui::Vec2,
     underline: bool,
     palette: &Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(font_size);
     let text_width = ui
         .painter()
         .layout_no_wrap(label.to_owned(), font.clone(), palette.text)
@@ -350,13 +356,8 @@ fn sliding_tab(
         slide_tab_indicator(ui, rect, underline, palette);
     }
 
-    let rest_fg = lerp_color(palette.muted, palette.text, hover_t);
-    let active_fg = if underline {
-        palette.text
-    } else {
-        palette.accent
-    };
-    let fg = lerp_color(rest_fg, active_fg, selected_t);
+    let rest_fg = lerp_color(palette.text_soft, palette.text, hover_t);
+    let fg = lerp_color(rest_fg, palette.text, selected_t);
 
     let painter = ui.painter_at(rect);
     if hover_t > 0.0 {
@@ -553,38 +554,52 @@ pub fn paint_cover_placeholder(
     if rect.width() < 24.0 || rect.height() < 24.0 {
         return;
     }
+    let pad = (rect.width() * 0.09).clamp(6.0, 16.0);
+    let mark = (rect.width() * 0.16).clamp(10.0, 28.0);
+    paint_mark(
+        painter,
+        rect.min + egui::vec2(pad, pad),
+        mark,
+        palette.muted,
+        palette.accent,
+    );
+    // El título, abajo; en miniaturas queda solo la marca.
+    if rect.width() < 60.0 {
+        return;
+    }
+    let size = (rect.width() * 0.095).clamp(10.0, 18.0);
     let mut job = egui::text::LayoutJob::simple(
         title.to_owned(),
-        egui::FontId::proportional((rect.width() * 0.09).clamp(9.0, 12.5)),
-        palette.muted,
-        rect.width() - 12.0,
+        serif_font(size),
+        palette.text,
+        rect.width() - pad * 2.0,
     );
     job.wrap.max_rows = 3;
-    job.halign = Align::Center;
     let text = painter.layout_job(job);
-    // Un libro abierto, a escala de la portada; en miniaturas va solo.
-    let icon = (rect.width() * 0.22).clamp(10.0, 34.0);
-    let with_text = rect.height() >= icon + text.size().y + 20.0;
-    let block = icon + if with_text { 10.0 + text.size().y } else { 0.0 };
-    let top = rect.center().y - block * 0.5;
-    let center = egui::pos2(rect.center().x, top + icon * 0.5);
-    let stroke = Stroke::new(1.5, palette.muted.gamma_multiply(0.8));
-    for side in [-1.0, 1.0] {
-        let edge = center.x + side * icon * 0.6;
-        painter.add(Shape::closed_line(
-            vec![
-                egui::pos2(center.x, center.y - icon * 0.28),
-                egui::pos2(edge, center.y - icon * 0.42),
-                egui::pos2(edge, center.y + icon * 0.3),
-                egui::pos2(center.x, center.y + icon * 0.44),
-            ],
-            stroke,
-        ));
-    }
-    if with_text {
-        let pos = egui::pos2(rect.center().x, top + icon + 10.0);
-        painter.galley(pos, text, palette.muted);
-    }
+    let pos = egui::pos2(rect.left() + pad, rect.bottom() - pad - text.size().y);
+    painter.galley(pos, text, palette.text);
+}
+
+/// La K de la marca, en un cuadrado de `side`: barra y puntas en `ink` y el
+/// triángulo en `accent`.
+pub fn paint_mark(
+    painter: &egui::Painter,
+    origin: egui::Pos2,
+    side: f32,
+    ink: Color32,
+    accent: Color32,
+) {
+    let fill = |points: &[(f32, f32)], color| {
+        let points = points
+            .iter()
+            .map(|&(x, y)| origin + egui::vec2(x, y) * (side / 24.0))
+            .collect();
+        painter.add(Shape::convex_polygon(points, color, Stroke::NONE));
+    };
+    fill(&[(2.0, 2.0), (7.9, 2.0), (7.9, 22.0), (2.0, 22.0)], ink);
+    fill(&[(9.65, 2.0), (20.6, 2.0), (9.65, 10.85)], ink);
+    fill(&[(9.65, 13.15), (20.6, 22.0), (9.65, 22.0)], ink);
+    fill(&[(11.1, 12.0), (22.0, 3.15), (22.0, 20.85)], accent);
 }
 
 /// Hueco de carga con la forma final de la portada. Es estático: un barrido
@@ -669,31 +684,188 @@ fn paint_cover_edge(ui: &Ui, rect: egui::Rect, palette: &Palette) {
 }
 
 // ---------------------------------------------------------------------------
+// Tarjeta de portada
+// ---------------------------------------------------------------------------
+
+/// Alto reservado para texto, progreso y acción bajo la portada. Fijo para
+/// que ninguna tarjeta cambie de tamaño al cargar la imagen o hacer hover.
+pub const CARD_FIXED_EXTRA: f32 = 86.0;
+/// Cuánto sube una portada al pasarle el mouse.
+const CARD_LIFT: f32 = 3.0;
+
+/// Menú «Opciones» de una tarjeta; no se cierra al marcar casillas.
+pub fn options_menu(button: egui::Button<'_>) -> egui::containers::menu::MenuButton<'_> {
+    egui::containers::menu::MenuButton::from_button(button).config(
+        egui::containers::menu::MenuConfig::new()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
+    )
+}
+
+/// Título en Literata, cortado en `rows` renglones.
+pub fn title_galley(
+    ui: &Ui,
+    title: &str,
+    size: f32,
+    width: f32,
+    rows: usize,
+    color: Color32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::simple(title.to_owned(), serif_font(size), color, width);
+    job.wrap.max_rows = rows;
+    ui.painter().layout_job(job)
+}
+
+/// Portada, progreso, título y una línea de datos, sin caja. La portada sube un
+/// poco al pasar el mouse; las acciones aparecen sobre ella, y también con clic
+/// derecho. Devuelve (botón principal, resto de la tarjeta).
+#[allow(clippy::too_many_arguments)]
+pub fn cover_card(
+    ui: &mut Ui,
+    id: egui::Id,
+    cover: egui::Vec2,
+    cell_width: f32,
+    palette: &Palette,
+    lang: Language,
+    paint_cover: impl FnOnce(&mut Ui) -> egui::Rect,
+    title: &str,
+    meta: RichText,
+    progress: Option<f32>,
+    action: Option<&str>,
+    mut menu: impl FnMut(&mut Ui),
+) -> (bool, bool) {
+    let size = egui::vec2(cell_width, cover.y + CARD_FIXED_EXTRA);
+    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    ui.allocate_rect(rect, Sense::hover());
+    // Antes que los hijos, para que los botones reciban su clic.
+    let card = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    card.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, title));
+    let focus_id = id.with("action_focus");
+    let focused = card.has_focus() || ui.data(|data| data.get_temp(focus_id)).unwrap_or(false);
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("hover_t"),
+        card.contains_pointer() || focused,
+        MOTION,
+    );
+    let mut clicked = false;
+    let lifted = rect.translate(egui::vec2(0.0, CARD_LIFT * (1.0 - t)));
+    let mut content = ui.new_child(
+        egui::UiBuilder::new()
+            .id_salt(id)
+            .max_rect(lifted)
+            .layout(Layout::top_down(Align::LEFT)),
+    );
+    let ui = &mut content;
+    ui.spacing_mut().item_spacing.y = 0.0;
+    ui.style_mut().interaction.selectable_labels = false;
+    let cover_rect = paint_cover(ui);
+    if focused {
+        ui.painter().rect_stroke(
+            cover_rect.expand(2.0),
+            RADIUS_COVER,
+            Stroke::new(2.0, palette.accent),
+            StrokeKind::Outside,
+        );
+    }
+    ui.add_space(8.0);
+    // El hueco del progreso queda aunque no haya: así los títulos se alinean.
+    match progress {
+        Some(fraction) => progress_bar(ui, fraction, cover.x, palette),
+        None => {
+            ui.add_space(3.0);
+        }
+    }
+    ui.add_space(7.0);
+    let galley = title_galley(ui, title, 15.5, cover.x, 2, palette.text);
+    let height = galley.size().y;
+    let (name, _) = ui.allocate_exact_size(egui::vec2(cover.x, height), Sense::hover());
+    ui.painter().galley(name.min, galley, palette.text);
+    ui.add_space(2.0);
+    let full = meta.text().to_owned();
+    ui.add(egui::Label::new(meta.size(12.5)).truncate())
+        .on_hover_text(full);
+
+    if let Some(action) = action {
+        let strip = egui::Rect::from_min_max(
+            egui::pos2(cover_rect.left(), cover_rect.bottom() - 36.0),
+            cover_rect.max,
+        );
+        let mut actions = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt("actions")
+                .max_rect(strip.shrink(4.0))
+                .layout(Layout::left_to_right(Align::Center)),
+        );
+        actions.set_opacity(t);
+        actions
+            .painter()
+            .rect_filled(strip, RADIUS_COVER, palette.glass_solid);
+        actions.spacing_mut().item_spacing.x = 4.0;
+        actions.spacing_mut().interact_size.y = 28.0;
+        actions.spacing_mut().button_padding.x = 4.0;
+        let half = egui::vec2((strip.width() - 12.0) / 2.0, 28.0);
+        let read = actions.add_sized(half, compact_button(action, palette));
+        clicked |= read.clicked();
+        let label = lang.pick("Opciones", "Options");
+        let options = options_menu(compact_button(label, palette).min_size(half))
+            .ui(&mut actions, &mut menu)
+            .0;
+        let focus = read.has_focus() || options.has_focus();
+        ui.data_mut(|data| data.insert_temp(focus_id, focus));
+    }
+    card.context_menu(menu);
+    (clicked, card.clicked())
+}
+
+// ---------------------------------------------------------------------------
 // Chips y progreso
 // ---------------------------------------------------------------------------
 
 /// Etiqueta compacta para géneros, idiomas o estados.
-/// Caja de una sección de Ajustes.
-pub fn section_card(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui)) {
-    egui::Frame::new()
-        .fill(palette.card_bg)
-        .stroke(egui::Stroke::new(1.0, palette.border))
-        .corner_radius(crate::ui::theme::RADIUS_CARD)
-        .inner_margin(egui::Margin::same(20))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 10.0;
-            add(ui);
-        });
-    ui.add_space(12.0);
+/// Sección de Ajustes: sin caja, separada de la siguiente por una línea fina.
+pub fn section(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.set_width(ui.available_width());
+        ui.spacing_mut().item_spacing.y = 10.0;
+        add(ui);
+    });
+    ui.add_space(18.0);
+    let (line, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, 0, palette.border);
+    ui.add_space(18.0);
 }
 
+/// Hasta dos iniciales, para la ficha de lo que no tiene icono.
+pub fn initials(name: &str) -> String {
+    name.split_whitespace()
+        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
+        .take(2)
+        .flat_map(char::to_uppercase)
+        .collect()
+}
+
+/// Título de una página.
+pub fn page_title(ui: &mut Ui, text: &str, palette: &Palette) {
+    ui.label(
+        RichText::new(text)
+            .font(title_font(32.0))
+            .color(palette.text),
+    );
+}
+
+/// Título de una sección, en la letra de los títulos.
+pub fn section_title(ui: &mut Ui, text: &str, palette: &Palette) {
+    ui.label(
+        RichText::new(text)
+            .font(title_font(19.0))
+            .color(palette.text),
+    );
+}
+
+/// Etiqueta compacta para géneros, idiomas o estados.
 pub fn chip(ui: &mut Ui, text: &str, palette: &Palette) -> Response {
     chip_colored(ui, text, palette.chip_bg, palette.muted, palette)
-}
-
-pub fn chip_accent(ui: &mut Ui, text: &str, palette: &Palette) -> Response {
-    chip_colored(ui, text, palette.selected_bg(), palette.accent, palette)
 }
 
 pub fn chip_colored(
@@ -709,7 +881,7 @@ pub fn chip_colored(
         ui,
         Some(egui::TextWrapMode::Truncate),
         ui.available_width() - 16.0,
-        egui::FontId::proportional(11.5),
+        egui::FontId::proportional(12.0),
     );
     let (rect, response) =
         ui.allocate_exact_size(galley.size() + egui::vec2(16.0, 6.0), Sense::hover());

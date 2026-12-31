@@ -17,6 +17,19 @@ pub enum Icon {
     Maximize,
     Restore,
     Close,
+    Library,
+    Explore,
+    Extensions,
+    Settings,
+    Download,
+    More,
+    Check,
+    Continuous,
+    Paged,
+    Highlighter,
+    Filters,
+    Bookmark,
+    Contents,
 }
 
 /// Botón cuadrado con un icono dibujado; `label` es su nombre y su ayuda.
@@ -83,7 +96,9 @@ pub fn icon_button(
     }
 }
 
-fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, r: f32, color: Color32) {
+/// Íconos de línea. Los del menú vienen de la grilla de 24 del diseño; `r` es la
+/// mitad del tamaño a dibujar (6 para los de 18 px).
+pub fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, r: f32, color: Color32) {
     let stroke = Stroke::new(1.5, color);
     let at = |x: f32, y: f32| pos2(c.x + x * r, c.y + y * r);
     let line = |a: Pos2, b: Pos2| {
@@ -92,7 +107,113 @@ fn paint_icon(painter: &egui::Painter, icon: Icon, c: Pos2, r: f32, color: Color
     let square = |rect: Rect| {
         painter.rect_stroke(rect, 1, stroke, StrokeKind::Middle);
     };
+    // Coordenadas de la grilla de 24.
+    let unit = r / 8.0;
+    let grid = |x: f32, y: f32| pos2(c.x + (x - 12.0) * unit, c.y + (y - 12.0) * unit);
+    let path = |points: &[(f32, f32)]| {
+        painter.add(egui::Shape::line(
+            points.iter().map(|&(x, y)| grid(x, y)).collect(),
+            stroke,
+        ));
+    };
     match icon {
+        Icon::Download => {
+            path(&[(12.0, 4.0), (12.0, 15.0)]);
+            path(&[(7.0, 10.5), (12.0, 15.5), (17.0, 10.5)]);
+            path(&[(5.0, 20.0), (19.0, 20.0)]);
+        }
+        Icon::More => {
+            for x in [5.0, 12.0, 19.0] {
+                painter.circle_filled(grid(x, 12.0), 1.7 * unit, color);
+            }
+        }
+        Icon::Continuous => {
+            square(Rect::from_min_max(grid(4.0, 4.0), grid(20.0, 11.0)));
+            path(&[(4.0, 20.0), (4.0, 14.0), (20.0, 14.0), (20.0, 20.0)]);
+        }
+        Icon::Paged => {
+            square(Rect::from_min_max(grid(4.0, 5.0), grid(11.0, 19.0)));
+            square(Rect::from_min_max(grid(13.0, 5.0), grid(20.0, 19.0)));
+        }
+        Icon::Highlighter => {
+            path(&[
+                (5.0, 16.0),
+                (4.0, 20.0),
+                (8.0, 19.0),
+                (19.0, 8.0),
+                (16.0, 5.0),
+                (5.0, 16.0),
+            ]);
+            path(&[(14.0, 7.0), (17.0, 10.0)]);
+            path(&[(4.0, 22.0), (20.0, 22.0)]);
+        }
+        Icon::Filters => {
+            for (a, b, y) in [
+                (4.0, 13.0, 7.0),
+                (17.0, 20.0, 7.0),
+                (4.0, 7.0, 17.0),
+                (11.0, 20.0, 17.0),
+            ] {
+                path(&[(a, y), (b, y)]);
+            }
+            path(&[(15.0, 4.5), (15.0, 9.5)]);
+            path(&[(9.0, 14.5), (9.0, 19.5)]);
+        }
+        Icon::Bookmark => path(&[
+            (7.0, 4.0),
+            (17.0, 4.0),
+            (17.0, 20.0),
+            (12.0, 16.0),
+            (7.0, 20.0),
+            (7.0, 4.0),
+        ]),
+        Icon::Contents => {
+            for y in [6.0, 12.0, 18.0] {
+                path(&[(9.0, y), (20.0, y)]);
+                painter.circle_filled(grid(4.5, y), 1.2 * unit, color);
+            }
+        }
+        Icon::Check => path(&[(5.0, 12.5), (10.0, 17.0), (19.0, 7.0)]),
+        Icon::Library => {
+            path(&[(4.0, 4.0), (4.0, 20.0)]);
+            path(&[(8.5, 4.0), (8.5, 20.0)]);
+            path(&[
+                (13.0, 6.0),
+                (17.2, 4.9),
+                (21.0, 18.8),
+                (16.8, 19.9),
+                (13.0, 6.0),
+            ]);
+        }
+        Icon::Explore => {
+            painter.circle_stroke(c, 9.0 * unit, stroke);
+            path(&[
+                (15.5, 8.5),
+                (13.5, 13.5),
+                (8.5, 15.5),
+                (10.5, 10.5),
+                (15.5, 8.5),
+            ]);
+        }
+        Icon::Extensions => {
+            for (x, y) in [(4.0, 4.0), (13.0, 4.0), (4.0, 13.0)] {
+                square(Rect::from_min_max(grid(x, y), grid(x + 7.0, y + 7.0)));
+            }
+            path(&[(16.5, 13.0), (16.5, 20.0)]);
+            path(&[(13.0, 16.5), (20.0, 16.5)]);
+        }
+        Icon::Settings => {
+            for (a, b, y) in [
+                (4.0, 13.0, 7.0),
+                (17.0, 20.0, 7.0),
+                (4.0, 7.0, 17.0),
+                (11.0, 20.0, 17.0),
+            ] {
+                path(&[(a, y), (b, y)]);
+            }
+            path(&[(15.0, 5.0), (15.0, 9.0)]);
+            path(&[(9.0, 15.0), (9.0, 19.0)]);
+        }
         Icon::Back => {
             line(at(0.5, -1.0), at(-0.5, 0.0));
             line(at(-0.5, 0.0), at(0.5, 1.0));

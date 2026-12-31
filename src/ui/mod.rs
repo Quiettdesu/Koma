@@ -2,6 +2,7 @@
 //! portadas.
 
 pub mod i18n;
+pub mod shell;
 pub mod text;
 pub mod theme;
 pub mod toast;

@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
 use eframe::egui::{
-    self, Align, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder,
+    self, Align, Context, Layout, RichText, ScrollArea, Sense, Stroke, Ui, UiBuilder,
 };
 
 use super::view::{GRID_GAP, grid_metrics, prefetch_cover_if_any};
@@ -28,11 +28,11 @@ use crate::repos::opds::{
 use crate::repos::store::ReposStore;
 use crate::ui::Palette;
 use crate::ui::text::bold_font;
-use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_CONTROL, lerp_color};
+use crate::ui::theme::{MOTION, RADIUS_CONTROL};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    chip, cover_size, empty_state, paint_shadow, primary_button, progress_bar, remote_cover,
-    secondary_button, text_input,
+    CARD_FIXED_EXTRA, chip, cover_card, cover_size, empty_state, primary_button, progress_bar,
+    remote_cover, secondary_button, text_input,
 };
 
 /// Las portadas OPDS ya vienen con URL absoluta; la base solo debe ser válida.
@@ -735,7 +735,7 @@ fn show_page(
             }
             if !cards.is_empty() {
                 let (columns, width) = grid_metrics(ui.available_width());
-                let height = cover_size(width - 14.0).y + 66.0;
+                let height = cover_size(width).y + CARD_FIXED_EXTRA;
                 ui.spacing_mut().item_spacing = egui::vec2(GRID_GAP, GRID_GAP);
                 for line in cards.chunks(columns) {
                     let size = egui::vec2(ui.available_width(), height);
@@ -848,59 +848,38 @@ fn book_card(
     palette: &Palette,
     lang: Language,
 ) -> bool {
-    let response = ui
-        .interact(rect, id, Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    response
-        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, entry.title.as_str()));
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(id.with("hover"), response.hovered(), MOTION);
-    paint_shadow(ui.painter(), rect, palette, t);
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(rect)
-            .layout(Layout::top_down(Align::LEFT)),
+    let cover_size = cover_size(rect.width());
+    let author = entry.author.clone().unwrap_or_default();
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect));
+    let (_, open) = cover_card(
+        &mut child,
+        id,
+        cover_size,
+        rect.width(),
+        palette,
+        lang,
         |ui| {
-            egui::Frame::new()
-                .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-                .stroke(Stroke::new(
-                    1.0,
-                    lerp_color(palette.border, palette.accent, t * 0.55),
-                ))
-                .corner_radius(RADIUS_CARD)
-                .inner_margin(Margin::same(6))
-                .show(ui, |ui| {
-                    ui.set_width(rect.width() - 14.0);
-                    ui.set_height(rect.height() - 14.0);
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    remote_cover(
-                        ui,
-                        covers,
-                        COVER_BASE,
-                        thumbnail(entry),
-                        cover_size(rect.width() - 14.0),
-                        GRID_COVER_EDGE,
-                        palette,
-                        lang,
-                        &entry.title,
-                        Sense::hover(),
-                    );
-                    ui.add_space(8.0);
-                    let title = RichText::new(&entry.title)
-                        .font(bold_font(13.0))
-                        .color(palette.text);
-                    ui.add(egui::Label::new(title).truncate().selectable(false));
-                    if let Some(author) = &entry.author {
-                        ui.add_space(3.0);
-                        let author = RichText::new(author).size(11.5).color(palette.muted);
-                        ui.add(egui::Label::new(author).truncate().selectable(false));
-                    }
-                });
+            remote_cover(
+                ui,
+                covers,
+                COVER_BASE,
+                thumbnail(entry),
+                cover_size,
+                GRID_COVER_EDGE,
+                palette,
+                lang,
+                &entry.title,
+                Sense::hover(),
+            )
+            .0
         },
+        &entry.title,
+        RichText::new(author).color(palette.muted),
+        None,
+        None,
+        |_| {},
     );
-    focus_ring(ui, &response, RADIUS_CARD, palette);
-    response.on_hover_text(&entry.title).clicked()
+    open
 }
 
 #[cfg(test)]

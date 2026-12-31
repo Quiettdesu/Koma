@@ -1,22 +1,21 @@
 //! Pestaña Extensiones: actualizaciones pendientes, instaladas y catálogo
 //! disponible priorizado por idioma de interfaz e idiomas preferidos.
 
-use eframe::egui::{
-    self, Align, Color32, Context, Layout, Margin, RichText, ScrollArea, Stroke, Ui,
-};
+use eframe::egui::{self, Align, Color32, Context, Layout, RichText, ScrollArea, Stroke, Ui};
 
 use crate::core::settings::{AppSettings, Language, language_label};
 use crate::repos::images::{RemoteImageCache, RemoteImageState, remote_icon_key};
 use crate::repos::suwayomi::{ConnectionStatus, Extension, SuwayomiController, resolve_image_url};
 use crate::ui::Palette;
 use crate::ui::i18n::is_multi_language;
-use crate::ui::text::bold_font;
-use crate::ui::theme::{RADIUS_CARD, lerp_color};
+use crate::ui::text::{bold_font, title_font};
+use crate::ui::theme::{RADIUS_CONTROL, lerp_color};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    chip, chip_accent, chip_colored, compact_button, paint_cover_fill, primary_button,
-    quiet_button, secondary_button, segmented_tab, segmented_track, status_dot, text_input,
+    chip, chip_colored, initials, page_title, paint_cover_fill, primary_button, secondary_button,
+    segmented, status_dot, text_input,
 };
+use crate::ui::window::{Icon, icon_button, paint_icon};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExtSection {
@@ -25,8 +24,8 @@ pub enum ExtSection {
     Available,
 }
 
-const EXT_ROW_HEIGHT: f32 = 60.0;
-const ICON_SIZE: f32 = 34.0;
+const EXT_ROW_HEIGHT: f32 = 68.0;
+const ICON_SIZE: f32 = 36.0;
 
 /// Resultado de dibujar la pestaña Extensiones.
 #[derive(Debug, Default)]
@@ -84,93 +83,72 @@ impl ExtensionsView {
         let mut uninstall_action: Option<String> = None;
 
         ui.horizontal(|ui| {
-            ui.heading(lang.pick("Extensiones", "Extensions"));
+            page_title(ui, lang.pick("Extensiones", "Extensions"), palette);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let checking = matches!(
+                    suwayomi.status,
+                    ConnectionStatus::Checking | ConnectionStatus::Starting
+                );
+                let check =
+                    secondary_button(lang.pick("Comprobar conexión", "Check connection"), palette);
+                if ui.add_enabled(!checking, check).clicked() {
+                    suwayomi.probe(ctx);
+                }
                 let (label, color) = status_badge(&suwayomi.status, lang, palette);
                 status_dot(ui, color, label, palette);
             });
         });
-        ui.add_space(10.0);
+        ui.label(
+            RichText::new(lang.pick(
+                "El idioma de fuente es el de los capítulos. El de la app se cambia en Ajustes.",
+                "Source language is the chapters' one. The app's language is set in Settings.",
+            ))
+            .size(13.0)
+            .color(palette.muted),
+        );
+        ui.add_space(16.0);
 
         if !suwayomi.status.is_connected() {
-            egui::Frame::new()
-                .fill(palette.card_bg)
-                .stroke(Stroke::new(1.0, palette.border))
-                .corner_radius(RADIUS_CARD)
-                .inner_margin(Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "Conectate a Suwayomi para ver y administrar extensiones.",
-                            "Connect to Suwayomi to browse and manage extensions.",
-                        ))
-                        .color(palette.muted),
-                    );
-                    ui.add_space(10.0);
-                    if ui
-                        .add(secondary_button(
-                            lang.pick(
-                                "Ir a Repositorios y servidor",
-                                "Go to Repositories & server",
-                            ),
-                            palette,
-                        ))
-                        .clicked()
-                    {
-                        outcome.go_server_settings = true;
-                    }
-                });
+            ui.label(lang.pick(
+                "Conectate a Suwayomi para ver y administrar extensiones.",
+                "Connect to Suwayomi to browse and manage extensions.",
+            ));
+            ui.add_space(8.0);
+            let go = lang.pick(
+                "Ir a Repositorios y servidor",
+                "Go to Repositories & server",
+            );
+            if ui.add(secondary_button(go, palette)).clicked() {
+                outcome.go_server_settings = true;
+            }
             return outcome;
         }
 
         let mut add_language: Option<String> = None;
         let mut remove_language: Option<String> = None;
 
-        // Barra compacta: búsqueda + filtro adulto + refrescar
-        ui.horizontal(|ui| {
-            let search_width = (ui.available_width() * 0.42).clamp(220.0, 420.0);
-            let filter_changed = ui
-                .add(
-                    text_input(
-                        &mut self.extension_filter,
-                        lang.pick(
-                            "Buscar extensión o idioma…",
-                            "Search extension or language…",
-                        ),
-                    )
-                    .desired_width(search_width),
-                )
-                .changed();
-            if ui
-                .checkbox(
-                    &mut settings.show_adult,
-                    lang.pick(
-                        "Incluir contenido adulto (18+)",
-                        "Include adult content (18+)",
-                    ),
-                )
-                .changed()
-            {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(12.0, 8.0);
+            let hint = lang.pick(
+                "Buscar extensión o idioma…",
+                "Search extension or language…",
+            );
+            let search = text_input(&mut self.extension_filter, hint).desired_width(260.0);
+            let filter_changed = ui.add(search).changed();
+            let mut hide_adult = !settings.show_adult;
+            let adult = lang.pick("Ocultar contenido 18+", "Hide 18+ content");
+            if ui.checkbox(&mut hide_adult, adult).changed() {
+                settings.show_adult = !hide_adult;
                 icons.cancel_pending();
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui
-                    .add_enabled(
-                        !suwayomi.catalog_loading,
-                        secondary_button(
-                            lang.pick("Actualizar catálogo", "Refresh catalog"),
-                            palette,
-                        ),
-                    )
-                    .clicked()
-                {
-                    refresh_catalog = true;
-                }
-                if suwayomi.catalog_loading {
-                    ui.spinner();
-                }
-            });
+            let reload = lang.pick("Actualizar catálogo", "Refresh catalog");
+            let reload = secondary_button(reload, palette);
+            if ui.add_enabled(!suwayomi.catalog_loading, reload).clicked() {
+                refresh_catalog = true;
+            }
+            if suwayomi.catalog_loading {
+                ui.spinner();
+            }
             if filter_changed {
                 icons.cancel_pending();
             }
@@ -180,16 +158,15 @@ impl ExtensionsView {
             ui.label(RichText::new(error).size(11.5).color(palette.error));
         }
 
-        ui.add_space(6.0);
-        // Idiomas preferidos (chips editables de 24 px)
+        ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
             ui.label(
-                RichText::new(lang.pick("Idiomas preferidos:", "Preferred languages:"))
-                    .size(12.0)
+                RichText::new(lang.pick("Idioma de fuente", "Source language"))
+                    .size(13.0)
                     .color(palette.muted),
             );
-            let ui_chip = format!("{} ({})", lang.native_name(), lang.code());
+            let ui_chip = lang.native_name().to_owned();
             lang_chip(
                 ui,
                 &ui_chip,
@@ -251,7 +228,7 @@ impl ExtensionsView {
         if let Some(code) = remove_language {
             settings.remove_preferred_language(&code);
         }
-        ui.add_space(10.0);
+        ui.add_space(16.0);
 
         let lists = build_extension_lists(suwayomi, settings, &self.extension_filter, lang);
         let counts = (
@@ -267,38 +244,37 @@ impl ExtensionsView {
             self.selected_section = Some(ExtSection::Installed);
         }
 
-        let section_items = [
-            (
-                ExtSection::Updates,
-                format!("{} ({})", lang.pick("Actualizaciones", "Updates"), counts.0),
-            ),
-            (
-                ExtSection::Installed,
-                format!("{} ({})", lang.pick("Instaladas", "Installed"), counts.1),
-            ),
-            (
-                ExtSection::Available,
-                format!("{} ({})", lang.pick("Disponibles", "Available"), counts.2),
-            ),
-        ];
-        let label_refs: Vec<&str> = section_items.iter().map(|(_, l)| l.as_str()).collect();
-        segmented_track(ui, &label_refs, palette, |ui| {
-            for (candidate, label) in &section_items {
-                let candidate = *candidate;
-                if segmented_tab(ui, label, section == candidate, palette).clicked() {
-                    if candidate == ExtSection::Updates && counts.0 == 0 {
-                        // Salto directo a Instaladas si no hay actualizaciones.
-                        self.selected_section = Some(ExtSection::Installed);
-                        section = ExtSection::Installed;
-                    } else {
-                        self.selected_section = Some(candidate);
-                        section = candidate;
-                    }
-                    icons.cancel_pending();
+        let updates = format!("{} ({})", lang.pick("Actualizaciones", "Updates"), counts.0);
+        let installed = format!("{} ({})", lang.pick("Instaladas", "Installed"), counts.1);
+        let available = format!("{} ({})", lang.pick("Disponibles", "Available"), counts.2);
+        ui.horizontal(|ui| {
+            let options = [
+                (ExtSection::Updates, updates.as_str()),
+                (ExtSection::Installed, installed.as_str()),
+                (ExtSection::Available, available.as_str()),
+            ];
+            if segmented(ui, options, &mut section, palette) {
+                if section == ExtSection::Updates && counts.0 == 0 {
+                    // Salto directo a Instaladas si no hay actualizaciones.
+                    section = ExtSection::Installed;
                 }
+                self.selected_section = Some(section);
+                icons.cancel_pending();
+            }
+            if section == ExtSection::Updates {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let all = lang.pick("Actualizar todo", "Update all");
+                    let idle = suwayomi.busy_extensions.is_empty();
+                    if ui
+                        .add_enabled(idle, secondary_button(all, palette))
+                        .clicked()
+                    {
+                        update_all = true;
+                    }
+                });
             }
         });
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         let current_view = (self.extension_filter.clone(), section);
         if self.last_filter_seen.as_ref() != Some(&current_view) {
@@ -306,136 +282,39 @@ impl ExtensionsView {
             icons.cancel_pending();
         }
 
-        match section {
-            ExtSection::Updates => {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(lang.pick("Actualizaciones pendientes", "Pending updates"))
-                            .font(bold_font(14.0))
-                            .color(palette.text),
-                    );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        let any_busy = !suwayomi.busy_extensions.is_empty();
-                        if ui
-                            .add_enabled_ui(!any_busy, |ui| {
-                                primary_button(
-                                    ui,
-                                    lang.pick("Actualizar todo", "Update all"),
-                                    palette,
-                                )
-                            })
-                            .inner
-                            .clicked()
-                        {
-                            update_all = true;
-                        }
-                    });
-                });
-                ui.add_space(6.0);
-                self.show_rows(
-                    ui,
-                    suwayomi,
-                    icons,
-                    &lists.updates,
-                    true,
-                    palette,
-                    lang,
-                    &mut install_action,
-                    &mut uninstall_action,
-                );
-            }
-            ExtSection::Installed => {
-                ui.label(
-                    RichText::new(if lists.updates.is_empty() {
-                        if lang == Language::Es {
-                            format!(
-                                "Instaladas ({}) · No hay actualizaciones pendientes.",
-                                lists.installed.len()
-                            )
-                        } else {
-                            format!(
-                                "Installed ({}) · No pending updates.",
-                                lists.installed.len()
-                            )
-                        }
-                    } else if lang == Language::Es {
-                        format!(
-                            "Instaladas ({}) · {} actualización(es) disponible(s) en Actualizaciones.",
-                            lists.installed.len(),
-                            lists.updates.len()
-                        )
-                    } else {
-                        format!(
-                            "Installed ({}) · {} update(s) available in Updates.",
-                            lists.installed.len(),
-                            lists.updates.len()
-                        )
-                    })
-                    .size(12.5)
-                    .color(palette.muted),
-                );
-                ui.add_space(6.0);
-                if lists.installed.is_empty() {
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "Todavía no instalaste ninguna extensión.",
-                            "You haven't installed any extensions yet.",
-                        ))
-                        .color(palette.muted),
-                    );
-                } else {
-                    self.show_rows(
-                        ui,
-                        suwayomi,
-                        icons,
-                        &lists.installed,
-                        true,
-                        palette,
-                        lang,
-                        &mut install_action,
-                        &mut uninstall_action,
-                    );
-                }
-            }
-            ExtSection::Available => {
-                ui.label(
-                    RichText::new(if lang == Language::Es {
-                        format!(
-                            "Disponibles ({}) · por idioma preferido y nombre (Suwayomi no informa descargas)",
-                            lists.available.len()
-                        )
-                    } else {
-                        format!(
-                            "Available ({}) · by preferred language and name (Suwayomi reports no download counts)",
-                            lists.available.len()
-                        )
-                    })
-                    .size(12.5)
-                    .color(palette.muted),
-                );
-                ui.add_space(6.0);
-                if lists.available.is_empty() {
-                    ui.label(
-                        RichText::new(lang.pick(
-                            "No hay extensiones disponibles con los filtros actuales.",
-                            "No available extensions match the current filters.",
-                        ))
-                        .color(palette.muted),
-                    );
-                } else {
-                    self.show_rows(
-                        ui,
-                        suwayomi,
-                        icons,
-                        &lists.available,
-                        false,
-                        palette,
-                        lang,
-                        &mut install_action,
-                        &mut uninstall_action,
-                    );
-                }
-            }
+        let (indices, empty) = match section {
+            ExtSection::Updates => (
+                &lists.updates,
+                lang.pick("No hay actualizaciones pendientes.", "No updates pending."),
+            ),
+            ExtSection::Installed => (
+                &lists.installed,
+                lang.pick(
+                    "Todavía no instalaste ninguna extensión.",
+                    "You haven't installed any extensions yet.",
+                ),
+            ),
+            ExtSection::Available => (
+                &lists.available,
+                lang.pick(
+                    "No hay extensiones disponibles con los filtros actuales.",
+                    "No available extensions match the current filters.",
+                ),
+            ),
+        };
+        if indices.is_empty() {
+            ui.label(RichText::new(empty).color(palette.muted));
+        } else {
+            self.show_rows(
+                ui,
+                suwayomi,
+                icons,
+                indices,
+                palette,
+                lang,
+                &mut install_action,
+                &mut uninstall_action,
+            );
         }
 
         if refresh_catalog {
@@ -473,7 +352,6 @@ impl ExtensionsView {
         suwayomi: &SuwayomiController,
         icons: &mut RemoteImageCache,
         indices: &[usize],
-        installed_section: bool,
         palette: &Palette,
         lang: Language,
         install_action: &mut Option<(String, bool)>,
@@ -490,157 +368,151 @@ impl ExtensionsView {
                     let Some(extension) = suwayomi.extensions.get(index) else {
                         continue;
                     };
-                    let row_width = ui.available_width();
-                    let row_left = ui.cursor().min.x;
-                    let row_top = ui.cursor().min.y;
+                    let size = egui::vec2(ui.available_width(), EXT_ROW_HEIGHT);
+                    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+                    ui.painter().hline(
+                        rect.x_range(),
+                        rect.bottom() - 0.5,
+                        Stroke::new(1.0, palette.border),
+                    );
+                    let mut row_ui = ui.new_child(
+                        egui::UiBuilder::new()
+                            .id_salt(("extension", &extension.pkg_name))
+                            .max_rect(rect)
+                            .layout(Layout::left_to_right(Align::Center)),
+                    );
+                    let ui = &mut row_ui;
+                    ui.spacing_mut().item_spacing.x = 12.0;
 
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(row_width, EXT_ROW_HEIGHT),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            ui.spacing_mut().item_spacing.x = 12.0;
-                            let icon_key =
-                                resolve_image_url(&suwayomi.config.url, &extension.icon_url).map(
-                                    |url| {
-                                        let key = remote_icon_key(&url, 72);
-                                        icons.ensure(&key, &url, 72);
-                                        (key, url)
-                                    },
-                                );
-                            let (icon_rect, _) = ui.allocate_exact_size(
-                                egui::vec2(ICON_SIZE, ICON_SIZE),
-                                egui::Sense::hover(),
-                            );
-                            let painter = ui.painter_at(icon_rect);
-                            painter.rect_filled(icon_rect, 8.0, palette.chip_bg);
-                            if let Some((key, _)) = &icon_key
-                                && let Some(RemoteImageState::Ready(texture)) = icons.get(key)
-                            {
-                                paint_cover_fill(&painter, texture, icon_rect);
+                    let (tile, _) = ui.allocate_exact_size(
+                        egui::vec2(ICON_SIZE, ICON_SIZE),
+                        egui::Sense::hover(),
+                    );
+                    let painter = ui.painter_at(tile);
+                    painter.rect_filled(tile, RADIUS_CONTROL, palette.chip_bg);
+                    let texture = resolve_image_url(&suwayomi.config.url, &extension.icon_url)
+                        .and_then(|url| {
+                            let key = remote_icon_key(&url, 72);
+                            icons.ensure(&key, &url, 72);
+                            match icons.get(&key) {
+                                Some(RemoteImageState::Ready(texture)) => Some(texture),
+                                _ => None,
                             }
+                        });
+                    if let Some(texture) = texture {
+                        paint_cover_fill(&painter, texture, tile);
+                    } else {
+                        painter.text(
+                            tile.center(),
+                            egui::Align2::CENTER_CENTER,
+                            initials(&extension.name),
+                            bold_font(13.0),
+                            palette.text,
+                        );
+                    }
 
-                            let remaining = ui.available_width().max(140.0);
-                            let actions_width = (remaining * 0.28).clamp(180.0, 232.0);
-                            let info_width = (remaining - actions_width - 12.0).max(100.0);
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(info_width, EXT_ROW_HEIGHT - 12.0),
-                                Layout::top_down(Align::LEFT),
-                                |ui| {
-                                    ui.set_width(info_width);
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    ui.add(
-                                        egui::Label::new(
-                                            RichText::new(&extension.name)
-                                                .font(bold_font(13.0))
-                                                .color(palette.text),
-                                        )
-                                        .truncate(),
-                                    )
-                                    .on_hover_text(&extension.pkg_name);
+                    let actions_width = 150.0;
+                    let info_width = (ui.available_width() - actions_width - 12.0).max(100.0);
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(info_width, 44.0),
+                        Layout::top_down(Align::LEFT),
+                        |ui| {
+                            ui.set_width(info_width);
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&extension.name)
+                                        .font(title_font(15.0))
+                                        .color(palette.text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&extension.pkg_name);
 
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 6.0;
-                                        if !extension.lang.trim().is_empty() {
-                                            let code = if is_multi_language(&extension.lang) {
-                                                "Multi".to_owned()
-                                            } else {
-                                                extension.lang.to_uppercase()
-                                            };
-                                            chip(ui, &code, palette);
-                                        }
-                                        if !extension.version_name.trim().is_empty() {
-                                            let version = format!("v{}", extension.version_name);
-                                            chip(ui, &version, palette);
-                                        }
-                                        if extension.has_update && extension.is_installed {
-                                            let text = lang.pick("Actualización", "Update");
-                                            chip_accent(ui, text, palette);
-                                        }
-                                        let warnings = [
-                                            (
-                                                extension.is_obsolete && extension.is_installed,
-                                                lang.pick("Obsoleta", "Obsolete"),
-                                                palette.error,
-                                            ),
-                                            (extension.is_adult(), "18+", palette.warn),
-                                        ];
-                                        for (shown, text, color) in warnings {
-                                            if shown {
-                                                let fill = lerp_color(palette.card_bg, color, 0.2);
-                                                chip_colored(ui, text, fill, color, palette);
-                                            }
-                                        }
-                                    });
-                                },
-                            );
-
-                            ui.allocate_ui_with_layout(
-                                egui::vec2(actions_width, EXT_ROW_HEIGHT - 12.0),
-                                Layout::right_to_left(Align::Center),
-                                |ui| {
-                                    ui.set_width(actions_width);
-                                    ui.spacing_mut().item_spacing.x = 8.0;
-                                    let busy =
-                                        suwayomi.busy_extensions.contains(&extension.pkg_name);
-                                    if busy {
-                                        ui.spinner();
-                                        return;
-                                    }
-                                    if installed_section && extension.is_installed {
-                                        if ui
-                                            .add_sized(
-                                                [106.0, 28.0],
-                                                quiet_button(
-                                                    lang.pick("Desinstalar", "Uninstall"),
-                                                    palette,
-                                                ),
-                                            )
-                                            .clicked()
-                                        {
-                                            *uninstall_action = Some(extension.pkg_name.clone());
-                                        }
-                                        if extension.has_update
-                                            && ui
-                                                .add_sized(
-                                                    [98.0, 28.0],
-                                                    compact_button(
-                                                        lang.pick("Actualizar", "Update"),
-                                                        palette,
-                                                    ),
-                                                )
-                                                .clicked()
-                                        {
-                                            *install_action =
-                                                Some((extension.pkg_name.clone(), true));
-                                        }
-                                    } else if !extension.is_installed
-                                        && ui
-                                            .add_sized(
-                                                [96.0, 28.0],
-                                                compact_button(
-                                                    lang.pick("Instalar", "Install"),
-                                                    palette,
-                                                ),
-                                            )
-                                            .clicked()
-                                    {
-                                        *install_action = Some((extension.pkg_name.clone(), false));
-                                    }
-                                },
-                            );
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                let (icon, status, color) =
+                                    extension_status(extension, lang, palette);
+                                if let Some(icon) = icon {
+                                    let (mark, _) = ui.allocate_exact_size(
+                                        egui::vec2(14.0, 14.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_icon(ui.painter(), icon, mark.center(), 6.0, color);
+                                }
+                                ui.label(RichText::new(status).size(12.0).color(color));
+                                if !extension.lang.trim().is_empty() {
+                                    let code = if is_multi_language(&extension.lang) {
+                                        "Multi".to_owned()
+                                    } else {
+                                        extension.lang.to_uppercase()
+                                    };
+                                    chip(ui, &code, palette);
+                                }
+                                if extension.is_adult() {
+                                    let fill = lerp_color(palette.card_bg, palette.warn, 0.2);
+                                    chip_colored(ui, "18+", fill, palette.warn, palette);
+                                }
+                                if !extension.version_name.trim().is_empty() {
+                                    let version = format!("v{}", extension.version_name);
+                                    ui.label(
+                                        RichText::new(version).size(12.0).color(palette.muted),
+                                    );
+                                }
+                            });
                         },
                     );
 
-                    let line_y = row_top + EXT_ROW_HEIGHT + 3.5;
-                    ui.painter().line_segment(
-                        [
-                            egui::pos2(row_left, line_y),
-                            egui::pos2(row_left + row_width, line_y),
-                        ],
-                        Stroke::new(1.0, palette.border.gamma_multiply(0.6)),
-                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        if suwayomi.busy_extensions.contains(&extension.pkg_name) {
+                            ui.spinner();
+                        } else if extension.is_installed {
+                            let label = lang.pick("Más acciones", "More actions");
+                            let more = icon_button(ui, Icon::More, label, true, palette);
+                            egui::Popup::menu(&more).show(|ui| {
+                                let uninstall = lang.pick("Desinstalar", "Uninstall");
+                                if ui.button(uninstall).clicked() {
+                                    *uninstall_action = Some(extension.pkg_name.clone());
+                                    ui.close();
+                                }
+                            });
+                            let update = lang.pick("Actualizar", "Update");
+                            if extension.has_update && primary_button(ui, update, palette).clicked()
+                            {
+                                *install_action = Some((extension.pkg_name.clone(), true));
+                            }
+                        } else {
+                            let install = lang.pick("Instalar", "Install");
+                            if ui.add(secondary_button(install, palette)).clicked() {
+                                *install_action = Some((extension.pkg_name.clone(), false));
+                            }
+                        }
+                    });
                 }
             });
+    }
+}
+
+/// Lo que hay que saber de una extensión, con su icono y su color.
+fn extension_status(
+    extension: &Extension,
+    lang: Language,
+    palette: &Palette,
+) -> (Option<Icon>, &'static str, Color32) {
+    if !extension.is_installed {
+        (None, lang.pick("Disponible", "Available"), palette.muted)
+    } else if extension.has_update {
+        let text = lang.pick("Actualización disponible", "Update available");
+        (Some(Icon::Download), text, palette.accent)
+    } else if extension.is_obsolete {
+        (None, lang.pick("Obsoleta", "Obsolete"), palette.error)
+    } else {
+        (
+            Some(Icon::Check),
+            lang.pick("Instalada", "Installed"),
+            palette.ok,
+        )
     }
 }
 
@@ -778,10 +650,10 @@ fn lang_chip(
         palette.text
     };
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 6, fill);
+    painter.rect_filled(rect, 12, fill);
     painter.rect_stroke(
         rect,
-        6,
+        12,
         Stroke::new(1.0, palette.border),
         egui::StrokeKind::Inside,
     );

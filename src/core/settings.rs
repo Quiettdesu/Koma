@@ -273,8 +273,14 @@ pub enum AccentColor {
     Blue,
     Teal,
     Green,
+    /// El ámbar del diseño. Antes el acento por defecto se guardaba como
+    /// «orange» y era este mismo tono.
     #[default]
+    #[serde(alias = "orange")]
+    Amber,
+    #[serde(rename = "tangerine")]
     Orange,
+    Sand,
     Pink,
     /// También recibe los nombres desconocidos: un acento de otra versión no
     /// debe invalidar todo `settings.json`.
@@ -283,8 +289,10 @@ pub enum AccentColor {
 }
 
 impl AccentColor {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 8] = [
+        Self::Amber,
         Self::Orange,
+        Self::Sand,
         Self::Indigo,
         Self::Blue,
         Self::Teal,
@@ -294,6 +302,8 @@ impl AccentColor {
 
     pub fn label(self, lang: Language) -> &'static str {
         match self {
+            Self::Amber => lang.pick("Ámbar", "Amber"),
+            Self::Sand => lang.pick("Arena", "Sand"),
             Self::Indigo => lang.pick("Índigo", "Indigo"),
             Self::Blue => lang.pick("Azul", "Blue"),
             Self::Teal => lang.pick("Turquesa", "Teal"),
@@ -416,7 +426,7 @@ impl Default for AppSettings {
         Self {
             language: Language::Es,
             theme: ThemePreference::System,
-            accent: AccentColor::Orange,
+            accent: AccentColor::Amber,
             onboarding_done: false,
             preferred_languages: Vec::new(),
             show_adult: false,

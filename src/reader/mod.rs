@@ -2,6 +2,7 @@
 
 pub mod book;
 pub mod cache;
+pub mod chrome;
 pub mod epub;
 pub mod help;
 pub mod highlight;

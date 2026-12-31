@@ -9,25 +9,25 @@ use eframe::egui::{
 
 use crate::core::settings::{AccentColor, Background, ThemePreference};
 
-/// Radios entre 8 y 12: superficies 12, controles 8.
-pub const RADIUS_CARD: u8 = 12;
-pub const RADIUS_TRACK: u8 = 10;
+/// Radios del estilo «editorial oscuro»: portadas casi rectas, controles 8.
+pub const RADIUS_CARD: u8 = 10;
+pub const RADIUS_TRACK: u8 = 9;
 pub const RADIUS_CONTROL: u8 = 8;
 pub const RADIUS_CHIP: u8 = 6;
-pub const RADIUS_COVER: u8 = 8;
+pub const RADIUS_COVER: u8 = 4;
 /// Alto de botones, campos y pestañas.
-pub const CONTROL_HEIGHT: f32 = 32.0;
+pub const CONTROL_HEIGHT: f32 = 34.0;
 
 /// Duración de las transiciones de estado (hover, selección, aparición).
 pub const MOTION: f32 = 0.16;
 
 /// El lector es siempre oscuro, sea cual sea el tema de la interfaz.
-pub const READER_BG: Color32 = Color32::from_rgb(7, 7, 9);
-pub const READER_PAGE_PLACEHOLDER: Color32 = Color32::from_rgb(18, 18, 22);
-pub const READER_ERROR_PLACEHOLDER: Color32 = Color32::from_rgb(24, 25, 32);
-pub const READER_TEXT: Color32 = Color32::from_rgb(205, 207, 215);
-pub const READER_MUTED: Color32 = Color32::from_rgb(135, 140, 156);
-pub const READER_RULE: Color32 = Color32::from_rgb(38, 40, 50);
+pub const READER_BG: Color32 = Color32::from_rgb(14, 12, 10);
+pub const READER_PAGE_PLACEHOLDER: Color32 = Color32::from_rgb(29, 25, 22);
+pub const READER_ERROR_PLACEHOLDER: Color32 = Color32::from_rgb(38, 33, 29);
+pub const READER_TEXT: Color32 = Color32::from_rgb(198, 187, 171);
+pub const READER_MUTED: Color32 = Color32::from_rgb(156, 146, 132);
+pub const READER_RULE: Color32 = Color32::from_rgb(47, 41, 36);
 
 /// Fondo y tintas de un fondo de lectura elegido.
 #[derive(Debug, Clone, Copy)]
@@ -82,7 +82,13 @@ pub struct Palette {
     pub border_strong: Color32,
     pub input_bg: Color32,
     pub text: Color32,
+    /// Texto secundario, entre `text` y `muted`.
+    pub text_soft: Color32,
     pub muted: Color32,
+    /// Fondo del menú lateral.
+    pub rail: Color32,
+    /// Relleno de la opción elegida de un selector. No lleva texto `muted`.
+    pub selected: Color32,
     pub accent: Color32,
     pub on_accent: Color32,
     pub error: Color32,
@@ -100,50 +106,59 @@ pub struct Palette {
 
 impl Palette {
     pub fn for_mode(dark: bool) -> Self {
+        let rgb = Color32::from_rgb;
+        let tint = Color32::from_rgba_unmultiplied;
         if dark {
-            // Superficies escalonadas: lienzo, superficie y elevada.
+            // Negro cálido escalonado: lienzo, superficie, elevada y menú.
             Self {
                 dark: true,
-                panel_bg: Color32::from_rgb(11, 13, 16),
-                card_bg: Color32::from_rgb(18, 22, 28),
-                card_hover: Color32::from_rgb(29, 35, 45),
-                elevated: Color32::from_rgb(24, 29, 38),
-                border: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-                border_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 46),
-                input_bg: Color32::from_rgb(18, 22, 28),
-                text: Color32::from_rgb(234, 237, 243),
-                muted: Color32::from_rgb(154, 163, 178),
-                accent: Color32::from_rgb(245, 158, 11),
-                on_accent: Color32::from_rgb(20, 14, 4),
-                error: Color32::from_rgb(244, 132, 132),
-                ok: Color32::from_rgb(124, 206, 160),
-                warn: Color32::from_rgb(234, 188, 108),
-                chip_bg: Color32::from_rgb(24, 29, 38),
-                glass: Color32::from_rgba_unmultiplied(24, 29, 38, 150),
-                glass_solid: Color32::from_rgba_unmultiplied(24, 29, 38, 242),
-                glass_edge: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
+                panel_bg: rgb(21, 18, 16),
+                card_bg: rgb(29, 25, 22),
+                card_hover: rgb(38, 33, 29),
+                elevated: rgb(47, 41, 36),
+                border: tint(241, 233, 220, 26),
+                border_strong: tint(241, 233, 220, 56),
+                input_bg: rgb(29, 25, 22),
+                text: rgb(241, 233, 220),
+                text_soft: rgb(198, 187, 171),
+                muted: rgb(156, 146, 132),
+                rail: rgb(16, 14, 12),
+                selected: rgb(58, 50, 43),
+                accent: rgb(232, 163, 61),
+                on_accent: rgb(28, 20, 6),
+                error: rgb(242, 135, 122),
+                ok: rgb(143, 199, 164),
+                warn: rgb(234, 188, 108),
+                chip_bg: rgb(38, 33, 29),
+                glass: tint(29, 25, 22, 150),
+                glass_solid: tint(29, 25, 22, 245),
+                glass_edge: tint(241, 233, 220, 16),
             }
         } else {
+            // La misma escala en papel.
             Self {
                 dark: false,
-                panel_bg: Color32::from_rgb(244, 245, 250),
-                card_bg: Color32::from_rgb(255, 255, 255),
-                card_hover: Color32::from_rgb(232, 235, 246),
-                elevated: Color32::from_rgb(255, 255, 255),
-                border: Color32::from_rgb(224, 227, 238),
-                border_strong: Color32::from_rgb(194, 200, 220),
-                input_bg: Color32::from_rgb(248, 249, 252),
-                text: Color32::from_rgb(23, 26, 38),
-                muted: Color32::from_rgb(92, 99, 118),
-                accent: Color32::from_rgb(164, 70, 0),
-                on_accent: Color32::from_rgb(255, 255, 255),
-                error: Color32::from_rgb(196, 43, 56),
-                ok: Color32::from_rgb(25, 122, 76),
-                warn: Color32::from_rgb(154, 91, 11),
-                chip_bg: Color32::from_rgb(237, 239, 247),
-                glass: Color32::from_rgba_unmultiplied(255, 255, 255, 178),
-                glass_solid: Color32::from_rgba_unmultiplied(255, 255, 255, 236),
-                glass_edge: Color32::from_rgba_unmultiplied(255, 255, 255, 235),
+                panel_bg: rgb(244, 238, 227),
+                card_bg: rgb(251, 247, 239),
+                card_hover: rgb(235, 227, 213),
+                elevated: rgb(255, 252, 246),
+                border: tint(35, 29, 23, 30),
+                border_strong: tint(35, 29, 23, 72),
+                input_bg: rgb(251, 247, 239),
+                text: rgb(35, 29, 23),
+                text_soft: rgb(79, 70, 59),
+                muted: rgb(101, 90, 76),
+                rail: rgb(235, 227, 213),
+                selected: rgb(224, 213, 195),
+                accent: rgb(136, 78, 8),
+                on_accent: rgb(255, 255, 255),
+                error: rgb(176, 40, 46),
+                ok: rgb(29, 111, 68),
+                warn: rgb(136, 80, 8),
+                chip_bg: rgb(235, 227, 213),
+                glass: tint(251, 247, 239, 178),
+                glass_solid: tint(251, 247, 239, 238),
+                glass_edge: tint(255, 255, 255, 235),
             }
         }
     }
@@ -151,12 +166,14 @@ impl Palette {
     /// Reemplaza el acento por el tono de `accent` verificado para este modo.
     pub fn with_accent(mut self, accent: AccentColor) -> Self {
         let (dark, light) = match accent {
-            AccentColor::Indigo => ((140, 158, 255), (79, 70, 229)),
-            AccentColor::Blue => ((104, 178, 255), (0, 94, 196)),
-            AccentColor::Teal => ((84, 206, 206), (0, 108, 114)),
-            AccentColor::Green => ((120, 212, 144), (20, 112, 62)),
-            AccentColor::Orange => ((245, 158, 11), (164, 70, 0)),
-            AccentColor::Pink => ((255, 150, 188), (186, 24, 94)),
+            AccentColor::Amber => ((232, 163, 61), (136, 78, 8)),
+            AccentColor::Orange => ((242, 140, 75), (144, 68, 12)),
+            AccentColor::Sand => ((216, 186, 115), (108, 86, 24)),
+            AccentColor::Indigo => ((140, 158, 255), (70, 60, 214)),
+            AccentColor::Blue => ((104, 178, 255), (0, 86, 182)),
+            AccentColor::Teal => ((84, 206, 206), (0, 100, 106)),
+            AccentColor::Green => ((120, 212, 144), (16, 100, 54)),
+            AccentColor::Pink => ((255, 150, 188), (172, 20, 86)),
         };
         let (r, g, b) = if self.dark { dark } else { light };
         self.accent = Color32::from_rgb(r, g, b);
@@ -177,16 +194,7 @@ impl Palette {
             return self.bar_bg();
         }
         let [r, g, b, _] = self.bar_bg().to_srgba_unmultiplied();
-        Color32::from_rgba_unmultiplied(r, g, b, 232)
-    }
-
-    /// Relleno de lo seleccionado: superficie teñida con el acento.
-    pub fn selected_bg(&self) -> Color32 {
-        lerp_color(
-            self.card_bg,
-            self.accent,
-            if self.dark { 0.18 } else { 0.11 },
-        )
+        Color32::from_rgba_unmultiplied(r, g, b, 245)
     }
 
     /// Sombra en dos capas: contacto fijo y ambiente que crece con `lift` (0..=1).
@@ -396,7 +404,6 @@ pub fn apply_theme(ctx: &Context, preference: ThemePreference, accent: AccentCol
     ctx.set_visuals_of(Theme::Light, build_visuals(&light_palette));
     ctx.set_theme(if dark { Theme::Dark } else { Theme::Light });
 
-    let bold_family = FontFamily::Name(crate::ui::text::BOLD_FAMILY.into());
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         style.spacing.button_padding = egui::vec2(11.0, 5.0);
@@ -418,7 +425,7 @@ pub fn apply_theme(ctx: &Context, preference: ThemePreference, accent: AccentCol
 
         style
             .text_styles
-            .insert(TextStyle::Heading, FontId::new(20.0, bold_family.clone()));
+            .insert(TextStyle::Heading, crate::ui::text::title_font(20.0));
         style
             .text_styles
             .insert(TextStyle::Body, FontId::new(13.5, FontFamily::Proportional));
@@ -521,7 +528,7 @@ mod tests {
         for dark in [true, false] {
             for accent in AccentColor::ALL {
                 let palette = Palette::for_mode(dark).with_accent(accent);
-                for surface in [palette.panel_bg, palette.card_bg, palette.selected_bg()] {
+                for surface in [palette.panel_bg, palette.card_bg, palette.selected] {
                     let ratio = contrast_ratio(palette.accent, surface);
                     assert!(ratio >= 4.5, "{accent:?} dark={dark}: {ratio}");
                 }

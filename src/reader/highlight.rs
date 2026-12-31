@@ -255,7 +255,7 @@ impl Highlighter {
         let mut clear = None;
         egui::Area::new(egui::Id::unique("koma_highlight_tools"))
             .order(egui::Order::Foreground)
-            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -64.0))
+            .anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -120.0))
             .fade_in(false)
             .show(ctx, |ui| {
                 egui::Frame::new()

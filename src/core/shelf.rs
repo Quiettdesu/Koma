@@ -94,6 +94,7 @@ impl Shelf<'_> {
 }
 
 /// Una tarjeta de «Manhwa / Manga».
+#[derive(Clone, Copy)]
 pub enum Comic<'a> {
     /// Serie leída en Suwayomi, con su capítulo más reciente.
     Series(&'a RemoteProgress),

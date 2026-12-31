@@ -6,7 +6,9 @@ use std::sync::Arc;
 use crate::core::settings::BookFont;
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
-    self, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, RichText, TextFormat, Ui,
+    self, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, RichText, TextFormat,
+    Ui,
+    epaint::text::{FontTweak, VariationCoords},
 };
 
 use crate::ui::theme::Palette;
@@ -17,6 +19,12 @@ pub const BOLD_FAMILY: &str = "koma_bold";
 
 const SERIF_FAMILY: &str = "koma_serif";
 const SERIF_BOLD_FAMILY: &str = "koma_serif_bold";
+
+const UI_FONT: &[u8] = include_bytes!("../../assets/fonts/SourceSans3[wght].ttf");
+const SERIF_FONT: &[u8] = include_bytes!("../../assets/fonts/Literata[opsz,wght].ttf");
+/// Source Sans dibuja más chico que la letra de egui: con esto los tamaños de
+/// siempre se leen como los del diseño.
+const UI_SCALE: f32 = 1.08;
 
 /// Letra del texto de un libro.
 pub fn book_font(font: BookFont, size: f32, bold: bool) -> FontId {
@@ -33,6 +41,16 @@ pub fn book_font(font: BookFont, size: f32, bold: bool) -> FontId {
             FontId::new(size, FontFamily::Name(family.into()))
         }
     }
+}
+
+/// Títulos: Literata seminegrita.
+pub fn title_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SERIF_BOLD_FAMILY.into()))
+}
+
+/// Nombres de obras en listas y portadas: Literata normal.
+pub fn serif_font(size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(SERIF_FAMILY.into()))
 }
 
 pub fn bold_font(size: f32) -> FontId {
@@ -91,71 +109,6 @@ fn font_candidates() -> Vec<(&'static str, &'static str)> {
     }
 }
 
-/// Primera serif instalada, para el texto de los libros: normal y negrita.
-fn serif_candidates() -> Vec<(&'static str, &'static str)> {
-    if cfg!(windows) {
-        vec![(
-            r"C:\Windows\Fonts\georgia.ttf",
-            r"C:\Windows\Fonts\georgiab.ttf",
-        )]
-    } else {
-        vec![
-            (
-                "/usr/share/fonts/liberation/LiberationSerif-Regular.ttf",
-                "/usr/share/fonts/liberation/LiberationSerif-Bold.ttf",
-            ),
-            (
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
-                "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
-            ),
-            (
-                "/usr/share/fonts/TTF/DejaVuSerif.ttf",
-                "/usr/share/fonts/TTF/DejaVuSerif-Bold.ttf",
-            ),
-            (
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
-            ),
-            (
-                "/usr/share/fonts/noto/NotoSerif-Regular.ttf",
-                "/usr/share/fonts/noto/NotoSerif-Bold.ttf",
-            ),
-        ]
-    }
-}
-
-fn bold_candidates() -> Vec<(&'static str, &'static str)> {
-    #[cfg(target_os = "linux")]
-    {
-        vec![
-            (
-                "koma_bold_dejavu",
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-            ),
-            (
-                "koma_bold_dejavu2",
-                "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
-            ),
-            ("koma_bold_noto", "/usr/share/fonts/noto/NotoSans-Bold.ttf"),
-            (
-                "koma_bold_liberation",
-                "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
-            ),
-        ]
-    }
-    #[cfg(windows)]
-    {
-        vec![
-            ("koma_bold_segoe", r"C:\Windows\Fonts\segoeuib.ttf"),
-            ("koma_bold_arial", r"C:\Windows\Fonts\arialbd.ttf"),
-        ]
-    }
-    #[cfg(not(any(target_os = "linux", windows)))]
-    {
-        Vec::new()
-    }
-}
-
 /// Registra fuentes de respaldo del sistema para evitar glifos faltantes
 /// (cuadritos) en símbolos, estrellas y textos con emojis de las fuentes.
 pub fn configure_fonts(ctx: &Context) {
@@ -178,64 +131,38 @@ pub fn configure_fonts(ctx: &Context) {
         }
     }
 
-    let mut bold_family = Vec::new();
-    for (key, path) in bold_candidates() {
-        if let Ok(bytes) = std::fs::read(path) {
-            fonts
-                .font_data
-                .insert(key.to_owned(), Arc::new(FontData::from_owned(bytes)));
-            bold_family.push(key.to_owned());
-            break;
-        }
-    }
-    bold_family.extend(default_proportional.iter().cloned());
-    bold_family.extend(fallback_keys.iter().cloned());
-
-    if let Some(proportional) = fonts.families.get_mut(&FontFamily::Proportional) {
-        for key in &fallback_keys {
-            if !proportional.contains(key) {
-                proportional.push(key.clone());
-            }
-        }
+    // Las letras del diseño van dentro del programa; las del sistema quedan de
+    // respaldo para los símbolos que no traen.
+    let fallbacks: Vec<String> = default_proportional
+        .iter()
+        .chain(&fallback_keys)
+        .cloned()
+        .collect();
+    for (key, bytes, weight, scale) in [
+        ("koma_ui", UI_FONT, 400.0, UI_SCALE),
+        (BOLD_FAMILY, UI_FONT, 600.0, UI_SCALE),
+        (SERIF_FAMILY, SERIF_FONT, 400.0, 1.0),
+        (SERIF_BOLD_FAMILY, SERIF_FONT, 600.0, 1.0),
+    ] {
+        let tweak = FontTweak {
+            scale,
+            coords: VariationCoords::new([(b"wght", weight)]),
+            ..Default::default()
+        };
+        let data = FontData::from_static(bytes).tweak(tweak);
+        fonts.font_data.insert(key.to_owned(), Arc::new(data));
+        let mut family = vec![key.to_owned()];
+        family.extend(fallbacks.iter().cloned());
+        let name = if key == "koma_ui" {
+            FontFamily::Proportional
+        } else {
+            FontFamily::Name(key.into())
+        };
+        fonts.families.insert(name, family);
     }
     if let Some(monospace) = fonts.families.get_mut(&FontFamily::Monospace) {
-        for key in &fallback_keys {
-            if !monospace.contains(key) {
-                monospace.push(key.clone());
-            }
-        }
+        monospace.extend(fallback_keys);
     }
-    let serif = serif_candidates().into_iter().find_map(|(regular, bold)| {
-        Some((std::fs::read(regular).ok()?, std::fs::read(bold).ok()?))
-    });
-    // Sin serif instalada, «Serif» se ve como la de siempre.
-    let (mut regular, mut bold) = (default_proportional.clone(), bold_family.clone());
-    if let Some((regular_bytes, bold_bytes)) = serif {
-        for (family, key, bytes) in [
-            (&mut regular, "koma_serif", regular_bytes),
-            (&mut bold, "koma_serif_bold", bold_bytes),
-        ] {
-            fonts
-                .font_data
-                .insert(key.to_owned(), Arc::new(FontData::from_owned(bytes)));
-            family.insert(0, key.to_owned());
-        }
-    }
-    regular.extend(fallback_keys.iter().cloned());
-    fonts
-        .families
-        .insert(FontFamily::Name(SERIF_FAMILY.into()), regular);
-    fonts
-        .families
-        .insert(FontFamily::Name(SERIF_BOLD_FAMILY.into()), bold);
-    fonts.families.insert(
-        FontFamily::Name(BOLD_FAMILY.into()),
-        if bold_family.is_empty() {
-            default_proportional
-        } else {
-            bold_family
-        },
-    );
     ctx.set_fonts(fonts);
 }
 

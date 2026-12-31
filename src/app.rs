@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use eframe::egui::{
-    self, Align, Color32, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui,
+    self, Align, Color32, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, StrokeKind,
+    Ui,
 };
 
 use crate::core::backup::{Backup, read_backup, write_backup};
@@ -51,26 +52,26 @@ use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{ConnectionStatus, MangaSummary, SuwayomiController, thumbnail_path};
 use crate::repos::view::ExtensionsView;
 use crate::ui::Palette;
-use crate::ui::text::{bold_font, configure_fonts};
+use crate::ui::shell;
+use crate::ui::text::{bold_font, configure_fonts, serif_font};
 use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_COVER, apply_theme, lerp_color};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    accent_picker, compact_button, cover_painter, cover_size, empty_state, nav_tab,
-    paint_bar_edges, paint_cover_fill, paint_cover_placeholder, paint_cover_skeleton, paint_shadow,
-    primary_button_sized, progress_bar, quiet_button, remote_cover, reserve_tab_indicator,
-    secondary_button, section_card, segmented_tab, segmented_track, status_dot, text_input,
+    CARD_FIXED_EXTRA, accent_picker, compact_button, cover_card, cover_painter, cover_size,
+    empty_state, page_tab, page_title, paint_cover_fill, paint_cover_placeholder,
+    paint_cover_skeleton, primary_button, primary_button_sized, progress_bar, quiet_button,
+    remote_cover, reserve_tab_indicator, secondary_button, section, section_title, segmented,
+    status_dot, text_input, title_galley,
 };
-use crate::ui::window::{Icon, drag_area, icon_button, resize_edges, window_buttons};
+use crate::ui::window::{Icon, drag_area, resize_edges, window_buttons};
 
 const SAVE_DEBOUNCE: Duration = Duration::from_millis(600);
 /// Espera para reintentar un guardado de la biblioteca que falló.
 const SAVE_RETRY: Duration = Duration::from_secs(30);
 const GRID_TARGET_WIDTH: f32 = 164.0;
-const GRID_GAP: f32 = 14.0;
-const CARD_PADDING: f32 = 6.0;
-/// Alto reservado para texto, progreso y acción bajo la portada. Fijo para
-/// que ninguna tarjeta cambie de tamaño al cargar la imagen o hacer hover.
-const CARD_FIXED_EXTRA: f32 = 74.0;
+const GRID_GAP: f32 = 22.0;
+/// Tarjetas de «Seguir leyendo».
+const RESUME_HEIGHT: f32 = 150.0;
 const HISTORY_COVER: egui::Vec2 = egui::vec2(48.0, 72.0);
 /// Caché en disco de portadas/iconos: 96 MiB totales, 8 MiB por imagen.
 const IMAGE_DISK_CACHE_BYTES: u64 = 96 * 1024 * 1024;
@@ -159,14 +160,6 @@ impl CategoryMenu {
             }
         });
     }
-}
-
-/// Menú «Opciones» de una tarjeta; no se cierra al marcar casillas.
-fn options_menu(button: egui::Button<'_>) -> egui::containers::menu::MenuButton<'_> {
-    egui::containers::menu::MenuButton::from_button(button).config(
-        egui::containers::menu::MenuConfig::new()
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside),
-    )
 }
 
 /// Unidad del progreso: un EPUB avanza por capítulos.
@@ -538,90 +531,90 @@ impl KomaApp {
     fn show_navigation(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let lang = self.settings.language;
-        let mut navigate: Option<View> = None;
-        let mut step = None;
-        let panel = egui::Panel::top("koma_nav")
+        let updates = self
+            .suwayomi
+            .extensions
+            .iter()
+            .filter(|extension| extension.is_installed && extension.has_update)
+            .count();
+        let views = [
+            View::Library,
+            View::Explore,
+            View::Extensions,
+            View::Settings,
+        ];
+        let entry = |view: View, icon, label, badge| shell::Entry {
+            icon,
+            label,
+            selected: self.view == view,
+            badge,
+        };
+        let read = [
+            entry(
+                View::Library,
+                Icon::Library,
+                lang.pick("Biblioteca", "Library"),
+                0,
+            ),
+            entry(
+                View::Explore,
+                Icon::Explore,
+                lang.pick("Explorar", "Explore"),
+                0,
+            ),
+        ];
+        let manage = [
+            entry(
+                View::Extensions,
+                Icon::Extensions,
+                lang.pick("Extensiones", "Extensions"),
+                updates,
+            ),
+            entry(
+                View::Settings,
+                Icon::Settings,
+                lang.pick("Ajustes", "Settings"),
+                0,
+            ),
+        ];
+        let outcome = shell::rail(
+            ui,
+            [
+                (lang.pick("Leer", "Read"), &read),
+                (lang.pick("Gestionar", "Manage"), &manage),
+            ],
+            self.history.can_go_back(),
+            self.history.can_go_forward(),
+            &palette,
+            lang,
+        );
+
+        // Franja para mover la ventana, con sus botones en la esquina.
+        egui::Panel::top("koma_title_strip")
+            .show_separator_line(false)
             .frame(
                 egui::Frame::new()
-                    .fill(palette.bar_bg())
-                    .inner_margin(Margin::symmetric(24, 8)),
+                    .fill(palette.panel_bg)
+                    .inner_margin(Margin::symmetric(8, 6)),
             )
             .show(ui, |ui| {
-                // La fila nace con el alto de las pestañas: el logo queda centrado.
-                ui.spacing_mut().interact_size.y = 36.0;
-                let full = egui::Rect::from_min_size(
-                    ui.max_rect().min - egui::vec2(24.0, 8.0),
-                    egui::vec2(ui.max_rect().width() + 48.0, 52.0),
-                );
-                drag_area(ui, full);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.y = 0.0;
-                    // La marca: un cuadrito del color de acento con la inicial.
-                    let (mark, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
-                    ui.painter().rect_filled(mark, 7.0, palette.accent);
-                    ui.painter().text(
-                        mark.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "K",
-                        bold_font(14.0),
-                        palette.on_accent,
-                    );
-                    ui.label(
-                        RichText::new("Koma")
-                            .font(bold_font(20.0))
-                            .color(palette.text),
-                    );
-                    ui.label(RichText::new("v0.2").size(11.5).color(palette.muted));
-                    ui.add_space(16.0);
-                    ui.spacing_mut().item_spacing.x = 2.0;
-                    let back = lang.pick("Atrás (Alt + ←)", "Back (Alt + ←)");
-                    if icon_button(ui, Icon::Back, back, self.history.can_go_back(), &palette)
-                        .clicked()
-                    {
-                        step = Some(false);
+                drag_area(ui, ui.max_rect().expand2(egui::vec2(8.0, 6.0)));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    window_buttons(ui, &palette, lang);
+                    if self.suwayomi.config.enabled && !self.suwayomi.status.is_connected() {
+                        ui.add_space(12.0);
+                        let (label, color) = suwayomi_status(&self.suwayomi.status, lang, &palette);
+                        status_dot(ui, color, label, &palette);
                     }
-                    let next = lang.pick("Adelante (Alt + →)", "Forward (Alt + →)");
-                    let ahead = self.history.can_go_forward();
-                    if icon_button(ui, Icon::Forward, next, ahead, &palette).clicked() {
-                        step = Some(true);
-                    }
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    ui.add_space(8.0);
-
-                    let tabs = [
-                        (View::Library, lang.pick("Biblioteca", "Library")),
-                        (View::Explore, lang.pick("Explorar", "Explore")),
-                        (View::Extensions, lang.pick("Extensiones", "Extensions")),
-                        (View::Settings, lang.pick("Ajustes", "Settings")),
-                    ];
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        reserve_tab_indicator(ui);
-                        for (view, label) in tabs {
-                            if nav_tab(ui, label, self.view == view, &palette).clicked() {
-                                navigate = Some(view);
-                            }
-                        }
-                    });
-
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        window_buttons(ui, &palette, lang);
-                        if self.suwayomi.config.enabled && !self.suwayomi.status.is_connected() {
-                            ui.add_space(12.0);
-                            let (label, color) =
-                                suwayomi_status(&self.suwayomi.status, lang, &palette);
-                            status_dot(ui, color, label, &palette);
-                        }
-                    });
                 });
             });
-        paint_bar_edges(ui.painter(), panel.response.rect, &palette);
-        if let Some(view) = navigate
+
+        if let Some(view) = outcome.open.map(|index| views[index])
             && view != self.view
         {
             self.switch_view(view);
         }
-        if let Some(forward) = step {
+        if let Some(forward) = outcome.step {
             self.navigate(&ui.ctx().clone(), forward);
         }
     }
@@ -757,15 +750,13 @@ impl KomaApp {
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.add_space(64.0);
-                    ui.heading(lang.pick("Configurá Koma", "Set up Koma"));
+                    page_title(ui, lang.pick("Configurá Koma", "Set up Koma"), &palette);
                     ui.add_space(16.0);
 
                     egui::Frame::new()
                         .fill(palette.card_bg)
-                        .stroke(Stroke::new(1.0, palette.border))
                         .corner_radius(RADIUS_CARD)
                         .inner_margin(Margin::same(24))
-                        .shadow(palette.shadows(1.0)[0])
                         .show(ui, |ui| {
                             ui.set_width(432.0);
                             ui.vertical(|ui| {
@@ -779,42 +770,28 @@ impl KomaApp {
                                 .strong(),
                             );
                             ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                for language in [Language::Es, Language::En] {
-                                    if ui
-                                        .add(
-                                            secondary_button(language.native_name(), &palette)
-                                                .min_size(egui::vec2(212.0, 32.0))
-                                                .selected(self.settings.language == language),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.settings.language = language;
-                                    }
-                                }
-                            });
+                            segmented(
+                                ui,
+                                [Language::Es, Language::En]
+                                    .map(|language| (language, language.native_name())),
+                                &mut self.settings.language,
+                                &palette,
+                            );
 
                             ui.add_space(16.0);
                             ui.label(RichText::new(lang.pick("Tema", "Theme")).strong());
                             ui.add_space(4.0);
-                            ui.horizontal(|ui| {
-                                for theme in [
+                            segmented(
+                                ui,
+                                [
                                     ThemePreference::Light,
                                     ThemePreference::Dark,
                                     ThemePreference::System,
-                                ] {
-                                    if ui
-                                        .add(
-                                            secondary_button(theme.label(lang), &palette)
-                                                .min_size(egui::vec2(138.6, 32.0))
-                                                .selected(self.settings.theme == theme),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.settings.theme = theme;
-                                    }
-                                }
-                            });
+                                ]
+                                .map(|theme| (theme, theme.label(lang))),
+                                &mut self.settings.theme,
+                                &palette,
+                            );
                             ui.label(
                                 RichText::new(lang.pick(
                                     "«Sistema» detecta el tema del escritorio; si no puede, usa oscuro.",
@@ -882,74 +859,39 @@ impl KomaApp {
                     ui.add_space(side);
                     ui.vertical(|ui| {
                         ui.set_width(width);
-                        ui.heading(lang.pick("Ajustes", "Settings"));
-                        ui.add_space(12.0);
+                        page_title(ui, lang.pick("Ajustes", "Settings"), &palette);
+                        ui.add_space(18.0);
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Idioma", "Language"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
+                        section(ui, &palette, |ui| {
+                            section_title(ui, lang.pick("Idioma", "Language"), &palette);
+                            segmented(
+                                ui,
+                                [Language::Es, Language::En]
+                                    .map(|language| (language, language.native_name())),
+                                &mut self.settings.language,
+                                &palette,
                             );
-                            ui.horizontal(|ui| {
-                                for language in [Language::Es, Language::En] {
-                                    if ui
-                                        .add(
-                                            secondary_button(language.native_name(), &palette)
-                                                .selected(self.settings.language == language),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.settings.language = language;
-                                    }
-                                }
-                            });
                         });
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Tema", "Theme"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
-                            );
-                            ui.horizontal(|ui| {
-                                for theme in [
+                        section(ui, &palette, |ui| {
+                            let title = lang.pick("Apariencia y contenido", "Looks and content");
+                            section_title(ui, title, &palette);
+                            segmented(
+                                ui,
+                                [
                                     ThemePreference::Light,
                                     ThemePreference::Dark,
                                     ThemePreference::System,
-                                ] {
-                                    if ui
-                                        .add(
-                                            secondary_button(theme.label(lang), &palette)
-                                                .selected(self.settings.theme == theme),
-                                        )
-                                        .clicked()
-                                    {
-                                        self.settings.theme = theme;
-                                    }
-                                }
-                            });
-                        });
-
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Color de acento", "Accent color"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
+                                ]
+                                .map(|theme| (theme, theme.label(lang))),
+                                &mut self.settings.theme,
+                                &palette,
                             );
                             if let Some(accent) =
                                 accent_picker(ui, self.settings.accent, &palette, lang)
                             {
                                 self.settings.accent = accent;
                             }
-                        });
-
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Contenido", "Content"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
-                            );
                             ui.checkbox(
                                 &mut self.settings.show_adult,
                                 lang.pick(
@@ -959,12 +901,8 @@ impl KomaApp {
                             );
                         });
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Lector", "Reader"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
-                            );
+                        section(ui, &palette, |ui| {
+                            section_title(ui, lang.pick("Lector", "Reader"), &palette);
                             ui.horizontal(|ui| {
                                 let saved = lang.pick("Zoom guardado", "Saved zoom");
                                 ui.label(RichText::new(saved).color(palette.muted));
@@ -1046,11 +984,11 @@ impl KomaApp {
                                 });
                         });
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Lectura visual", "Reading looks"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
+                        section(ui, &palette, |ui| {
+                            section_title(
+                                ui,
+                                lang.pick("Lectura visual", "Reading looks"),
+                                &palette,
                             );
                             let view = &mut self.settings.reader_view;
                             ui.horizontal(|ui| {
@@ -1058,12 +996,12 @@ impl KomaApp {
                                     RichText::new(lang.pick("Filtro nocturno", "Night filter"))
                                         .color(palette.muted),
                                 );
-                                for filter in PageFilter::ALL {
-                                    let button = secondary_button(filter.label(lang), &palette);
-                                    if ui.add(button.selected(view.filter == filter)).clicked() {
-                                        view.filter = filter;
-                                    }
-                                }
+                                segmented(
+                                    ui,
+                                    PageFilter::ALL.map(|filter| (filter, filter.label(lang))),
+                                    &mut view.filter,
+                                    &palette,
+                                );
                             });
                             if view.filter != PageFilter::Off {
                                 let filter = view.filter;
@@ -1084,11 +1022,11 @@ impl KomaApp {
                             );
                         });
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Atajos de teclado", "Keyboard shortcuts"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
+                        section(ui, &palette, |ui| {
+                            section_title(
+                                ui,
+                                lang.pick("Atajos de teclado", "Keyboard shortcuts"),
+                                &palette,
                             );
                             if ui
                                 .add(secondary_button(
@@ -1101,11 +1039,11 @@ impl KomaApp {
                             }
                         });
 
-                        section_card(ui, &palette, |ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Asistente inicial", "First-run wizard"))
-                                    .font(bold_font(14.0))
-                                    .color(palette.text),
+                        section(ui, &palette, |ui| {
+                            section_title(
+                                ui,
+                                lang.pick("Asistente inicial", "First-run wizard"),
+                                &palette,
                             );
                             ui.horizontal(|ui| {
                                 if ui
@@ -1124,10 +1062,10 @@ impl KomaApp {
                             });
                         });
 
-                        section_card(ui, &palette, |ui| self.show_backup(ui));
-                        section_card(ui, &palette, |ui| self.show_sync(ui));
+                        section(ui, &palette, |ui| self.show_backup(ui));
+                        section(ui, &palette, |ui| self.show_sync(ui));
                         let lang = self.settings.language;
-                        section_card(ui, &palette, |ui| {
+                        section(ui, &palette, |ui| {
                             self.anilist.show_settings(ui, &palette, lang)
                         });
 
@@ -1149,10 +1087,10 @@ impl KomaApp {
     fn show_sync(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let lang = self.settings.language;
-        ui.label(
-            RichText::new(lang.pick("Sincronizar entre computadoras", "Sync between computers"))
-                .font(bold_font(14.0))
-                .color(palette.text),
+        section_title(
+            ui,
+            lang.pick("Sincronizar entre computadoras", "Sync between computers"),
+            &palette,
         );
         ui.label(
             RichText::new(lang.pick(
@@ -1190,11 +1128,7 @@ impl KomaApp {
     fn show_backup(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let lang = self.settings.language;
-        ui.label(
-            RichText::new(lang.pick("Copia de seguridad", "Backup"))
-                .font(bold_font(14.0))
-                .color(palette.text),
-        );
+        section_title(ui, lang.pick("Copia de seguridad", "Backup"), &palette);
         ui.label(
             RichText::new(lang.pick(
                 "Guarda biblioteca, series seguidas, categorías, progreso y ajustes. No incluye tus archivos ni las descargas.",
@@ -1400,70 +1334,86 @@ impl KomaApp {
                 ),
             ),
         ];
-        let label_refs: Vec<&str> = library_tabs.iter().map(|(_, l)| l.as_str()).collect();
         let filterable = match self.library_tab {
             LibraryTab::Library => !self.library_is_empty(),
             LibraryTab::Bookmarks => !self.library.remote_bookmarks.is_empty(),
             LibraryTab::History | LibraryTab::Downloads => false,
         };
-        // Con lugar, todo va en una fila; si no, los filtros bajan a la segunda.
-        let one_row = ui.available_width() >= 1420.0;
         ui.horizontal(|ui| {
-            segmented_track(ui, &label_refs, &palette, |ui| {
+            page_title(ui, lang.pick("Biblioteca", "Library"), &palette);
+            if filterable {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let hint = lang.pick("Buscar en tu biblioteca", "Search your library");
+                    ui.add(text_input(&mut self.library_query, hint).desired_width(300.0));
+                });
+            }
+        });
+        ui.add_space(8.0);
+        // Con lugar, los botones van a la derecha de las pestañas.
+        let one_row = ui.available_width() >= 780.0;
+        let tabs = |ui: &mut Ui, app: &mut Self| {
+            ui.scope(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                reserve_tab_indicator(ui);
                 for (tab, label) in &library_tabs {
-                    if segmented_tab(ui, label, self.library_tab == *tab, &palette).clicked()
-                        && self.library_tab != *tab
+                    if page_tab(ui, label, app.library_tab == *tab, &palette).clicked()
+                        && app.library_tab != *tab
                     {
-                        self.library_tab = *tab;
-                        self.confirm_clear_history = false;
+                        app.library_tab = *tab;
+                        app.confirm_clear_history = false;
                         if *tab == LibraryTab::Downloads {
-                            self.downloads.request(&ctx, None);
+                            app.downloads.request(&ctx, None);
                         }
                     }
                 }
             });
-            if one_row && filterable {
-                ui.add_space(8.0);
-                self.show_library_filters(ui);
+        };
+        let mut actions = |ui: &mut Ui, app: &mut Self| {
+            // Con la biblioteca vacía, el botón principal es el del aviso.
+            let empty = app.library_tab == LibraryTab::Library && app.library_is_empty();
+            let label = lang.pick("Elegir carpeta", "Choose folder");
+            if !empty && primary_button_sized(ui, label, None, &palette).clicked() {
+                choose_folder = true;
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Con la biblioteca vacía, el botón principal es el del aviso.
-                let empty = self.library_tab == LibraryTab::Library && self.library_is_empty();
-                let label = lang.pick("Elegir carpeta", "Choose folder");
-                if !empty && primary_button_sized(ui, label, None, &palette).clicked() {
-                    choose_folder = true;
-                }
-                let label = lang.pick("Abrir archivo", "Open file");
-                if ui
-                    .add(secondary_button(label, &palette))
+            let label = lang.pick("Abrir archivo", "Open file");
+            if ui
+                .add(secondary_button(label, &palette))
+                .on_hover_text(lang.pick(
+                    "Suma un .cbz, .cbr, .pdf o .epub sin elegir su carpeta.",
+                    "Adds a .cbz, .cbr, .pdf or .epub without choosing its folder.",
+                ))
+                .clicked()
+            {
+                open_files = true;
+            }
+            if !app.library.library_roots.is_empty()
+                && ui
+                    .add(secondary_button(
+                        lang.pick("Actualizar", "Refresh"),
+                        &palette,
+                    ))
                     .on_hover_text(lang.pick(
-                        "Suma un .cbz, .cbr, .pdf o .epub sin elegir su carpeta.",
-                        "Adds a .cbz, .cbr, .pdf or .epub without choosing its folder.",
+                        "Vuelve a leer las carpetas elegidas.",
+                        "Reads the chosen folders again.",
                     ))
                     .clicked()
-                {
-                    open_files = true;
-                }
-                if !self.library.library_roots.is_empty()
-                    && ui
-                        .add(secondary_button(
-                            lang.pick("Actualizar", "Refresh"),
-                            &palette,
-                        ))
-                        .on_hover_text(lang.pick(
-                            "Vuelve a leer las carpetas elegidas.",
-                            "Reads the chosen folders again.",
-                        ))
-                        .clicked()
-                {
-                    rescan = true;
-                }
+            {
+                rescan = true;
+            }
+        };
+        if one_row {
+            ui.horizontal(|ui| {
+                tabs(ui, self);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| actions(ui, self));
             });
-        });
-        if !one_row && filterable {
-            ui.horizontal(|ui| self.show_library_filters(ui));
+        } else {
+            ui.horizontal(|ui| tabs(ui, self));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| actions(ui, self));
         }
+        ui.add_space(6.0);
         if filterable {
+            ui.horizontal(|ui| self.show_library_filters(ui));
             self.show_library_categories(ui);
         }
         ui.add_space(8.0);
@@ -1543,6 +1493,10 @@ impl KomaApp {
                         &ctx,
                         &mut self.cover_cache,
                         &sections,
+                        // Con una búsqueda o un filtro, solo los resultados.
+                        self.library_query.trim().is_empty()
+                            && self.category_filter.is_none()
+                            && kind == Kind::All,
                         &self.library,
                         &mut self.category_menu,
                         &palette,
@@ -1815,18 +1769,9 @@ impl KomaApp {
                 (Kind::Comics, "Manhwa/Manga"),
                 (Kind::Books, lang.pick("Libros", "Books")),
             ];
-            segmented_track(ui, &kinds.map(|(_, label)| label), &palette, |ui| {
-                for (kind, label) in kinds {
-                    let selected = self.library_kind == kind;
-                    if segmented_tab(ui, label, selected, &palette).clicked() {
-                        self.library_kind = kind;
-                    }
-                }
-            });
+            segmented(ui, kinds, &mut self.library_kind, &palette);
             ui.add_space(8.0);
         }
-        let hint = lang.pick("Buscar por título o autor…", "Search by title or author…");
-        ui.add(text_input(&mut self.library_query, hint).desired_width(240.0));
         let label = format!(
             "{}: {}",
             lang.pick("Orden", "Sort"),
@@ -2330,9 +2275,9 @@ impl KomaApp {
             return;
         };
         let back_label = if self.view == View::Explore {
-            lang.pick("Volver a Explorar", "Back to Explore")
+            lang.pick("Explorar", "Explore")
         } else {
-            lang.pick("Volver a Biblioteca", "Back to Library")
+            lang.pick("Biblioteca", "Library")
         };
         let steps = (
             self.settings.reader_scroll_step,
@@ -2536,7 +2481,12 @@ impl eframe::App for KomaApp {
                 .frame(
                     egui::Frame::new()
                         .fill(palette.panel_bg)
-                        .inner_margin(Margin::symmetric(24, 16)),
+                        .inner_margin(Margin {
+                            left: 36,
+                            right: 36,
+                            top: 4,
+                            bottom: 16,
+                        }),
                 )
                 .show(ui, |ui| match self.view {
                     View::Library => self.show_library(ui),
@@ -2660,7 +2610,13 @@ fn item_type_label(item_type: ItemType, lang: Language) -> &'static str {
     }
 }
 
-const SECTION_HEIGHT: f32 = 22.0;
+const SECTION_HEIGHT: f32 = 28.0;
+
+enum Row<'r, 'a> {
+    Title(&'r str),
+    Resume,
+    Items(&'r [Comic<'a>]),
+}
 
 #[allow(clippy::too_many_arguments)]
 fn render_library_grid(
@@ -2668,6 +2624,7 @@ fn render_library_grid(
     ctx: &Context,
     cache: &mut CoverCache,
     sections: &[(&str, Vec<Comic>)],
+    resume_row: bool,
     library: &LibraryData,
     menu: &mut CategoryMenu,
     palette: &Palette,
@@ -2680,16 +2637,22 @@ fn render_library_grid(
     remove_series: &mut Option<(String, i64)>,
 ) {
     let (columns, cell_width) = grid_metrics(ui.available_width());
-    let cover_width = (cell_width - CARD_PADDING * 2.0 - 2.0).max(72.0);
-    let cover = cover_size(cover_width);
+    let cover = cover_size(cell_width);
     let card_height = cover.y + CARD_FIXED_EXTRA;
-    // Cada fila es el título de una sección o hasta `columns` portadas.
-    let rows: Vec<_> = sections
-        .iter()
-        .flat_map(|(title, items)| {
-            std::iter::once(Err(*title)).chain(items.chunks(columns).map(Ok))
-        })
-        .collect();
+    let resume = if resume_row {
+        recent(library)
+    } else {
+        Vec::new()
+    };
+    let mut rows = Vec::new();
+    if !resume.is_empty() {
+        rows.push(Row::Title(lang.pick("Seguir leyendo", "Keep reading")));
+        rows.push(Row::Resume);
+    }
+    for (title, items) in sections {
+        rows.push(Row::Title(title));
+        rows.extend(items.chunks(columns).map(Row::Items));
+    }
 
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = GRID_GAP;
@@ -2698,9 +2661,10 @@ fn render_library_grid(
             .auto_shrink([false, false])
             .show_viewport(ui, |ui, viewport| {
                 // Alturas distintas por fila: se dibuja solo lo que se ve.
-                let height = |row: &Result<_, _>| match row {
-                    Ok(_) => card_height,
-                    Err(_) => SECTION_HEIGHT,
+                let height = |row: &Row| match row {
+                    Row::Items(_) => card_height,
+                    Row::Title(_) => SECTION_HEIGHT,
+                    Row::Resume => RESUME_HEIGHT,
                 };
                 let total: f32 = rows.iter().map(|row| height(row) + GRID_GAP).sum();
                 ui.set_height((total - GRID_GAP).max(0.0));
@@ -2712,14 +2676,35 @@ fn render_library_grid(
                         let rect =
                             egui::Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=top + h);
                         ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| match row {
-                            Err(title) => {
-                                ui.label(
-                                    RichText::new(*title)
-                                        .font(bold_font(15.0))
-                                        .color(palette.text),
+                            Row::Title(title) => section_title(ui, title, palette),
+                            Row::Resume => {
+                                let picked = show_resume_row(
+                                    ui,
+                                    ctx,
+                                    cache,
+                                    remote_covers,
+                                    &resume,
+                                    palette,
+                                    lang,
                                 );
+                                match picked {
+                                    Some((Comic::File(item), true)) => {
+                                        *open_item = Some(item.id.clone());
+                                    }
+                                    Some((Comic::File(item), false)) => {
+                                        *open_detail = Some(item.id.clone());
+                                    }
+                                    Some((Comic::Series(progress), true)) => {
+                                        *remote_action =
+                                            Some(LibraryRemoteAction::Resume(progress.clone()));
+                                    }
+                                    Some((Comic::Series(progress), false)) => {
+                                        *remote_action = Some(history_detail(library, progress));
+                                    }
+                                    None => {}
+                                }
                             }
-                            Ok(items) => {
+                            Row::Items(items) => {
                                 ui.horizontal_top(|ui| {
                                     ui.spacing_mut().item_spacing.x = GRID_GAP;
                                     for comic in items.iter() {
@@ -2805,14 +2790,16 @@ fn show_library_card(
     } else {
         lang.pick("Leer", "Read")
     };
-    let page = format!(
-        "{} {}/{}",
+    let meta = format!(
+        "{}, {} {} {} {}",
+        item_type_label(item.item_type, lang),
         if item.is_epub() {
-            lang.pick("Cap.", "Ch.")
+            lang.pick("cap.", "ch.")
         } else {
-            lang.pick("Pág.", "Page")
+            lang.pick("pág.", "page")
         },
         item.display_page(),
+        lang.pick("de", "of"),
         item.total_pages.max(1)
     );
     cover_card(
@@ -2837,6 +2824,14 @@ fn show_library_card(
                 Some(CoverState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
                 Some(CoverState::Failed(error)) => {
                     paint_cover_placeholder(&painter, rect, palette, &item.title);
+                    if item.item_type == ItemType::Book {
+                        painter.rect_stroke(
+                            rect.shrink(5.0),
+                            RADIUS_COVER,
+                            Stroke::new(1.0, palette.chip_bg),
+                            StrokeKind::Inside,
+                        );
+                    }
                     ui.interact(
                         rect,
                         ui.make_persistent_id(("cover_error", &item.id)),
@@ -2849,11 +2844,9 @@ fn show_library_card(
             rect
         },
         &item.title,
-        |ui| {
-            crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
-        },
-        Some((item.fraction(), &page)),
-        action,
+        RichText::new(meta).color(palette.muted),
+        Some(item.fraction()),
+        Some(action),
         |ui| {
             let folder = item.series_key();
             let siblings = || {
@@ -2906,105 +2899,168 @@ fn show_library_card(
     )
 }
 
-/// Tarjeta de portada: portada, título, una línea de datos y progreso. Las
-/// acciones aparecen sobre la portada al pasar el mouse o con el foco, y también
-/// con clic derecho. Devuelve (botón principal, resto de la tarjeta).
-#[allow(clippy::too_many_arguments)]
-fn cover_card(
+/// Lo último leído, hasta tres series, de la más reciente a la más vieja.
+fn recent(library: &LibraryData) -> Vec<Comic<'_>> {
+    let local = library
+        .local_history()
+        .into_iter()
+        .filter(|item| item.started())
+        .map(|item| {
+            let at = item.opened_at.unwrap_or(item.updated_at);
+            (at.max(item.updated_at), Comic::File(item))
+        });
+    let remote = library
+        .remote_history()
+        .into_iter()
+        .map(|progress| (progress.updated_at, Comic::Series(progress)));
+    let mut all: Vec<_> = local.chain(remote).collect();
+    all.sort_by_key(|(at, _)| Reverse(*at));
+    all.into_iter().take(3).map(|(_, comic)| comic).collect()
+}
+
+/// Devuelve la serie tocada y si fue en «Continuar» (o en el resto de la tarjeta).
+fn show_resume_row<'a>(
     ui: &mut Ui,
-    id: egui::Id,
-    cover: egui::Vec2,
-    cell_width: f32,
+    ctx: &Context,
+    cache: &mut CoverCache,
+    covers: &mut RemoteImageCache,
+    items: &[Comic<'a>],
     palette: &Palette,
     lang: Language,
-    paint_cover: impl FnOnce(&mut Ui) -> egui::Rect,
-    title: &str,
-    meta: impl FnOnce(&mut Ui),
-    progress: Option<(f32, &str)>,
-    action: &str,
-    mut menu: impl FnMut(&mut Ui),
-) -> (bool, bool) {
-    let size = egui::vec2(cell_width, cover.y + CARD_FIXED_EXTRA);
-    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
-    // Antes que los hijos, para que los botones reciban su clic.
-    let card = ui
-        .interact(rect, id, Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let focus_id = id.with("action_focus");
-    let focused = card.has_focus() || ui.data(|data| data.get_temp(focus_id)).unwrap_or(false);
-    let t = ui.ctx().animate_bool_with_time(
-        id.with("hover_t"),
-        card.contains_pointer() || focused,
-        MOTION,
-    );
-    paint_shadow(ui.painter(), rect, palette, t);
-    let edge = if focused {
-        palette.accent
-    } else {
-        lerp_color(palette.border, palette.border_strong, t)
-    };
-    let mut clicked = false;
-    egui::Frame::new()
-        .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-        .stroke(Stroke::new(1.0, edge))
-        .corner_radius(RADIUS_CARD)
-        .inner_margin(Margin::same(CARD_PADDING as i8))
-        .show(ui, |ui| {
-            ui.set_width(cover.x);
-            ui.set_height(size.y - CARD_PADDING * 2.0 - 2.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
-            let cover_rect = paint_cover(ui);
-            ui.add_space(8.0);
-            let name = RichText::new(title)
-                .font(bold_font(13.0))
-                .color(palette.text);
-            ui.add(egui::Label::new(name).truncate())
-                .on_hover_text(title);
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.y = 0.0;
-                ui.spacing_mut().interact_size.y = 20.0;
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if let Some((_, page)) = progress {
-                        ui.label(RichText::new(page).size(11.5).color(palette.muted));
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), meta);
-                });
-            });
-            if let Some((fraction, _)) = progress {
-                ui.add_space(6.0);
-                progress_bar(ui, fraction, cover.x, palette);
+) -> Option<(Comic<'a>, bool)> {
+    let gap = 14.0;
+    let fit = ((ui.available_width() + gap) / (290.0 + gap)).floor() as usize;
+    let count = fit.clamp(1, items.len().max(1));
+    let width = ((ui.available_width() - gap * (count - 1) as f32) / count as f32).min(420.0);
+    let origin = ui.cursor().min;
+    let mut picked = None;
+    for (index, comic) in items.iter().take(count).enumerate() {
+        let rect = egui::Rect::from_min_size(
+            origin + egui::vec2((width + gap) * index as f32, 0.0),
+            egui::vec2(width, RESUME_HEIGHT),
+        );
+        let (key, title, subtitle, fraction) = match comic {
+            Comic::File(item) => (
+                format!("local:{}", item.id),
+                item.title.clone(),
+                format!(
+                    "{} {} {} {}",
+                    page_word(item, lang),
+                    item.display_page(),
+                    lang.pick("de", "of"),
+                    item.total_pages.max(1)
+                ),
+                item.fraction(),
+            ),
+            Comic::Series(progress) => {
+                let total = progress.total_pages.max(1);
+                let page = progress.last_page.saturating_add(1).min(total);
+                let title = match progress.series_title() {
+                    "" => lang.pick("Serie remota", "Remote series"),
+                    title => title,
+                };
+                (
+                    format!("remote:{}:{}", progress.server, progress.manga_id),
+                    title.to_owned(),
+                    progress.chapter_name().to_owned(),
+                    page as f32 / total as f32,
+                )
             }
-
-            let strip = egui::Rect::from_min_max(
-                egui::pos2(cover_rect.left(), cover_rect.bottom() - 36.0),
-                cover_rect.max,
+        };
+        let card = ui
+            .interact(
+                rect,
+                ui.make_persistent_id(("koma_resume", &key)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        card.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &title));
+        let fill = if card.hovered() {
+            palette.card_hover
+        } else {
+            palette.card_bg
+        };
+        ui.painter().rect_filled(rect, RADIUS_CARD, fill);
+        if card.has_focus() {
+            ui.painter().rect_stroke(
+                rect,
+                RADIUS_CARD,
+                Stroke::new(2.0, palette.accent),
+                StrokeKind::Inside,
             );
-            let mut actions = ui.new_child(
-                egui::UiBuilder::new()
-                    .id_salt("actions")
-                    .max_rect(strip.shrink(4.0))
-                    .layout(Layout::left_to_right(Align::Center)),
+        }
+        let cover = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), cover_size(84.0));
+        let mut art = ui.new_child(egui::UiBuilder::new().id_salt(&key).max_rect(cover));
+        match comic {
+            Comic::File(item) => {
+                art.allocate_rect(cover, Sense::hover());
+                if !cache.contains(&item.id) {
+                    cache.load(ctx, item);
+                }
+                match cache.get(&item.id) {
+                    Some(CoverState::Ready(texture)) => {
+                        paint_cover_fill(&art.painter_at(cover), texture, cover);
+                    }
+                    Some(CoverState::Failed(_)) => {
+                        paint_cover_placeholder(&art.painter_at(cover), cover, palette, &title);
+                    }
+                    None => paint_cover_skeleton(&art, cover, palette),
+                }
+            }
+            Comic::Series(progress) => {
+                let url = thumbnail_path(progress.manga_id);
+                remote_cover(
+                    &mut art,
+                    covers,
+                    &progress.server,
+                    Some(&url),
+                    cover.size(),
+                    260,
+                    palette,
+                    lang,
+                    &title,
+                    Sense::hover(),
+                );
+            }
+        }
+        let text = egui::Rect::from_min_max(
+            egui::pos2(cover.right() + 14.0, cover.top()),
+            rect.max - egui::vec2(12.0, 12.0),
+        );
+        let mut body = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt((&key, "text"))
+                .max_rect(text)
+                .layout(Layout::top_down(Align::LEFT)),
+        );
+        body.spacing_mut().item_spacing.y = 4.0;
+        body.style_mut().interaction.selectable_labels = false;
+        let galley = title_galley(&body, &title, 16.0, text.width(), 1, palette.text);
+        let (name, _) =
+            body.allocate_exact_size(egui::vec2(text.width(), galley.size().y), Sense::hover());
+        body.painter().galley(name.min, galley, palette.text);
+        let line = RichText::new(subtitle).size(13.0).color(palette.muted);
+        body.add(egui::Label::new(line).truncate());
+        body.add_space(8.0);
+        body.horizontal(|ui| {
+            progress_bar(
+                ui,
+                fraction,
+                (ui.available_width() - 42.0).max(0.0),
+                palette,
             );
-            actions.set_opacity(t);
-            actions
-                .painter()
-                .rect_filled(strip, RADIUS_COVER, palette.glass_solid);
-            actions.spacing_mut().item_spacing.x = 4.0;
-            actions.spacing_mut().interact_size.y = 28.0;
-            actions.spacing_mut().button_padding.x = 4.0;
-            let half = egui::vec2((strip.width() - 12.0) / 2.0, 28.0);
-            let read = actions.add_sized(half, compact_button(action, palette));
-            clicked = read.clicked();
-            let label = lang.pick("Opciones", "Options");
-            let options = options_menu(compact_button(label, palette).min_size(half))
-                .ui(&mut actions, &mut menu)
-                .0;
-            let focus = read.has_focus() || options.has_focus();
-            ui.data_mut(|data| data.insert_temp(focus_id, focus));
+            let percent = format!("{}%", (fraction * 100.0).round() as i32);
+            ui.label(RichText::new(percent).size(12.0).color(palette.muted));
         });
-    card.context_menu(menu);
-    (clicked, card.clicked())
+        body.add_space(6.0);
+        let action = lang.pick("Continuar", "Continue");
+        if primary_button(&mut body, action, palette).clicked() {
+            picked = Some((*comic, true));
+        } else if card.clicked() {
+            picked = Some((*comic, false));
+        }
+    }
+    picked
 }
 
 /// Tarjeta de una serie leída en Suwayomi. Devuelve (leer, abrir detalle).
@@ -3054,13 +3110,9 @@ fn show_series_card(
             .0
         },
         title,
-        |ui| {
-            let text = RichText::new(chapter).size(11.5).color(palette.muted);
-            ui.add(egui::Label::new(text).truncate())
-                .on_hover_text(chapter);
-        },
-        Some((page as f32 / total as f32, &format!("{page}/{total}"))),
-        lang.pick("Continuar", "Continue"),
+        RichText::new(format!("{chapter}, {page}/{total}")).color(palette.muted),
+        Some(page as f32 / total as f32),
+        Some(lang.pick("Continuar", "Continue")),
         |ui| {
             menu.show(ui, library, &key, |_| vec![key.clone()], palette, lang);
             ui.separator();
@@ -3100,8 +3152,7 @@ fn render_bookmarks_grid(
     };
 
     let (columns, cell_width) = grid_metrics(ui.available_width());
-    let cover_width = (cell_width - CARD_PADDING * 2.0 - 2.0).max(72.0);
-    let cover = cover_size(cover_width);
+    let cover = cover_size(cell_width);
     let card_height = cover.y + CARD_FIXED_EXTRA;
     let row_count = ordered.len().div_ceil(columns);
 
@@ -3153,8 +3204,8 @@ fn render_bookmarks_grid(
                                             .0
                                         },
                                         &bookmark.title,
-                                        |ui| {
-                                            let meta = bookmark
+                                        if new == 0 {
+                                            let author = bookmark
                                                 .author
                                                 .as_deref()
                                                 .map(str::trim)
@@ -3163,22 +3214,19 @@ fn render_bookmarks_grid(
                                                 .unwrap_or_else(|| {
                                                     status_label(&bookmark.status, lang)
                                                 });
-                                            let meta = if new == 0 {
-                                                RichText::new(meta).color(palette.muted)
-                                            } else {
-                                                let text = match (lang, new) {
-                                                    (Language::Es, 1) => "1 nuevo".to_owned(),
-                                                    (Language::Es, n) => format!("{n} nuevos"),
-                                                    (_, n) => format!("{n} new"),
-                                                };
-                                                RichText::new(text)
-                                                    .font(bold_font(11.5))
-                                                    .color(palette.accent)
+                                            RichText::new(author).color(palette.muted)
+                                        } else {
+                                            let text = match (lang, new) {
+                                                (Language::Es, 1) => "1 nuevo".to_owned(),
+                                                (Language::Es, n) => format!("{n} nuevos"),
+                                                (_, n) => format!("{n} new"),
                                             };
-                                            ui.add(egui::Label::new(meta.size(11.5)).truncate());
+                                            RichText::new(text)
+                                                .font(bold_font(12.0))
+                                                .color(palette.accent)
                                         },
                                         None,
-                                        lang.pick("Abrir", "Open"),
+                                        Some(lang.pick("Abrir", "Open")),
                                         |ui| {
                                             menu.show(
                                                 ui,
@@ -3299,23 +3347,28 @@ fn render_history(
                     row_response.hovered(),
                     MOTION,
                 );
-                paint_shadow(ui.painter(), row_rect, palette, t);
                 let mut continue_clicked = false;
                 let mut details_clicked = row_response.clicked();
                 let mut remove_clicked = false;
 
+                // Sin caja: la fila se marca al pasar el mouse y una línea la
+                // separa de la siguiente.
+                let stroke = if row_response.has_focus() {
+                    Stroke::new(2.0, palette.accent)
+                } else {
+                    Stroke::new(1.0, Color32::TRANSPARENT)
+                };
                 egui::Frame::new()
-                    .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-                    .stroke(Stroke::new(
-                        1.0,
-                        lerp_color(palette.border, palette.accent, t * 0.45),
-                    ))
+                    .fill(Color32::TRANSPARENT.lerp_to_gamma(palette.card_bg, t))
+                    .stroke(stroke)
                     .corner_radius(RADIUS_CARD)
                     .inner_margin(Margin::same(10))
                     .show(ui, |ui| {
                         ui.set_width((row_width - 22.0).max(60.0));
                         ui.set_height(inner_height);
                         ui.spacing_mut().item_spacing = egui::vec2(12.0, 0.0);
+                        // El texto seleccionable se quedaría con el clic de la fila.
+                        ui.style_mut().interaction.selectable_labels = false;
                         ui.horizontal_top(|ui| {
                             let cover_response = match &row.kind {
                                 HistoryKind::Remote { progress } => {
@@ -3406,7 +3459,7 @@ fn render_history(
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(title)
-                                                        .font(bold_font(13.5))
+                                                        .font(serif_font(16.0))
                                                         .color(palette.text),
                                                 )
                                                 .truncate(),
@@ -3430,9 +3483,10 @@ fn render_history(
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(format!(
-                                                        "{} {}/{} · {}",
+                                                        "{} {} {} {}, {}",
                                                         lang.pick("Página", "Page"),
                                                         page,
+                                                        lang.pick("de", "of"),
                                                         progress.total_pages.max(1),
                                                         row.updated_at.format("%d/%m %H:%M")
                                                     ))
@@ -3457,7 +3511,7 @@ fn render_history(
                                                     RichText::new(
                                                         series.as_ref().unwrap_or(&item.title),
                                                     )
-                                                    .font(bold_font(13.5))
+                                                    .font(serif_font(16.0))
                                                     .color(palette.text),
                                                 )
                                                 .truncate(),
@@ -3477,10 +3531,11 @@ fn render_history(
                                             ui.add(
                                                 egui::Label::new(
                                                     RichText::new(format!(
-                                                        "{} · {} {}/{} · {}",
+                                                        "{}, {} {} {} {}, {}",
                                                         item_type_label(item.item_type, lang),
                                                         page_word(item, lang),
                                                         item.display_page(),
+                                                        lang.pick("de", "of"),
                                                         item.total_pages.max(1),
                                                         row.updated_at.format("%d/%m %H:%M")
                                                     ))
@@ -3538,6 +3593,9 @@ fn render_history(
                             );
                         });
                     });
+
+                let (line, _) = ui.allocate_exact_size(egui::vec2(row_width, 1.0), Sense::hover());
+                ui.painter().rect_filled(line, 0.0, palette.border);
 
                 if remove_clicked {
                     match &row.kind {
@@ -3664,18 +3722,20 @@ fn show_local_detail(
 ) -> (bool, Option<String>) {
     let mut read = None;
     let back = ui
-        .add(secondary_button(
-            lang.pick("Volver a Biblioteca", "Back to Library"),
+        .add(quiet_button(
+            lang.pick("‹ Biblioteca", "‹ Library"),
             palette,
         ))
+        .on_hover_text(lang.pick("Volver a Biblioteca", "Back to Library"))
         .clicked();
     ui.add_space(10.0);
 
     let page_label = |item: &LibraryItem| {
         format!(
-            "{} {}/{}",
+            "{} {} {} {}",
             page_word(item, lang),
             item.display_page(),
+            lang.pick("de", "of"),
             item.total_pages.max(1)
         )
     };
@@ -3683,68 +3743,92 @@ fn show_local_detail(
         .id_salt(("koma_local_detail", &item.id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // Portada y acción a la izquierda; datos a la derecha.
             ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = 16.0;
-                let (rect, _) = ui.allocate_exact_size(cover_size(180.0), Sense::hover());
-                if !cache.contains(&item.id) {
-                    cache.load(ctx, item);
-                }
-                let state = cache.get(&item.id);
-                let painter = cover_painter(ui, rect, &item.id, state.is_none(), palette);
-                match state {
-                    Some(CoverState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
-                    Some(CoverState::Failed(_)) => {
-                        paint_cover_placeholder(&painter, rect, palette, &item.title)
-                    }
-                    None => {}
-                }
+                ui.spacing_mut().item_spacing.x = 28.0;
+                let cover = cover_size((ui.available_width() * 0.3).clamp(150.0, 220.0));
                 ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 8.0;
-                    ui.label(
-                        RichText::new(&item.title)
-                            .font(bold_font(20.0))
-                            .color(palette.text),
-                    );
-                    if let Some(author) = &item.author {
-                        ui.label(RichText::new(author).color(palette.text));
+                    ui.set_width(cover.x);
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    let (rect, _) = ui.allocate_exact_size(cover, Sense::hover());
+                    if !cache.contains(&item.id) {
+                        cache.load(ctx, item);
                     }
-                    crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
-                    ui.label(RichText::new(page_label(item)).color(palette.muted));
-                    let fraction = item.fraction();
-                    progress_bar(ui, fraction, 220.0, palette);
-                    ui.label(RichText::new(&item.path).size(11.5).color(palette.muted));
+                    let state = cache.get(&item.id);
+                    let painter = cover_painter(ui, rect, &item.id, state.is_none(), palette);
+                    match state {
+                        Some(CoverState::Ready(texture)) => {
+                            paint_cover_fill(&painter, texture, rect);
+                        }
+                        Some(CoverState::Failed(_)) => {
+                            paint_cover_placeholder(&painter, rect, palette, &item.title);
+                        }
+                        None => {}
+                    }
                     let label = if item.started() {
                         lang.pick("Continuar leyendo", "Continue reading")
                     } else {
                         lang.pick("Leer", "Read")
                     };
-                    if primary_button_sized(ui, label, Some(176.0), palette).clicked() {
+                    if primary_button_sized(ui, label, Some(cover.x), palette).clicked() {
                         read = Some(item.id.clone());
                     }
+                });
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    ui.label(
+                        RichText::new(&item.title)
+                            .font(serif_font(32.0))
+                            .color(palette.text),
+                    );
+                    if let Some(author) = &item.author {
+                        ui.label(RichText::new(author).color(palette.text_soft));
+                    }
+                    ui.label(
+                        RichText::new(item_type_label(item.item_type, lang)).color(palette.muted),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(page_label(item)).color(palette.text));
+                    progress_bar(
+                        ui,
+                        item.fraction(),
+                        260.0_f32.min(ui.available_width()),
+                        palette,
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(&item.path).size(12.0).color(palette.muted));
                 });
             });
 
             let siblings = series_siblings(items, item);
             if siblings.len() > 1 {
-                ui.add_space(18.0);
-                ui.label(
-                    RichText::new(format!(
-                        "{} ({})",
-                        lang.pick("En la misma carpeta", "In the same folder"),
-                        siblings.len()
-                    ))
-                    .font(bold_font(14.0))
-                    .color(palette.text),
+                ui.add_space(24.0);
+                let title = format!(
+                    "{} ({})",
+                    lang.pick("En la misma carpeta", "In the same folder"),
+                    siblings.len()
                 );
+                section_title(ui, &title, palette);
                 ui.add_space(6.0);
                 for other in &siblings {
+                    let current = other.id == item.id;
                     let text = format!("{}  ({})", other.title, page_label(other));
-                    let row = egui::Button::selectable(other.id == item.id, text)
-                        .min_size(egui::vec2(ui.available_width(), 32.0))
+                    let fill = if current {
+                        palette.accent.gamma_multiply(0.14)
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    let row = egui::Button::new(RichText::new(text).color(palette.text))
+                        .fill(fill)
+                        .selected(current)
+                        .min_size(egui::vec2(ui.available_width(), 36.0))
                         .truncate();
                     if ui.add(row).clicked() {
                         read = Some(other.id.clone());
                     }
+                    let (line, _) = ui
+                        .allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line, 0.0, palette.border);
                 }
             }
         });

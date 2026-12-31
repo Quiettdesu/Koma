@@ -4,9 +4,10 @@ use eframe::egui::{self, Context, Rect, Ui};
 
 use super::{FALLBACK_ASPECT, PREFETCH_AFTER, ReaderItem, ReaderOutcome, ReaderState};
 use crate::core::settings::{Language, PageFit, PagedPrefs};
+use crate::reader::chrome;
+use crate::reader::keys::Action;
 use crate::ui::Palette;
-use crate::ui::widgets::compact_button;
-use eframe::egui::containers::menu::MenuButton;
+use crate::ui::window::Icon;
 
 /// Puntos de un panel táctil que equivalen a una muesca de la rueda.
 const WHEEL_NOTCH_POINTS: f32 = 50.0;
@@ -403,7 +404,7 @@ impl ReaderState {
         }
     }
 
-    /// Controles de la barra para el modo actual. Devuelve el modo pedido.
+    /// Botón del modo de lectura y su menú. Devuelve el modo pedido.
     pub(super) fn mode_controls(
         &self,
         ui: &mut Ui,
@@ -412,92 +413,75 @@ impl ReaderState {
     ) -> Option<Option<PagedPrefs>> {
         let mut request = None;
         let paged = self.paged.as_ref().map(|state| state.prefs);
-        let button = |ui: &mut Ui, label: &str, hover: &str| {
-            ui.add(compact_button(label, palette))
-                .on_hover_text(hover)
-                .clicked()
+        let continuous = lang.pick("Continuo", "Continuous");
+        let paginated = lang.pick("Paginado", "Paged");
+        let (icon, mode) = match paged {
+            Some(_) => (Icon::Paged, paginated),
+            None => (Icon::Continuous, continuous),
         };
-        let mode = if paged.is_some() {
-            lang.pick("Paginado", "Paged")
-        } else {
-            lang.pick("Continuo", "Continuous")
-        };
-        if button(
-            ui,
-            mode,
-            lang.pick("Cambiar modo de lectura", "Switch reading mode"),
-        ) {
-            request = Some(match paged {
-                Some(_) => None,
-                None => Some(PagedPrefs::default()),
-            });
-        }
-        let Some(prefs) = paged else {
-            return request;
-        };
-        let direction = if prefs.rtl {
-            lang.pick("Der. a izq.", "Right to left")
-        } else {
-            lang.pick("Izq. a der.", "Left to right")
-        };
-        if button(
-            ui,
-            direction,
-            lang.pick("Cambiar dirección", "Change direction"),
-        ) {
-            request = Some(Some(PagedPrefs {
-                rtl: !prefs.rtl,
-                ..prefs
-            }));
-        }
-        // (etiqueta, doble, portada en pareja)
-        let layouts = [
-            (lang.pick("Una página", "Single page"), false, false),
-            (lang.pick("Dos páginas", "Two pages"), true, true),
-            (
-                lang.pick("Dos páginas, portada sola", "Two pages, cover alone"),
-                true,
-                false,
-            ),
-        ];
-        let current = layouts
-            .iter()
-            .find(|(_, double, shift)| {
-                *double == prefs.double && (!prefs.double || *shift == prefs.shift)
-            })
-            .map_or("", |layout| layout.0);
-        let hint = format!(
-            "{} ({}: {})",
-            lang.pick("Páginas por pantalla", "Pages per screen"),
-            lang.pick("correr las parejas", "shift the page pairs"),
-            self.keys
-                .get(crate::reader::keys::Action::Shift)
-                .symbol_or_name()
-        );
-        MenuButton::from_button(compact_button(current, palette))
-            .ui(ui, |ui| {
-                for (label, double, shift) in layouts {
-                    if ui.selectable_label(label == current, label).clicked() {
-                        request = Some(Some(PagedPrefs {
-                            double,
-                            shift,
-                            ..prefs
-                        }));
-                    }
+        let hint = lang.pick("Modo de lectura", "Reading mode");
+        let button = chrome::bar_button(ui, Some(icon), mode, hint, true, false, palette);
+        chrome::menu(&button, |ui| {
+            ui.set_min_width(230.0);
+            if ui.selectable_label(paged.is_none(), continuous).clicked() && paged.is_some() {
+                request = Some(None);
+            }
+            if ui.selectable_label(paged.is_some(), paginated).clicked() && paged.is_none() {
+                request = Some(Some(PagedPrefs::default()));
+            }
+            let Some(prefs) = paged else {
+                return;
+            };
+            let mut set = |prefs| request = Some(Some(prefs));
+            ui.separator();
+            for (label, rtl) in [
+                (lang.pick("Izq. a der.", "Left to right"), false),
+                (lang.pick("Der. a izq.", "Right to left"), true),
+            ] {
+                if ui.selectable_label(prefs.rtl == rtl, label).clicked() {
+                    set(PagedPrefs { rtl, ..prefs });
                 }
-            })
-            .0
-            .on_hover_text(hint);
-        let (fit, other) = match prefs.fit {
-            PageFit::Height => (lang.pick("Ajustar: alto", "Fit: height"), PageFit::Width),
-            PageFit::Width => (lang.pick("Ajustar: ancho", "Fit: width"), PageFit::Height),
-        };
-        if button(ui, fit, lang.pick("Cambiar ajuste", "Change fit")) {
-            request = Some(Some(PagedPrefs {
-                fit: other,
-                ..prefs
-            }));
-        }
+            }
+            ui.separator();
+            // (etiqueta, doble, portada en pareja)
+            let layouts = [
+                (lang.pick("Una página", "Single page"), false, false),
+                (lang.pick("Dos páginas", "Two pages"), true, true),
+                (
+                    lang.pick("Dos páginas, portada sola", "Two pages, cover alone"),
+                    true,
+                    false,
+                ),
+            ];
+            let shift = format!(
+                "{}: {}",
+                lang.pick("Correr las parejas", "Shift the page pairs"),
+                self.keys.get(Action::Shift).symbol_or_name()
+            );
+            for (label, double, pairs) in layouts {
+                let current = double == prefs.double && (!double || pairs == prefs.shift);
+                if ui
+                    .selectable_label(current, label)
+                    .on_hover_text(&shift)
+                    .clicked()
+                {
+                    set(PagedPrefs {
+                        double,
+                        shift: pairs,
+                        ..prefs
+                    });
+                }
+            }
+            ui.separator();
+            for (label, fit) in [
+                (lang.pick("Ajustar: alto", "Fit: height"), PageFit::Height),
+                (lang.pick("Ajustar: ancho", "Fit: width"), PageFit::Width),
+            ] {
+                if ui.selectable_label(prefs.fit == fit, label).clicked() {
+                    set(PagedPrefs { fit, ..prefs });
+                }
+            }
+        });
         request
     }
 }
