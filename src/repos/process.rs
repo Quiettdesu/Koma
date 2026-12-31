@@ -9,7 +9,7 @@
 
 use std::env;
 use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
@@ -147,6 +147,8 @@ pub fn managed_jar_path(suwayomi_dir: &Path) -> PathBuf {
     suwayomi_dir.join("bin").join(SUWAYOMI_JAR_FILE)
 }
 
+const LOG_LIMIT: u64 = 5 * 1024 * 1024;
+
 /// Ruta del log de stdout/stderr del proceso Suwayomi.
 pub fn log_file(suwayomi_dir: &Path) -> PathBuf {
     suwayomi_dir.join("suwayomi.log")
@@ -241,6 +243,24 @@ fn build_java_command(java: &Path, jar: &Path, suwayomi_dir: &Path, port: u16) -
     let root = suwayomi_dir.to_string_lossy();
     let mut command = Command::new(java);
     command
+        // Topes para que no crezca sin límite y devuelva lo que no usa. Las
+        // opciones que una versión de Java no conozca se ignoran.
+        .args([
+            "-XX:+IgnoreUnrecognizedVMOptions",
+            "-XX:+UnlockExperimentalVMOptions",
+            "-XX:+UseG1GC",
+            "-Xms64m",
+            "-Xmx768m",
+            "-XX:MinHeapFreeRatio=10",
+            "-XX:MaxHeapFreeRatio=30",
+            "-XX:G1PeriodicGCInterval=300000",
+            "-XX:TrimNativeHeapInterval=60000",
+            "-XX:+UseCompactObjectHeaders",
+            // Koma busca novedades por su cuenta.
+            "-Dsuwayomi.tachidesk.config.server.globalUpdateInterval=0",
+            "-Dsuwayomi.tachidesk.config.server.maxLogFiles=3",
+        ])
+        .env("MALLOC_ARENA_MAX", "2")
         .arg("-Dsuwayomi.tachidesk.config.server.ip=127.0.0.1")
         .arg(format!("-Dsuwayomi.tachidesk.config.server.port={port}"))
         .arg(format!("-Dsuwayomi.tachidesk.config.server.rootDir={root}"))
@@ -250,6 +270,13 @@ fn build_java_command(java: &Path, jar: &Path, suwayomi_dir: &Path, port: u16) -
         .arg("-Dsuwayomi.tachidesk.config.server.kcefEnabled=false")
         .arg("-jar")
         .arg(jar);
+    // En Linux la prioridad baja se pone al lanzarlo (`prepare_child_process`).
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
+        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+    }
     command
 }
 
@@ -257,6 +284,7 @@ fn configure_stdio(command: &mut Command, suwayomi_dir: &Path) -> Result<(), Str
     fs::create_dir_all(suwayomi_dir)
         .map_err(|error| format!("No se pudo crear {}: {error}", suwayomi_dir.display()))?;
     let log_path = log_file(suwayomi_dir);
+    trim_log(&log_path, LOG_LIMIT);
     let log = OpenOptions::new()
         .create(true)
         .append(true)
@@ -270,6 +298,21 @@ fn configure_stdio(command: &mut Command, suwayomi_dir: &Path) -> Result<(), Str
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(error_log));
     Ok(())
+}
+
+/// Si el log pasó el tope, se queda con el último cuarto.
+fn trim_log(path: &Path, limit: u64) {
+    if fs::metadata(path).is_ok_and(|meta| meta.len() > limit)
+        && let Ok(mut file) = File::open(path)
+    {
+        let mut tail = Vec::new();
+        if file.seek(SeekFrom::End(-((limit / 4) as i64))).is_ok()
+            && file.read_to_end(&mut tail).is_ok()
+        {
+            // Si no se puede escribir, queda como estaba.
+            let _ = fs::write(path, tail);
+        }
+    }
 }
 
 /// Comprueba que exista un Java 21+ ejecutable y devuelve su ruta y versión.
@@ -618,6 +661,8 @@ fn prepare_child_process(command: &mut Command) {
             // Si el proceso padre de Koma muere (incluso por SIGKILL), el
             // kernel envía SIGTERM a Suwayomi para no dejar procesos huérfanos.
             let _ = libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM as libc::c_ulong);
+            // Arrancar no le quita procesador a la ventana.
+            let _ = libc::nice(5);
             Ok(())
         });
     }
@@ -762,12 +807,25 @@ mod tests {
         );
         assert!(args.contains(&"-Dsuwayomi.tachidesk.config.server.webUIEnabled=false".to_owned()));
         assert!(args.contains(&"-Dsuwayomi.tachidesk.config.server.kcefEnabled=false".to_owned()));
-        assert!(args.contains(&"-jar".to_owned()));
+        let jar = args.iter().position(|arg| arg == "-jar").unwrap();
+        let heap = args.iter().position(|arg| arg == "-Xmx768m").unwrap();
+        assert!(heap < jar);
         assert!(args.contains(&"/tmp/Suwayomi-Server.jar".to_owned()));
         assert!(
             args.iter()
                 .any(|arg| arg.starts_with("-Dsuwayomi.tachidesk.config.server.rootDir="))
         );
+    }
+
+    #[test]
+    fn a_big_log_keeps_only_its_end() {
+        let path = std::env::temp_dir().join(format!("koma-trim-{}.log", std::process::id()));
+        fs::write(&path, b"0123456789").unwrap();
+        trim_log(&path, 20);
+        assert_eq!(fs::read(&path).unwrap(), b"0123456789");
+        trim_log(&path, 8);
+        assert_eq!(fs::read(&path).unwrap(), b"89");
+        fs::remove_file(&path).unwrap();
     }
 
     fn sha256_hex(bytes: &[u8]) -> String {

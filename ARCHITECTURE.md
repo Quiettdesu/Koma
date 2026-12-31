@@ -717,6 +717,11 @@ páginas de más de 256 MiB. Los timeouts son explícitos en
 
 ### Ciclo de vida del proceso Suwayomi local
 
+El Java administrado arranca con topes de memoria (`-Xmx768m`, y devuelve al
+sistema lo que no usa), sin la revisión periódica de su biblioteca, con
+`MALLOC_ARENA_MAX=2` y prioridad baja. `suwayomi.log` se recorta al arrancar si
+pasa 5 MB.
+
 - Al abrir Koma (o al pulsar **Probar conexión** / **Reintentar conexión**),
   si `enabled = true`, `auto_start = true` y la URL es `http://127.0.0.1` o
   `http://localhost` sin subruta, el controlador ejecuta el arranque en un hilo
