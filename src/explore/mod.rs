@@ -1,5 +1,6 @@
-//! Vista Explorar: catálogo online a través de Suwayomi.
+//! Vista Explorar: series a través de Suwayomi y libros de catálogos OPDS.
 
+pub mod books;
 mod chapters;
 pub mod downloads;
 pub mod updates;

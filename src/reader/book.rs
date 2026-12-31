@@ -1,0 +1,977 @@
+//! Vista de lectura de libros EPUB: texto en una columna, por capítulos.
+//!
+//! El ZIP se lee y se interpreta en hilos; la interfaz solo compone texto.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::PathBuf;
+use std::sync::{Arc, mpsc};
+
+use eframe::egui::{
+    self, Color32, Context, FontId, Rect, RichText, Stroke, TextFormat, TextureHandle, Ui, pos2,
+    text::LayoutJob, vec2,
+};
+use image::RgbaImage;
+
+use crate::core::models::LibraryItem;
+use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Language};
+use crate::core::storage::path_from_storage;
+use crate::core::workers::BgPool;
+use crate::reader::epub::{Block, Chapter, EpubDoc, TextKind};
+use crate::reader::view::{truncate_chars, wheel_multiplier};
+use crate::ui::text::bold_font;
+use crate::ui::theme::Palette;
+use crate::ui::widgets::{compact_button, paint_bar_edges, secondary_button};
+
+/// Ancho de la columna en letras «m»: unos 65–70 caracteres por renglón.
+const COLUMN_EMS: f32 = 34.0;
+const SIDE_MARGIN: f32 = 24.0;
+/// Espacio arriba del capítulo, y abajo con el botón del siguiente.
+const TOP_MARGIN: f32 = 40.0;
+const BOTTOM_MARGIN: f32 = 120.0;
+const MAX_IMAGE_SIDE: u32 = 2048;
+const ZOOM_STEP_LN: f32 = 0.1;
+
+#[derive(Debug, Default)]
+pub struct BookOutcome {
+    pub back: bool,
+    /// El libro no se pudo abrir: la app avisa y cierra la vista.
+    pub failed: Option<String>,
+    /// Capítulo, total de capítulos y milésimas leídas del capítulo.
+    pub progress: Option<(u32, u32, u16)>,
+}
+
+/// Dónde ubicarse al terminar de cargar un capítulo.
+#[derive(Debug, Clone, PartialEq)]
+enum Target {
+    Fraction(f32),
+    Anchor(String),
+}
+
+enum Message {
+    Doc(Result<Arc<EpubDoc>, String>),
+    Chapter(u64, Result<Chapter, String>),
+    Image(String, Result<RgbaImage, String>),
+}
+
+enum Picture {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+/// Posición vertical de cada bloque para un ancho y estilo dados.
+#[derive(Default)]
+struct Layout {
+    key: Option<(u32, BookStyle, u32, u32)>,
+    tops: Vec<f32>,
+    heights: Vec<f32>,
+    total: f32,
+}
+
+impl Layout {
+    fn block_at(&self, y: f32) -> usize {
+        self.tops.partition_point(|top| *top <= y).saturating_sub(1)
+    }
+
+    fn range(&self, from: f32, to: f32) -> Range<usize> {
+        let first = self.block_at(from);
+        first..self.tops.partition_point(|top| *top < to).max(first)
+    }
+
+    /// Posición como bloque y parte de él, que sobrevive a un cambio de letra.
+    fn position(&self, y: f32) -> (usize, f32) {
+        let block = self.block_at(y);
+        let top = self.tops.get(block).copied().unwrap_or_default();
+        let height = self.heights.get(block).copied().unwrap_or_default();
+        (block, (y - top) / height.max(1.0))
+    }
+
+    fn offset(&self, (block, part): (usize, f32)) -> f32 {
+        let top = self.tops.get(block).copied().unwrap_or_default();
+        let height = self.heights.get(block).copied().unwrap_or_default();
+        top + part * height.max(1.0)
+    }
+}
+
+pub struct BookReader {
+    item: LibraryItem,
+    /// La app ya registró esta apertura en el Historial.
+    pub in_history: bool,
+    doc: Option<Arc<EpubDoc>>,
+    chapter: usize,
+    content: Option<Result<Chapter, String>>,
+    layout: Layout,
+    pictures: HashMap<String, Picture>,
+    target: Option<Target>,
+    offset: f32,
+    max_offset: f32,
+    viewport_height: f32,
+    key_scroll: f32,
+    wheel_in_lines: bool,
+    zoom_accum: f32,
+    /// Frames que lleva abierto el índice: al abrirse muestra el capítulo actual.
+    toc_frames: u8,
+    /// Descarta capítulos pedidos antes que el actual.
+    generation: u64,
+    pool: BgPool,
+    tx: mpsc::Sender<Message>,
+    rx: mpsc::Receiver<Message>,
+}
+
+impl BookReader {
+    pub fn open(ctx: &Context, item: LibraryItem) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let pool = BgPool::new(2, "reader-book");
+        let path: PathBuf = path_from_storage(&item.path);
+        let (sender, repaint) = (tx.clone(), ctx.clone());
+        pool.spawn(move || {
+            let _ = sender.send(Message::Doc(EpubDoc::open(&path).map(Arc::new)));
+            repaint.request_repaint();
+        });
+        Self {
+            chapter: item.last_page as usize,
+            target: Some(Target::Fraction(f32::from(item.chapter_permille) / 1000.0)),
+            item,
+            in_history: false,
+            doc: None,
+            content: None,
+            layout: Layout::default(),
+            pictures: HashMap::new(),
+            offset: 0.0,
+            max_offset: 0.0,
+            viewport_height: 0.0,
+            key_scroll: 0.0,
+            wheel_in_lines: false,
+            zoom_accum: 0.0,
+            toc_frames: 0,
+            generation: 0,
+            pool,
+            tx,
+            rx,
+        }
+    }
+
+    pub fn item_id(&self) -> &str {
+        &self.item.id
+    }
+
+    fn poll(&mut self, ctx: &Context, outcome: &mut BookOutcome) {
+        while let Ok(message) = self.rx.try_recv() {
+            match message {
+                Message::Doc(Ok(doc)) => {
+                    let chapter = self.chapter.min(doc.chapters.len().saturating_sub(1));
+                    let target = self.target.take();
+                    self.doc = Some(doc);
+                    self.go_to(ctx, chapter, target.unwrap_or(Target::Fraction(0.0)));
+                }
+                Message::Doc(Err(error)) => outcome.failed = Some(error),
+                Message::Chapter(generation, result) if generation == self.generation => {
+                    self.content = Some(result);
+                    self.layout = Layout::default();
+                }
+                Message::Chapter(..) => {}
+                Message::Image(entry, result) => {
+                    // Si ya quedó lejos, no ocupa memoria de video.
+                    if let Some(slot) = self.pictures.get_mut(&entry) {
+                        *slot = match result {
+                            Ok(rgba) => {
+                                let size = [rgba.width() as usize, rgba.height() as usize];
+                                let image =
+                                    egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+                                Picture::Ready(ctx.load_texture(
+                                    &entry,
+                                    image,
+                                    egui::TextureOptions::LINEAR,
+                                ))
+                            }
+                            Err(_) => Picture::Failed,
+                        };
+                    }
+                }
+            }
+        }
+    }
+
+    /// Va a un capítulo; si ya es el actual, solo se mueve dentro de él.
+    fn go_to(&mut self, ctx: &Context, chapter: usize, target: Target) {
+        let Some(doc) = self.doc.clone() else {
+            return;
+        };
+        if chapter >= doc.chapters.len() {
+            return;
+        }
+        self.key_scroll = 0.0;
+        self.target = Some(target);
+        ctx.request_repaint();
+        if chapter == self.chapter && matches!(self.content, Some(Ok(_))) {
+            return;
+        }
+        self.chapter = chapter;
+        self.content = None;
+        self.pictures.clear();
+        self.generation += 1;
+        let generation = self.generation;
+        let (sender, repaint) = (self.tx.clone(), ctx.clone());
+        self.pool.spawn(move || {
+            let _ = sender.send(Message::Chapter(generation, doc.chapter(chapter)));
+            repaint.request_repaint();
+        });
+    }
+
+    fn step_chapter(&mut self, ctx: &Context, forward: bool, target: f32) {
+        let next = if forward {
+            self.chapter.checked_add(1)
+        } else {
+            self.chapter.checked_sub(1)
+        };
+        if let Some(next) = next {
+            self.go_to(ctx, next, Target::Fraction(target));
+        }
+    }
+
+    fn chapter_count(&self) -> usize {
+        self.doc.as_ref().map_or(0, |doc| doc.chapters.len())
+    }
+
+    /// Entrada del índice que se está leyendo.
+    fn toc_index(&self) -> Option<usize> {
+        let anchors = match &self.content {
+            Some(Ok(chapter)) => Some(&chapter.anchors),
+            _ => None,
+        };
+        // Con un margen, porque un salto deja el título apenas debajo del borde.
+        let block = self.layout.block_at(self.offset + TOP_MARGIN);
+        self.doc.as_ref()?.toc.iter().rposition(|entry| {
+            let start = entry
+                .anchor
+                .as_ref()
+                .and_then(|anchor| anchors?.get(anchor).copied())
+                .unwrap_or_default();
+            entry.chapter < self.chapter || (entry.chapter == self.chapter && start <= block)
+        })
+    }
+
+    fn progress(&self) -> Option<(u32, u32, u16)> {
+        if self.target.is_some() || !matches!(self.content, Some(Ok(_))) {
+            return None;
+        }
+        let total = self.chapter_count();
+        let permille = if self.max_offset > 0.5 {
+            (self.offset / self.max_offset * 1000.0).round() as u16
+        } else if self.chapter + 1 == total {
+            1000
+        } else {
+            0
+        };
+        Some((self.chapter as u32, total as u32, permille.min(1000)))
+    }
+
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        style: &mut BookStyle,
+        steps: (f32, f32),
+        back_label: &str,
+        lang: Language,
+        palette: &Palette,
+    ) -> BookOutcome {
+        let ctx = ui.ctx().clone();
+        let mut outcome = BookOutcome::default();
+        self.poll(&ctx, &mut outcome);
+        self.handle_keys(&ctx, style, steps.0, &mut outcome);
+        self.show_bar(ui, style, back_label, lang, palette, &mut outcome);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(palette.panel_bg))
+            .show(ui, |ui| {
+                self.show_chapter(ui, *style, steps.1, lang, palette)
+            });
+        outcome.progress = self.progress();
+        outcome
+    }
+
+    fn handle_keys(
+        &mut self,
+        ctx: &Context,
+        style: &mut BookStyle,
+        scroll_step: f32,
+        outcome: &mut BookOutcome,
+    ) {
+        use egui::{Key, Modifiers};
+        // Con el índice abierto, las teclas son del menú (Escape lo cierra).
+        if self.toc_frames > 0 {
+            return;
+        }
+        let pressed = |modifiers, keys: &[Key]| {
+            ctx.input_mut(|input| {
+                keys.iter()
+                    .fold(false, |any, &key| input.consume_key(modifiers, key) | any)
+            })
+        };
+        // También con Ctrl, para que egui no escale toda la interfaz.
+        let either =
+            |keys: &[Key]| pressed(Modifiers::COMMAND, keys) | pressed(Modifiers::NONE, keys);
+        if either(&[Key::Plus, Key::Equals]) {
+            style.font_size += 1.0;
+        }
+        if either(&[Key::Minus]) {
+            style.font_size -= 1.0;
+        }
+        if either(&[Key::Num0]) {
+            style.font_size = BookStyle::default().font_size;
+        }
+        let up = pressed(Modifiers::SHIFT, &[Key::Space])
+            | pressed(Modifiers::NONE, &[Key::K, Key::ArrowUp, Key::PageUp]);
+        let down = pressed(
+            Modifiers::NONE,
+            &[Key::J, Key::ArrowDown, Key::PageDown, Key::Space],
+        );
+        let home = pressed(Modifiers::NONE, &[Key::Home]);
+        let end = pressed(Modifiers::NONE, &[Key::End]);
+        let left = pressed(Modifiers::NONE, &[Key::ArrowLeft]);
+        let right = pressed(Modifiers::NONE, &[Key::ArrowRight]);
+        let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+        if pressed(Modifiers::NONE, &[Key::F]) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
+        }
+        if pressed(Modifiers::NONE, &[Key::Escape]) {
+            if fullscreen {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else {
+                outcome.back = true;
+            }
+        }
+
+        self.zoom_accum += ctx.input(|input| input.zoom_delta()).ln();
+        let zoom_steps = (self.zoom_accum / ZOOM_STEP_LN).trunc();
+        self.zoom_accum -= zoom_steps * ZOOM_STEP_LN;
+        style.font_size += zoom_steps;
+        style.normalize();
+
+        if self.content.is_none() {
+            return;
+        }
+        if home || end {
+            self.target = Some(Target::Fraction(if end { 1.0 } else { 0.0 }));
+        } else if left || right {
+            self.step_chapter(ctx, right, 0.0);
+        } else if down && self.offset >= self.max_offset - 1.0 {
+            self.step_chapter(ctx, true, 0.0);
+        } else if up && self.offset <= 1.0 {
+            self.step_chapter(ctx, false, 1.0);
+        } else if up || down {
+            let delta = self.viewport_height.max(100.0) * scroll_step;
+            self.key_scroll += if down { delta } else { -delta };
+        }
+    }
+
+    fn show_bar(
+        &mut self,
+        ui: &mut Ui,
+        style: &mut BookStyle,
+        back_label: &str,
+        lang: Language,
+        palette: &Palette,
+        outcome: &mut BookOutcome,
+    ) {
+        let ctx = ui.ctx().clone();
+        let total = self.chapter_count();
+        let toc_index = self.toc_index();
+        let section = |index: usize| format!("{} {}", lang.pick("Sección", "Section"), index + 1);
+        let mut jump = None;
+        let bar = egui::Panel::top("koma_book_top_bar")
+            .frame(
+                egui::Frame::new()
+                    .fill(palette.bar_bg())
+                    .inner_margin(egui::Margin::symmetric(16, 8)),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    if ui.add(secondary_button(back_label, palette)).clicked() {
+                        outcome.back = true;
+                    }
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(truncate_chars(&self.item.title, 42))
+                            .font(bold_font(13.0))
+                            .color(palette.text),
+                    )
+                    .on_hover_text(&self.item.title);
+                    if let (Some(doc), Some(index)) = (&self.doc, toc_index) {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(truncate_chars(&doc.toc[index].title, 40))
+                                .size(12.0)
+                                .color(palette.muted),
+                        )
+                        .on_hover_text(&doc.toc[index].title);
+                    }
+                    if total > 0 {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!("{} / {total}", self.chapter + 1))
+                                    .monospace()
+                                    .size(12.5)
+                                    .color(palette.text),
+                            )
+                            .on_hover_text(lang.pick("Capítulo del libro", "Chapter of the book"));
+                        });
+                    }
+                });
+                ui.horizontal(|ui| {
+                    let size = vec2(86.0, 28.0);
+                    let previous = compact_button(lang.pick("Anterior", "Previous"), palette);
+                    if ui
+                        .add_enabled(self.chapter > 0 && total > 0, previous.min_size(size))
+                        .clicked()
+                    {
+                        jump = Some((self.chapter - 1, Target::Fraction(0.0)));
+                    }
+                    let next = compact_button(lang.pick("Siguiente", "Next"), palette);
+                    if ui
+                        .add_enabled(self.chapter + 1 < total, next.min_size(size))
+                        .clicked()
+                    {
+                        jump = Some((self.chapter + 1, Target::Fraction(0.0)));
+                    }
+                    let doc = self.doc.clone();
+                    let reveal = self.toc_frames < 3;
+                    let menu = ui.menu_button(lang.pick("Índice", "Contents"), |ui| {
+                        let Some(doc) = &doc else {
+                            return;
+                        };
+                        egui::ScrollArea::vertical()
+                            .max_height(420.0)
+                            .show(ui, |ui| {
+                                ui.set_min_width(300.0);
+                                let mut entry = |depth: usize, title: &str, selected: bool| {
+                                    ui.horizontal(|ui| {
+                                        ui.add_space(depth as f32 * 14.0);
+                                        let title = truncate_chars(title, 60);
+                                        let row = ui.selectable_label(selected, title);
+                                        if selected && reveal {
+                                            row.scroll_to_me(Some(egui::Align::Center));
+                                        }
+                                        let clicked = row.clicked();
+                                        if clicked {
+                                            ui.close();
+                                        }
+                                        clicked
+                                    })
+                                    .inner
+                                };
+                                for (index, item) in doc.toc.iter().enumerate() {
+                                    if entry(item.depth, &item.title, toc_index == Some(index)) {
+                                        let target = item
+                                            .anchor
+                                            .clone()
+                                            .map_or(Target::Fraction(0.0), Target::Anchor);
+                                        jump = Some((item.chapter, target));
+                                    }
+                                }
+                                // Hay libros sin índice.
+                                if doc.toc.is_empty() {
+                                    for index in 0..total {
+                                        if entry(0, &section(index), index == self.chapter) {
+                                            jump = Some((index, Target::Fraction(0.0)));
+                                        }
+                                    }
+                                }
+                            });
+                    });
+                    self.toc_frames = if menu.inner.is_some() {
+                        self.toc_frames.saturating_add(1)
+                    } else {
+                        0
+                    };
+
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        stepper(
+                            ui,
+                            &mut style.line_spacing,
+                            BOOK_LINE_SPACINGS,
+                            0.1,
+                            |value| format!("{value:.1}"),
+                            [
+                                lang.pick("Interlineado", "Line spacing"),
+                                lang.pick("Menos interlineado", "Less line spacing"),
+                                lang.pick("Más interlineado", "More line spacing"),
+                            ],
+                            palette,
+                        );
+                        ui.add_space(12.0);
+                        stepper(
+                            ui,
+                            &mut style.font_size,
+                            BOOK_FONT_SIZES,
+                            1.0,
+                            |value| format!("{value:.0}"),
+                            [
+                                lang.pick("Letra", "Text size"),
+                                lang.pick("Letra más chica", "Smaller text"),
+                                lang.pick("Letra más grande", "Larger text"),
+                            ],
+                            palette,
+                        );
+                    });
+                });
+            });
+        paint_bar_edges(ui.painter(), bar.response.rect, palette);
+        style.normalize();
+        if let Some((chapter, target)) = jump {
+            self.go_to(&ctx, chapter, target);
+        }
+    }
+
+    fn show_chapter(
+        &mut self,
+        ui: &mut Ui,
+        style: BookStyle,
+        wheel_step: f32,
+        lang: Language,
+        palette: &Palette,
+    ) {
+        let ctx = ui.ctx().clone();
+        let content = match &self.content {
+            Some(Ok(content)) => content,
+            Some(Err(error)) => {
+                ui.centered_and_justified(|ui| {
+                    ui.label(RichText::new(error).color(palette.error));
+                });
+                return;
+            }
+            None => {
+                ui.centered_and_justified(|ui| ui.spinner());
+                return;
+            }
+        };
+        let available = ui.available_size();
+        self.viewport_height = available.y;
+        let column = (style.font_size * COLUMN_EMS).min(available.x - 2.0 * SIDE_MARGIN);
+        let column = column.max(80.0).round();
+        let max_image = (available.y * 0.9).max(100.0).round();
+        let key = Some((
+            column as u32,
+            style,
+            max_image as u32,
+            ctx.pixels_per_point().to_bits(),
+        ));
+        let mut jump = None;
+        if self.layout.key != key {
+            // shortcut: compone el capítulo entero al cambiar la letra o el
+            // ancho; si un capítulo de varios MB traba, componerlo por partes.
+            let position = self.layout.key.map(|_| self.layout.position(self.offset));
+            self.layout = lay_out(ui, &content.blocks, style, column, max_image, palette);
+            self.layout.key = key;
+            jump = position.map(|position| self.layout.offset(position));
+        }
+        let height = TOP_MARGIN + self.layout.total + BOTTOM_MARGIN;
+        self.max_offset = (height - available.y).max(0.0);
+        match self.target.take() {
+            Some(Target::Fraction(part)) => jump = Some(part * self.max_offset),
+            Some(Target::Anchor(anchor)) => {
+                let block = content.anchors.get(&anchor).copied().unwrap_or_default();
+                let top = self.layout.tops.get(block).copied().unwrap_or_default();
+                jump = Some(if block == 0 { 0.0 } else { top - 16.0 });
+            }
+            None => {}
+        }
+
+        if ctx.input(|input| {
+            let wheel = |event: &egui::Event| matches!(event, egui::Event::MouseWheel { .. });
+            input.events.iter().any(wheel)
+        }) {
+            self.key_scroll = 0.0;
+        }
+        if self.key_scroll != 0.0 {
+            let dt = ctx.input(|input| input.stable_dt).min(0.1);
+            let step = if self.key_scroll.abs() < 1.0 {
+                self.key_scroll
+            } else {
+                self.key_scroll * egui::emath::exponential_smooth_factor(0.90, 0.1, dt)
+            };
+            self.key_scroll -= step;
+            jump = Some(jump.unwrap_or(self.offset) + step);
+            ctx.request_repaint();
+        }
+
+        let multiplier = wheel_multiplier(&ctx, &mut self.wheel_in_lines, available.y, wheel_step);
+        let mut scroll = egui::ScrollArea::vertical()
+            // Otro capítulo no hereda la posición ni la inercia del anterior.
+            .id_salt(("koma_book_scroll", self.generation))
+            .auto_shrink([false, false])
+            .content_margin(egui::Margin::ZERO)
+            .animated(false)
+            .wheel_scroll_multiplier(egui::Vec2::splat(multiplier));
+        if let Some(offset) = jump {
+            scroll = scroll.vertical_scroll_offset(offset.clamp(0.0, self.max_offset));
+        }
+
+        let (layout, pictures) = (&self.layout, &mut self.pictures);
+        let (doc, pool, tx) = (&self.doc, &self.pool, &self.tx);
+        let has_next = doc
+            .as_ref()
+            .is_some_and(|doc| self.chapter + 1 < doc.chapters.len());
+        let output = scroll.show_viewport(ui, |ui, viewport| {
+            let (_, area) = ui.allocate_space(vec2(available.x, height));
+            let left = area.left() + ((available.x - column) / 2.0).round();
+            let origin = pos2(left, area.top());
+
+            // Precarga una pantalla alrededor y suelta lo que quedó a tres.
+            let near = layout.range(viewport.min.y - available.y, viewport.max.y + available.y);
+            let keep = layout.range(
+                viewport.min.y - 3.0 * available.y,
+                viewport.max.y + 3.0 * available.y,
+            );
+            let entry_of = |block: &Block| match block {
+                Block::Image { entry, size, .. } if size.0 > 0 => Some(entry.clone()),
+                _ => None,
+            };
+            let kept: Vec<_> = content.blocks[keep].iter().filter_map(entry_of).collect();
+            pictures.retain(|entry, _| kept.contains(entry));
+            for entry in content.blocks[near].iter().filter_map(entry_of) {
+                let (Some(doc), false) = (doc, pictures.contains_key(&entry)) else {
+                    continue;
+                };
+                pictures.insert(entry.clone(), Picture::Loading);
+                let (doc, sender, repaint) = (Arc::clone(doc), tx.clone(), ui.ctx().clone());
+                pool.spawn(move || {
+                    let image = doc.image(&entry).map(shrink);
+                    let _ = sender.send(Message::Image(entry, image));
+                    repaint.request_repaint();
+                });
+            }
+
+            for index in layout.range(viewport.min.y, viewport.max.y) {
+                let rect = Rect::from_min_size(
+                    origin + vec2(0.0, layout.tops[index]),
+                    vec2(column, layout.heights[index]),
+                );
+                let block = &content.blocks[index];
+                match block {
+                    Block::Text { indent, marker, .. } => {
+                        let inset = inset(*indent, style);
+                        let galley = ui.painter().layout_job(text_job(
+                            block,
+                            style,
+                            column - inset,
+                            palette,
+                        ));
+                        let text_rect = Rect::from_min_size(
+                            rect.min + vec2(inset, 0.0),
+                            vec2(column - inset, rect.height()),
+                        );
+                        if let Some(marker) = marker {
+                            let mut job = LayoutJob::default();
+                            job.append(marker, 0.0, body_format(style, palette.muted));
+                            let marker = ui.painter().layout_job(job);
+                            let x = text_rect.left() - marker.size().x - style.font_size * 0.4;
+                            ui.painter()
+                                .galley(pos2(x, rect.top()), marker, palette.muted);
+                        }
+                        // `Ui::put` centraría los párrafos cortos.
+                        let builder = egui::UiBuilder::new()
+                            .max_rect(text_rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min));
+                        ui.scope_builder(builder, |ui| {
+                            ui.add(egui::Label::new(galley).selectable(true));
+                        });
+                    }
+                    Block::Image { entry, alt, size } if size.0 > 0 => {
+                        let size = image_size(*size, column, max_image);
+                        let image = Rect::from_center_size(rect.center(), size);
+                        if let Some(Picture::Ready(texture)) = pictures.get(entry) {
+                            egui::Image::new((texture.id(), size))
+                                .alt_text(alt)
+                                .paint_at(ui, image);
+                        } else {
+                            ui.painter().rect_filled(image, 4.0, palette.card_bg);
+                        }
+                        let response = ui.interact(
+                            image,
+                            ui.scope_id().with(("image", index)),
+                            egui::Sense::hover(),
+                        );
+                        if !alt.is_empty() {
+                            response.on_hover_text(alt);
+                        }
+                    }
+                    Block::Image { alt, .. } => {
+                        ui.put(
+                            rect,
+                            egui::Label::new(RichText::new(alt).color(palette.muted)).truncate(),
+                        );
+                    }
+                    Block::Rule => {
+                        let y = rect.center().y;
+                        let half = column * 0.15;
+                        ui.painter().hline(
+                            rect.center().x - half..=rect.center().x + half,
+                            y,
+                            Stroke::new(1.0, palette.border_strong),
+                        );
+                    }
+                }
+            }
+
+            let button = Rect::from_center_size(
+                pos2(area.center().x, area.bottom() - BOTTOM_MARGIN / 2.0),
+                vec2(180.0, 32.0),
+            );
+            has_next
+                && ui.is_rect_visible(button)
+                && ui
+                    .put(
+                        button,
+                        secondary_button(lang.pick("Capítulo siguiente", "Next chapter"), palette),
+                    )
+                    .clicked()
+        });
+        self.offset = output.state.clamped_offset().y;
+        if output.inner {
+            self.step_chapter(&ctx, true, 0.0);
+        }
+    }
+}
+
+/// Valor con botones para bajarlo y subirlo. Se dibuja de derecha a izquierda.
+fn stepper(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f32,
+    text: impl Fn(f32) -> String,
+    [label, less, more]: [&str; 3],
+    palette: &Palette,
+) {
+    let button = |ui: &mut Ui, symbol: &str, hint: &str, enabled: bool| {
+        let button = compact_button(symbol, palette).min_size(vec2(32.0, 28.0));
+        ui.add_enabled(enabled, button)
+            .on_hover_text(hint)
+            .clicked()
+    };
+    if button(ui, "+", more, *value < *range.end() - 0.01) {
+        *value += step;
+    }
+    if button(ui, "−", less, *value > *range.start() + 0.01) {
+        *value -= step;
+    }
+    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 20.0), egui::Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text(*value),
+        FontId::monospace(12.5),
+        palette.text,
+    );
+    ui.label(RichText::new(label).size(11.5).color(palette.muted));
+}
+
+fn shrink(image: RgbaImage) -> RgbaImage {
+    let side = image.width().max(image.height());
+    if side <= MAX_IMAGE_SIDE {
+        return image;
+    }
+    let scaled =
+        |value: u32| (u64::from(value) * u64::from(MAX_IMAGE_SIDE) / u64::from(side)).max(1) as u32;
+    image::imageops::thumbnail(&image, scaled(image.width()), scaled(image.height()))
+}
+
+fn image_size((width, height): (u32, u32), column: f32, max_height: f32) -> egui::Vec2 {
+    let size = vec2(width as f32, height as f32);
+    size * (column / size.x).min(max_height / size.y).min(1.0)
+}
+
+fn inset(indent: u8, style: BookStyle) -> f32 {
+    f32::from(indent.min(5)) * style.font_size * 1.5
+}
+
+fn body_format(style: BookStyle, color: Color32) -> TextFormat {
+    TextFormat {
+        font_id: FontId::proportional(style.font_size),
+        line_height: Some(style.font_size * style.line_spacing),
+        color,
+        ..Default::default()
+    }
+}
+
+fn text_job(block: &Block, style: BookStyle, width: f32, palette: &Palette) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    job.wrap.max_width = width;
+    let Block::Text { kind, spans, .. } = block else {
+        return job;
+    };
+    let scale = match kind {
+        TextKind::Heading(1) => 1.7,
+        TextKind::Heading(2) => 1.4,
+        TextKind::Heading(3) => 1.2,
+        TextKind::Preformatted => 0.88,
+        _ => 1.0,
+    };
+    let size = (style.font_size * scale).round();
+    for span in spans {
+        let mut format = body_format(style, palette.text);
+        format.italics = span.italic;
+        format.line_height = Some(size * style.line_spacing);
+        format.font_id = match kind {
+            TextKind::Preformatted => FontId::monospace(size),
+            TextKind::Heading(_) => bold_font(size),
+            _ if span.bold => bold_font(size),
+            _ => FontId::proportional(size),
+        };
+        if matches!(kind, TextKind::Heading(_)) {
+            // Un título de varios renglones necesita menos aire que el texto.
+            format.line_height = Some(size * style.line_spacing.min(1.35));
+        }
+        job.append(&span.text, 0.0, format);
+    }
+    job
+}
+
+fn lay_out(
+    ui: &Ui,
+    blocks: &[Block],
+    style: BookStyle,
+    column: f32,
+    max_image: f32,
+    palette: &Palette,
+) -> Layout {
+    let mut layout = Layout::default();
+    let mut y = TOP_MARGIN;
+    for (index, block) in blocks.iter().enumerate() {
+        let em = style.font_size;
+        let (before, height, after) = match block {
+            Block::Text {
+                kind,
+                indent,
+                marker,
+                ..
+            } => {
+                let job = text_job(block, style, column - inset(*indent, style), palette);
+                let height = ui.painter().layout_job(job).size().y;
+                match kind {
+                    TextKind::Heading(_) => (em * 1.2, height, em * 0.8),
+                    _ if marker.is_some() => (0.0, height, em * 0.35),
+                    _ => (0.0, height, em * 0.8),
+                }
+            }
+            Block::Image { size, .. } if size.0 > 0 => {
+                (em * 0.4, image_size(*size, column, max_image).y, em * 1.2)
+            }
+            Block::Image { alt, .. } if alt.is_empty() => (0.0, 0.0, 0.0),
+            Block::Image { .. } => (0.0, em * 1.6, em * 0.8),
+            Block::Rule => (em * 0.8, 1.0, em * 1.6),
+        };
+        y += if index == 0 { 0.0 } else { before };
+        layout.tops.push(y);
+        layout.heights.push(height);
+        y += height + after;
+    }
+    layout.total = y - TOP_MARGIN;
+    layout
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::epub::write_sample_epub;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn layout_keeps_the_position_when_the_text_grows() {
+        let small = Layout {
+            tops: vec![40.0, 100.0, 200.0],
+            heights: vec![50.0, 90.0, 60.0],
+            ..Default::default()
+        };
+        let large = Layout {
+            tops: vec![40.0, 160.0, 360.0],
+            heights: vec![100.0, 180.0, 120.0],
+            ..Default::default()
+        };
+        assert_eq!(large.offset(small.position(145.0)), 250.0);
+        // El margen de arriba no pertenece a ningún bloque.
+        assert_eq!(small.block_at(0.0), 0);
+        assert_eq!(small.range(110.0, 201.0), 1..3);
+        assert_eq!(Layout::default().range(0.0, 500.0), 0..0);
+    }
+
+    fn frame(ctx: &Context, reader: &mut BookReader, events: Vec<egui::Event>) -> BookOutcome {
+        let mut outcome = BookOutcome::default();
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 360.0))),
+            events,
+            ..Default::default()
+        };
+        let mut style = BookStyle::default();
+        let mut output = ctx.run_ui(input, |ui| {
+            outcome = reader.show(
+                ui,
+                &mut style,
+                (0.85, 0.15),
+                "Volver",
+                Language::Es,
+                &Palette::for_mode(false),
+            );
+        });
+        output.textures_delta.clear();
+        outcome
+    }
+
+    /// Dibuja hasta que el capítulo esté en pantalla y devuelve el progreso.
+    fn settle(ctx: &Context, reader: &mut BookReader) -> (u32, u32, u16) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let outcome = frame(ctx, reader, Vec::new());
+            assert_eq!(outcome.failed, None);
+            if let Some(progress) = outcome.progress {
+                return progress;
+            }
+            assert!(Instant::now() < deadline, "el capítulo no cargó");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn key(key: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]
+    }
+
+    #[test]
+    fn reads_across_chapters_and_restores_the_position() {
+        let path = std::env::temp_dir().join(format!("koma-book-{}.epub", std::process::id()));
+        write_sample_epub(&path);
+        let mut library = crate::core::models::LibraryData::default();
+        let mut outcome = crate::core::library::ScanOutcome::default();
+        outcome
+            .items
+            .push(crate::core::library::scan_archive(&path).unwrap());
+        crate::core::library::merge_scan(&mut library, &outcome);
+        let mut item = library.items[0].clone();
+
+        let ctx = Context::default();
+        crate::ui::text::configure_fonts(&ctx);
+        let mut reader = BookReader::open(&ctx, item.clone());
+        assert_eq!(settle(&ctx, &mut reader), (0, 2, 0));
+        frame(&ctx, &mut reader, key(egui::Key::End));
+        assert_eq!(settle(&ctx, &mut reader), (0, 2, 1000));
+        // Avanzar desde el final pasa de capítulo.
+        frame(&ctx, &mut reader, key(egui::Key::Space));
+        assert_eq!(settle(&ctx, &mut reader).0, 1);
+        assert!(frame(&ctx, &mut reader, key(egui::Key::Escape)).back);
+
+        assert!(item.set_book_progress(0, 2, 500));
+        let mut reader = BookReader::open(&ctx, item);
+        let (chapter, _, permille) = settle(&ctx, &mut reader);
+        assert_eq!(chapter, 0);
+        assert!((490..=510).contains(&permille), "{permille}");
+        std::fs::remove_file(path).unwrap();
+    }
+}

@@ -11,7 +11,9 @@ use image::RgbaImage;
 
 use crate::core::cache::DiskCache;
 use crate::core::models::LibraryItem;
-use crate::reader::source::PageSource;
+use crate::core::storage::path_from_storage;
+use crate::reader::epub::EpubDoc;
+use crate::reader::source::{PageSource, file_stamp};
 
 /// Altura máxima de cada tile de textura. Las tiras muy altas se dividen para
 /// no superar el límite de textura de la GPU (`max_texture_side`).
@@ -402,8 +404,17 @@ fn make_cover_texture_cached(
     item: &LibraryItem,
     disk: Option<&DiskCache>,
 ) -> Result<TextureHandle, String> {
-    let source = PageSource::open(item)?;
-    let cache_key = source.cover_cache_key(item);
+    let path = path_from_storage(&item.path);
+    // Un EPUB no tiene páginas, solo portada.
+    let source = if item.is_epub() {
+        None
+    } else {
+        Some(PageSource::open(item)?)
+    };
+    let cache_key = match &source {
+        Some(source) => source.cover_cache_key(item),
+        None => format!("epub:{}:{}", item.id, file_stamp(&path)),
+    };
     let max_side = ctx.input(|input| input.max_texture_side).max(3) as u32;
 
     if let Some(disk) = disk
@@ -415,7 +426,10 @@ fn make_cover_texture_cached(
         }
     }
 
-    let rgba = source.cover_rgba()?;
+    let rgba = match &source {
+        Some(source) => source.cover_rgba()?,
+        None => EpubDoc::open(&path)?.cover_rgba()?,
+    };
     if rgba.width() == 0 || rgba.height() == 0 {
         return Err("portada vacía".to_owned());
     }
@@ -568,6 +582,8 @@ mod tests {
             total_pages: 1,
             updated_at: Utc::now(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         };
         let disk_dir = dir.join("cache");
         let disk = Arc::new(DiskCache::new(disk_dir.clone(), 1024 * 1024, 1024 * 1024));

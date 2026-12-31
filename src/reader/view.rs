@@ -1451,22 +1451,13 @@ impl ReaderState {
         outcome.zoom_changed = Some(new_zoom);
     }
 
-    /// Factor sobre el desplazamiento de egui (40 puntos por muesca) para que
-    /// cada muesca avance `wheel_step` de la ventana. El touchpad no se escala.
     fn wheel_multiplier(&mut self, ctx: &Context) -> f32 {
-        ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::MouseWheel { unit, .. } = event {
-                    self.wheel_in_lines = *unit == egui::MouseWheelUnit::Line;
-                    self.key_scroll = 0.0;
-                }
-            }
-        });
-        if !self.wheel_in_lines {
-            return 1.0;
+        let wheel = |event: &egui::Event| matches!(event, egui::Event::MouseWheel { .. });
+        if ctx.input(|input| input.events.iter().any(wheel)) {
+            self.key_scroll = 0.0;
         }
-        let line_speed = ctx.options(|options| options.input_options.line_scroll_speed);
-        self.last_viewport_height.max(100.0) * self.wheel_step / line_speed.max(1.0)
+        let height = self.last_viewport_height;
+        wheel_multiplier(ctx, &mut self.wheel_in_lines, height, self.wheel_step)
     }
 
     fn request_jump(&mut self, target_chapter: usize, ctx: &Context) {
@@ -2505,7 +2496,24 @@ fn draw_next_separator(
     );
 }
 
-fn truncate_chars(text: &str, max_chars: usize) -> String {
+/// Factor sobre el desplazamiento de egui (40 puntos por muesca) para que
+/// cada muesca avance `step` de la ventana. El touchpad no se escala.
+pub(super) fn wheel_multiplier(ctx: &Context, in_lines: &mut bool, height: f32, step: f32) -> f32 {
+    ctx.input(|input| {
+        for event in &input.events {
+            if let egui::Event::MouseWheel { unit, .. } = event {
+                *in_lines = *unit == egui::MouseWheelUnit::Line;
+            }
+        }
+    });
+    if !*in_lines {
+        return 1.0;
+    }
+    let line_speed = ctx.options(|options| options.input_options.line_scroll_speed);
+    height.max(100.0) * step / line_speed.max(1.0)
+}
+
+pub(super) fn truncate_chars(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
     }
@@ -2568,6 +2576,8 @@ mod tests {
             total_pages,
             updated_at: Utc::now(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         }
     }
 

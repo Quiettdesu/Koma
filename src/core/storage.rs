@@ -76,6 +76,11 @@ impl AppPaths {
         self.data_dir.join("suwayomi")
     }
 
+    /// Libros descargados de catálogos OPDS.
+    pub fn books_dir(&self) -> PathBuf {
+        self.data_dir.join("books")
+    }
+
     /// Caché en disco de miniaturas/portadas e iconos remotos.
     pub fn image_cache_dir(&self) -> PathBuf {
         self.data_dir.join("cache").join("images")

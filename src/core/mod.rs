@@ -9,3 +9,4 @@ pub mod settings;
 pub mod shelf;
 pub mod storage;
 pub mod workers;
+pub mod xml;

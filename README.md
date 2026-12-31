@@ -1,6 +1,6 @@
 # Koma
 
-Lector de escritorio para manga, manhwa y libros de texto en PDF, escrito en Rust. Linux y Windows.
+Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF), escrito en Rust. Linux y Windows.
 
 [English below](#english)
 
@@ -9,7 +9,8 @@ Lector de escritorio para manga, manhwa y libros de texto en PDF, escrito en Rus
 ## Qué hace
 
 **Biblioteca local (sin internet ni servidor)**
-- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y PDF.
+- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz`, EPUB y PDF.
+- EPUB con índice, tamaño de letra e interlineado a elección; recuerda el punto exacto donde quedaste.
 - PDF con campo «Página» e índice.
 - Búsqueda por título, orden y categorías propias.
 - Historial y progreso guardado.
@@ -19,6 +20,10 @@ Lector de escritorio para manga, manhwa y libros de texto en PDF, escrito en Rus
 - Lectura continua (webtoon) que encadena el capítulo siguiente.
 - Modo paginado para manga: derecha a izquierda, doble página, ajuste a lo alto o a lo ancho.
 - Zoom, pantalla completa, atajos de teclado y velocidad de scroll configurable.
+
+**Libros en línea (catálogos OPDS, sin Suwayomi)**
+- Recorrer y buscar en catálogos como Project Gutenberg, textos.info o el de tu propio Calibre.
+- Ver portada, autor, idioma y resumen, y descargar el EPUB directo a tu biblioteca.
 
 **En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
 - Explorar y buscar en las fuentes de las extensiones que instales.
@@ -37,9 +42,9 @@ Lector de escritorio para manga, manhwa y libros de texto en PDF, escrito en Rus
 | Cómo se lee | Ventana nativa, sin navegador | En el teléfono o tablet | Navegador u otras apps | Navegador u otros clientes |
 | Libros locales sin servidor | Sí | Sí | No, necesita su servidor | No, necesita su servidor |
 
-Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros PDF, el manga local y las fuentes de Suwayomi.
+Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
 
-Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), EPUB y varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña.
+Lo que todavía **no** tiene y otros sí: sincronización con AniList o MyAnimeList (Mihon), varios usuarios (Kavita), CBR/RAR (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña y los que solo ofrecen OPDS 2.0 (JSON), como Internet Archive, todavía no funcionan.
 
 ## Instalar y ejecutar
 
@@ -62,9 +67,9 @@ src/
 ├── main.rs      arranque y ventana
 ├── app.rs       navegación, Biblioteca, Ajustes y asistente inicial
 ├── core/        modelos, biblioteca, guardado, PDF, búsqueda y copia de seguridad
-├── reader/      el lector (continuo y paginado)
-├── explore/     Explorar, detalle de series, novedades y descargas
-├── repos/       Suwayomi: cliente, proceso y extensiones
+├── reader/      el lector (continuo y paginado) y los libros EPUB
+├── explore/     Explorar (manga y libros), detalle de series, novedades y descargas
+├── repos/       Suwayomi (cliente, proceso y extensiones) y catálogos OPDS
 └── ui/          colores, fuentes y piezas de interfaz
 ```
 
@@ -88,14 +93,15 @@ El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
 
 # Koma (English)
 
-A desktop reader for manga, manhwa and PDF textbooks, written in Rust. Linux and Windows.
+A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written in Rust. Linux and Windows.
 
 > Work in progress. It is used on Linux; the Windows build is compile-checked but has not been run yet.
 
 ## Features
 
 **Local library (no internet, no server)**
-- Reads image folders (JPG, PNG, WebP), `.cbz` files and PDF.
+- Reads image folders (JPG, PNG, WebP), `.cbz` files, EPUB and PDF.
+- EPUB with table of contents, adjustable font size and line spacing; it remembers exactly where you stopped.
 - PDF with page field and table of contents.
 - Title search, sorting and your own categories.
 - History and saved progress.
@@ -105,6 +111,10 @@ A desktop reader for manga, manhwa and PDF textbooks, written in Rust. Linux and
 - Continuous (webtoon) reading that chains the next chapter.
 - Paged mode for manga: right to left, double page, fit height or width.
 - Zoom, fullscreen, keyboard shortcuts and configurable scroll speed.
+
+**Books online (OPDS catalogs, no Suwayomi needed)**
+- Browse and search catalogs such as Project Gutenberg, textos.info or your own Calibre.
+- See cover, author, language and summary, and download the EPUB straight into your library.
 
 **Online, through [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
 - Browse and search the sources of the extensions you install.
@@ -123,9 +133,9 @@ A desktop reader for manga, manhwa and PDF textbooks, written in Rust. Linux and
 | How you read | Native window, no browser | On a phone or tablet | Browser or other apps | Browser or other clients |
 | Local books without a server | Yes | Yes | No, needs its server | No, needs its server |
 
-Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts PDF books, local manga and Suwayomi sources in one window.
+Koma's strengths: it is native (no WebView or JavaScript), reads your files without setting up a server, and puts EPUB and PDF books, local manga, OPDS catalogs and Suwayomi sources in one window.
 
-What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), EPUB and multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support.
+What it does **not** have yet and others do: AniList or MyAnimeList sync (Mihon), multiple users (Kavita), CBR/RAR (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login and those that only offer OPDS 2.0 (JSON), such as the Internet Archive, don't work yet.
 
 ## Build and run
 
@@ -143,7 +153,7 @@ Koma does not include or host any content.
 
 ## Modifying it
 
-The code map above applies: `app.rs` (navigation, library, settings), `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi) and `ui/`.
+The code map above applies: `app.rs` (navigation, library, settings), `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi and OPDS) and `ui/`.
 
 - Every interface string has both languages: `lang.pick("español", "english")`.
 - The UI thread never waits for the network or slow disk work; that runs on other threads.

@@ -27,7 +27,11 @@ impl Shelf<'_> {
         let mut shown: Vec<_> = data
             .items
             .iter()
-            .filter(|item| self.keeps(&item.title, &local_key(&item.id), data))
+            .filter(|item| {
+                let author = item.author.as_deref().unwrap_or_default();
+                let text = format!("{} {author}", item.title);
+                self.keeps(&text, &local_key(&item.id), data)
+            })
             .collect();
         match self.sort {
             LibrarySort::Default => {}
@@ -111,6 +115,8 @@ mod tests {
             total_pages: 1,
             updated_at: Utc::now(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         }
     }
 

@@ -185,6 +185,39 @@ impl AccentColor {
     }
 }
 
+pub const BOOK_FONT_SIZES: std::ops::RangeInclusive<f32> = 13.0..=34.0;
+pub const BOOK_LINE_SPACINGS: std::ops::RangeInclusive<f32> = 1.2..=2.2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BookStyle {
+    pub font_size: f32,
+    pub line_spacing: f32,
+}
+
+impl Default for BookStyle {
+    fn default() -> Self {
+        Self {
+            font_size: 19.0,
+            line_spacing: 1.6,
+        }
+    }
+}
+
+impl BookStyle {
+    /// Pasos enteros de letra y de una décima de interlineado, en rango.
+    pub fn normalize(&mut self) {
+        let default = Self::default();
+        let clean = |value: f32, fallback: f32| if value.is_finite() { value } else { fallback };
+        self.font_size = clean(self.font_size, default.font_size)
+            .round()
+            .clamp(*BOOK_FONT_SIZES.start(), *BOOK_FONT_SIZES.end());
+        self.line_spacing = ((clean(self.line_spacing, default.line_spacing) * 10.0).round()
+            / 10.0)
+            .clamp(*BOOK_LINE_SPACINGS.start(), *BOOK_LINE_SPACINGS.end());
+    }
+}
+
 /// Configuración de la interfaz y preferencias de catálogo del usuario.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -200,6 +233,8 @@ pub struct AppSettings {
     pub show_adult: bool,
     /// Explorar: `true` = grilla (por defecto), `false` = lista.
     pub explore_grid: bool,
+    /// Explorar: `true` = Libros (OPDS), `false` = Manga (Suwayomi).
+    pub explore_books: bool,
     /// Zoom del lector sobre `PAGE_BASE_WIDTH` (0.50..=2.00; 0.80 por defecto).
     /// El antiguo `reader_zoom` (porcentaje de la ventana) se ignora.
     pub reader_page_zoom: f32,
@@ -212,6 +247,8 @@ pub struct AppSettings {
     /// Grupo de traducción elegido por serie remota (`servidor|id`).
     pub chapter_groups: BTreeMap<String, String>,
     pub library_sort: LibrarySort,
+    /// Letra e interlineado de los libros EPUB.
+    pub book_style: BookStyle,
 }
 
 impl Default for AppSettings {
@@ -224,12 +261,14 @@ impl Default for AppSettings {
             preferred_languages: Vec::new(),
             show_adult: false,
             explore_grid: true,
+            explore_books: false,
             reader_page_zoom: DEFAULT_READER_ZOOM,
             reader_scroll_step: DEFAULT_SCROLL_STEP,
             reader_wheel_step: DEFAULT_WHEEL_STEP,
             paged_series: BTreeMap::new(),
             chapter_groups: BTreeMap::new(),
             library_sort: LibrarySort::Default,
+            book_style: BookStyle::default(),
         }
     }
 }
@@ -253,6 +292,7 @@ impl AppSettings {
             }
         }
         self.preferred_languages = languages;
+        self.book_style.normalize();
         self.reader_page_zoom = normalize_reader_zoom(self.reader_page_zoom);
         self.reader_wheel_step = if self.reader_wheel_step.is_finite() {
             self.reader_wheel_step.clamp(MIN_WHEEL_STEP, MAX_WHEEL_STEP)
@@ -385,12 +425,18 @@ mod tests {
             language: Language::En,
             preferred_languages: vec![" ES ".into(), "es".into(), "ja".into(), "bad code!".into()],
             reader_page_zoom: 5.0,
+            book_style: BookStyle {
+                font_size: 99.0,
+                line_spacing: f32::NAN,
+            },
             ..Default::default()
         };
         settings.normalize();
         assert_eq!(settings.preferred_languages, vec!["es", "ja"]);
         assert_eq!(settings.effective_languages(), vec!["en", "es", "ja"]);
         assert_eq!(settings.reader_page_zoom, 2.0);
+        assert_eq!(settings.book_style.font_size, 34.0);
+        assert_eq!(settings.book_style.line_spacing, 1.6);
         assert!(!settings.add_preferred_language("en"));
         assert!(settings.add_preferred_language("PT"));
         assert!(settings.remove_preferred_language("pt"));
@@ -418,12 +464,17 @@ mod tests {
             preferred_languages: vec!["es".into()],
             show_adult: true,
             explore_grid: false,
+            explore_books: true,
             reader_page_zoom: 0.65,
             reader_scroll_step: 0.50,
             reader_wheel_step: 0.25,
             paged_series: BTreeMap::from([("local:/x".into(), PagedPrefs::default())]),
             chapter_groups: BTreeMap::from([("s|1".into(), "Grupo".into())]),
             library_sort: LibrarySort::Title,
+            book_style: BookStyle {
+                font_size: 24.0,
+                line_spacing: 1.8,
+            },
         };
         settings.normalize();
         save_settings(&path, &settings).unwrap();

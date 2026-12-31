@@ -1,10 +1,12 @@
-//! Persistencia de `repos.json`: configuración de Suwayomi y URLs Koma de v0.1.
+//! Persistencia de `repos.json`: configuración de Suwayomi, catálogos OPDS y
+//! URLs Koma de v0.1.
 //!
 //! La escritura siempre pasa por [`save_json`], que usa archivo temporal +
 //! `rename` para evitar archivos truncados si la aplicación se interrumpe.
 
 use std::path::PathBuf;
 
+use reqwest::Url;
 use serde::{Deserialize, Serialize};
 
 use crate::core::storage::{load_json, save_json};
@@ -20,14 +22,27 @@ struct ReposFile {
     suwayomi: SuwayomiConfig,
     #[serde(default)]
     repos: Vec<String>,
+    #[serde(default)]
+    opds: Vec<Catalog>,
 }
 
-/// Configuración persistida: servidor Suwayomi y URLs Koma locales (v0.1).
+/// Catálogo de libros OPDS elegido por el usuario.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Catalog {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+}
+
+/// Configuración persistida: servidor Suwayomi, catálogos OPDS y URLs Koma
+/// locales (v0.1).
 #[derive(Debug, Clone)]
 pub struct ReposStore {
     path: PathBuf,
     repos: Vec<String>,
     suwayomi: SuwayomiConfig,
+    catalogs: Vec<Catalog>,
 }
 
 impl ReposStore {
@@ -45,6 +60,14 @@ impl ReposStore {
                         repos.push(url);
                     }
                 }
+                let mut catalogs: Vec<Catalog> = Vec::new();
+                for saved in file.opds {
+                    if let Ok(catalog) = clean_catalog(&saved.name, &saved.url)
+                        && !catalogs.iter().any(|other| other.url == catalog.url)
+                    {
+                        catalogs.push(catalog);
+                    }
+                }
                 let mut suwayomi = file.suwayomi;
                 if let Ok(url) = normalize_server_url(&suwayomi.url) {
                     suwayomi.url = url;
@@ -54,6 +77,7 @@ impl ReposStore {
                         path,
                         repos,
                         suwayomi,
+                        catalogs,
                     },
                     None,
                 )
@@ -63,6 +87,7 @@ impl ReposStore {
                     path,
                     repos: Vec::new(),
                     suwayomi: SuwayomiConfig::default(),
+                    catalogs: Vec::new(),
                 },
                 None,
             ),
@@ -71,6 +96,7 @@ impl ReposStore {
                     path,
                     repos: Vec::new(),
                     suwayomi: SuwayomiConfig::default(),
+                    catalogs: Vec::new(),
                 },
                 Some(error),
             ),
@@ -136,13 +162,64 @@ impl ReposStore {
         Ok(removed)
     }
 
+    pub fn catalogs(&self) -> &[Catalog] {
+        &self.catalogs
+    }
+
+    /// Agrega un catálogo OPDS. Sin nombre usa el dominio.
+    pub fn add_catalog(&mut self, name: &str, url: &str) -> Result<(), String> {
+        let catalog = clean_catalog(name, url)?;
+        if self.catalogs.iter().any(|other| other.url == catalog.url) {
+            return Err("Ese catálogo ya está agregado.".to_owned());
+        }
+        self.catalogs.push(catalog);
+        if let Err(error) = self.persist() {
+            self.catalogs.pop();
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub fn remove_catalog(&mut self, index: usize) -> Result<(), String> {
+        if index >= self.catalogs.len() {
+            return Err("El catálogo indicado no existe.".to_owned());
+        }
+        let removed = self.catalogs.remove(index);
+        if let Err(error) = self.persist() {
+            self.catalogs.insert(index, removed);
+            return Err(error);
+        }
+        Ok(())
+    }
+
     fn persist(&self) -> Result<(), String> {
         let file = ReposFile {
             suwayomi: self.suwayomi.clone(),
             repos: self.repos.clone(),
+            opds: self.catalogs.clone(),
         };
         save_json(&self.path, &file)
     }
+}
+
+fn clean_catalog(name: &str, raw_url: &str) -> Result<Catalog, String> {
+    let url = Url::parse(raw_url.trim())
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .ok_or("La dirección del catálogo debe empezar con http:// o https://.")?;
+    // `repos.json` no es lugar para una contraseña.
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("No incluyas usuario ni contraseña en la dirección.".to_owned());
+    }
+    let host = url.host_str().unwrap_or_default();
+    let name = match name.trim() {
+        "" => host.strip_prefix("www.").unwrap_or(host),
+        name => name,
+    };
+    Ok(Catalog {
+        name: name.to_owned(),
+        url: url.to_string(),
+    })
 }
 
 /// Valida una URL de repositorio o índice de extensiones y la devuelve
@@ -237,6 +314,49 @@ mod tests {
         assert!(error.is_none());
         assert_eq!(after_remove.repos(), &[second.to_owned()]);
 
+        fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn catalogs_are_saved_next_to_the_rest_of_the_file() {
+        let path = temp_path("opds");
+        fs::write(
+            &path,
+            r#"{"repos":["https://example.org/index.json"],"opds":[{"url":"no sirve"}]}"#,
+        )
+        .unwrap();
+        let (mut store, error) = ReposStore::load_or_default(path.clone());
+        assert!(error.is_none());
+        assert!(store.catalogs().is_empty());
+
+        store
+            .add_catalog(" ", " https://www.libros.example/opds ")
+            .unwrap();
+        store
+            .add_catalog("Mi Calibre", "http://192.168.1.5:8080/opds")
+            .unwrap();
+        assert!(
+            store
+                .add_catalog("Otro", "https://www.libros.example/opds")
+                .is_err()
+        );
+        assert!(store.add_catalog("", "ftp://libros.example").is_err());
+        assert!(
+            store
+                .add_catalog("", "https://ana:clave@libros.example/opds")
+                .is_err()
+        );
+
+        let (mut store, _) = ReposStore::load_or_default(path.clone());
+        assert_eq!(store.repos().len(), 1);
+        assert_eq!(store.suwayomi_config(), SuwayomiConfig::default());
+        let names: Vec<&str> = store.catalogs().iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["libros.example", "Mi Calibre"]);
+
+        store.remove_catalog(0).unwrap();
+        assert!(store.remove_catalog(1).is_err());
+        let (store, _) = ReposStore::load_or_default(path.clone());
+        assert_eq!(store.catalogs()[0].name, "Mi Calibre");
         fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 

@@ -7,7 +7,7 @@ funcionamiento local completo y una integración opcional con un servidor
 **Suwayomi** externo:
 
 1. **Biblioteca local, marcadores e historial:** escanear una carpeta, detectar
-   carpetas con imágenes, `.cbz` y PDF, mostrar portadas 2:3 recortadas al centro y
+   carpetas con imágenes, `.cbz`, EPUB y PDF, mostrar portadas 2:3 recortadas al centro y
    persistir progreso. Incluye pestañas **Biblioteca**, **Siguiendo**
    (series remotas) e **Historial** (capítulos remotos y títulos locales
    abiertos). Funciona sin red y aunque Suwayomi no esté instalado o apagado.
@@ -17,7 +17,8 @@ funcionamiento local completo y una integración opcional con un servidor
    controles de zoom en porcentaje (`−`/`+`, `Restablecer (80%)`/`Reset (80%)`,
    pasos de 5 %) y `Ctrl + rueda` anclado al puntero. Sirve para ítems locales
    (encadenados con los de su misma carpeta) y capítulos remotos.
-3. **Explorar (Suwayomi):** catálogo agregado y balanceado de fuentes
+3. **Explorar:** un selector **Manga | Libros**. Libros recorre catálogos OPDS
+   (ver «Libros EPUB y OPDS»). Manga usa Suwayomi: catálogo agregado y balanceado de fuentes
    preferidas, búsqueda, recientes, grilla/lista persistente, overlay de
    bookmark/lectura rápida y detalle estilo Tachimanga con metadatos, géneros,
    «Seguir», grupo de traducción, marcar leídos, CTA, filtros/orden de capítulos y progreso.
@@ -31,7 +32,7 @@ funcionamiento local completo y una integración opcional con un servidor
    desde **Ajustes**. En Ajustes viven también el filtro adulto, el zoom
    guardado, el restablecimiento del asistente y toda la sección
    **Repositorios y servidor** (Suwayomi, iniciar/detener, JAR/ruta, tiendas
-   `index.pb` y URLs Koma v0.1).
+   `index.pb`, catálogos OPDS y URLs Koma v0.1).
 
 Koma es un **cliente HTTP/GraphQL** y, además, puede actuar como supervisor del
 proceso Suwayomi-Server externo: si está activado el inicio automático, lo
@@ -58,6 +59,7 @@ como cliente sin apropiarse de su proceso.
   `native-tls`. Todas las peticiones se ejecutan en hilos de trabajo; el hilo
   de UI nunca bloquea esperando red.
 - `hayro` para leer y dibujar PDF, en Rust puro y sin biblioteca externa.
+- `quick-xml` para OPF, NCX, XHTML, Atom y OpenSearch.
 - `sha2` para verificar el SHA-256 del JAR oficial de Suwayomi descargado.
   `libc` (Unix) para `SIGTERM` y `PR_SET_PDEATHSIG`; `windows-sys` (Windows)
   para Job Objects con `KILL_ON_JOB_CLOSE`.
@@ -78,6 +80,7 @@ src/
 │   │                    cuantizado
 │   ├── library.rs       escaneo, CBZ, tipo inferido, fusión y normalización
 │   ├── pdf.rs           PdfDoc: páginas, dibujo e índice de un PDF
+│   ├── xml.rs           ayudas de XML: codificación, atributos y entidades
 │   ├── shelf.rs         búsqueda, orden y filtro por categoría de la biblioteca
 │   ├── backup.rs        copia de seguridad en un solo JSON
 │   ├── storage.rs       rutas nativas (datos y caché), normalización Windows,
@@ -94,6 +97,8 @@ src/
 ├── reader/
 │   ├── source.rs        PageSource (Folder | Cbz | Pdf | Remote), dimensiones, huella
 │   │                    de portada y decodificación
+│   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
+│   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
 │   ├── cache.rs         PageCache (tiles + evicción), CoverCache (LRU 2:3 con
 │   │                    respaldo opcional en disco)
 │   ├── view/paged.rs    modo paginado: pliegos, ajuste, teclas, rueda y clic
@@ -102,6 +107,7 @@ src/
 │                        páginas, caché en disco, capítulo siguiente, progreso
 ├── explore/
 │   ├── mod.rs
+│   ├── books.rs         sección Libros: catálogos OPDS, ficha y descarga
 │   ├── chapters.rs      una versión por número de capítulo y orden de lectura
 │   ├── updates.rs       capítulos nuevos de las series seguidas (BgPool de 2)
 │   ├── downloads.rs     estado de descargas y pestaña «Descargas»
@@ -109,6 +115,7 @@ src/
 │                        overlay sin reallocación, detalle Tachimanga y capítulos
 └── repos/
     ├── store.rs         ReposStore (config Suwayomi + URLs v0.1) y validación
+    ├── opds.rs          cliente OPDS 1.2: feeds, búsqueda y descarga de EPUB
     ├── suwayomi.rs      SuwayomiClient (GraphQL), modelos (contentWarning,
     │                    genre, status, sourceId), errores con timeouts y
     │                    SuwayomiController (acciones, avisos, arranque/parada)
@@ -136,6 +143,9 @@ Dentro del directorio de datos de Koma, `suwayomi/` es la raíz del servidor
 administrado: contiene `bin/Suwayomi-Server.jar`, la base de datos y
 extensiones de Suwayomi, `server.conf`, y `suwayomi.log` con la salida del
 proceso.
+
+`books/` contiene los EPUB bajados de catálogos OPDS. Es una carpeta más de la
+Biblioteca, no una caché: Koma no la borra sola.
 
 La carpeta `cache/` guarda exclusivamente datos regenerables con límite de
 tamaño y expulsión LRU por fecha de uso (las escrituras son temporales +
@@ -219,7 +229,11 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   `manhwa`.
 - `last_page`: índice 0-based de la página más arriba visible; al llegar al
   final se registra la última página aunque sea más corta que la ventana.
-- `total_pages`: cantidad de páginas detectadas.
+- `total_pages`: cantidad de páginas detectadas. En un EPUB son sus capítulos y
+  `last_page` es el capítulo actual.
+- `chapter_permille` (opcional, solo EPUB): milésimas leídas del capítulo actual;
+  no depende del tamaño de letra ni del ancho de la ventana.
+- `author` (opcional): autor leído de los metadatos del EPUB.
 - `updated_at`: RFC 3339 UTC; cambia al actualizar progreso o metadatos.
 - `opened_at` (opcional): última vez que el ítem se abrió en el lector local.
   Se omite del JSON mientras sea `null`, así los archivos existentes no cambian
@@ -288,6 +302,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `show_adult`: incluye fuentes/extensiones con `contentWarning` `NSFW` o
   `MIXED` en Explorar y en extensiones disponibles; por defecto está oculto.
 - `explore_grid`: `true` = grilla (por defecto), `false` = lista.
+- `explore_books`: `true` abre Explorar en Libros; por defecto, `false` (Manga).
+- `book_style`: `font_size` (13–34) y `line_spacing` (1.2–2.2) de los EPUB.
 - `reader_page_zoom`: zoom de columna en `0.50..=2.00`, cuantizado a pasos de
   5 %, por defecto `0.80`. El 100 % son 900 puntos lógicos, limitados al ancho
   de la ventana. El antiguo `reader_zoom` (porcentaje de la ventana) se ignora.
@@ -320,6 +336,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   },
   "repos": [
     "https://ejemplo.org/koma/index.json"
+  ],
+  "opds": [
+    { "name": "Project Gutenberg", "url": "https://www.gutenberg.org/ebooks.opds/" }
   ]
 }
 ```
@@ -336,6 +355,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - Los archivos de v0.1 (`{"repos":[...]}`) se migran al cargar con la
   configuración Suwayomi por defecto; la lista `repos` se conserva como
   «URLs Koma locales (v0.1)» y no se usa para extensiones de Suwayomi.
+- `opds`: catálogos de libros. Se aceptan `http://`/`https://` sin
+  usuario/contraseña ni repetidos.
 - Koma no descarga índices Mihon/Tachiyomi ni JSON de `repos`: las URLs de
   tiendas de extensiones se envían al servidor Suwayomi para que él las
   administre.
@@ -344,7 +365,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 
 - `rfd::FileDialog::pick_folder()` elige la raíz.
 - El escaneo es recursivo sin seguir symlinks. Cada carpeta con imágenes
-  directas es un ítem; cada `.cbz` o `.pdf` encontrado es otro ítem. Se ignoran nombres
+  directas es un ítem; cada `.cbz`, `.epub` o `.pdf` encontrado es otro ítem. Se ignoran nombres
   ocultos y `__MACOSX`.
 - Imágenes soportadas: `.jpg`, `.jpeg`, `.png`, `.webp` (sin distinguir
   mayúsculas). Páginas de carpeta y entradas de CBZ se ordenan con
@@ -378,6 +399,25 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - Un PDF dañado o protegido con contraseña se omite al escanear, con aviso; los
   fallos internos de la biblioteca de PDF se capturan para no cerrar la app.
 - No hay búsqueda ni copia de texto.
+
+### Libros EPUB y OPDS
+
+- `EpubDoc` (EPUB 2 y 3) guarda solo metadatos, índice (nav o NCX) y orden de
+  lectura; cada capítulo se lee del ZIP en un hilo y se reduce a párrafos,
+  títulos, listas, citas e imágenes. No se interpreta CSS ni scripts, y un libro
+  con DRM se rechaza con un aviso.
+- `BookReader` compone el texto con egui en una columna de unos 65–70 caracteres.
+  El progreso es capítulo + milésimas, por el mismo guardado atómico de siempre.
+- `repos/opds.rs` devuelve un `Feed` con entradas y URLs absolutas. `parse_feed`
+  elige el formato: para sumar OPDS 2.0 (JSON) alcanza con otro lector que
+  produzca el mismo `Feed`. Las rarezas de Gutenberg viven en `adapt_gutenberg`.
+- La búsqueda usa el enlace `search` del feed (OpenSearch o plantilla). Si un
+  catálogo no lo ofrece, el campo queda desactivado.
+- `BooksView` pide las páginas en hilos con un contador de generación: cambiar de
+  página descarta lo viejo. Las descargas siguen aunque cambies de sección.
+- El EPUB se baja a un temporal en `books/`, se valida y se renombra. Si no trae
+  portada, la del catálogo se guarda al lado como `.<archivo>.cover`.
+- Las portadas del catálogo usan la misma `RemoteImageCache` que Suwayomi.
 
 ### Búsqueda, categorías y copia de seguridad
 
@@ -757,7 +797,8 @@ cargo build
 cargo check --target x86_64-pc-windows-gnu
 ```
 
-Las pruebas unitarias cubren modelos, bookmarks, agrupación/borrado/limpieza
+Las pruebas unitarias cubren EPUB (metadatos, índice, bloques, progreso), OPDS
+(feeds, búsqueda y descarga, con archivos de `src/repos/fixtures/`), modelos, bookmarks, agrupación/borrado/limpieza
 del historial, deduplicación de `remote_progress` y migración de
 `library.json`; `settings.json`, preferencias y cuantización del zoom; escaneo
 local; portadas 2:3 y caché de portadas locales en disco; `DiskCache` (LRU,

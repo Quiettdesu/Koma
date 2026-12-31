@@ -1,10 +1,11 @@
 //! Sección «Repositorios y servidor» dentro de Ajustes: configuración de
 //! Suwayomi, inicio/detención del proceso administrado, tiendas de extensiones
-//! del servidor y URLs Koma heredadas de v0.1.
+//! del servidor, catálogos de libros OPDS y URLs Koma heredadas de v0.1.
 
 use eframe::egui::{self, Align, Context, Layout, RichText, Stroke, Ui};
 
 use crate::core::settings::Language;
+use crate::repos::opds::QUICK_CATALOGS;
 use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{ConnectionStatus, SuwayomiConfig, SuwayomiController};
 use crate::ui::Palette;
@@ -20,6 +21,8 @@ pub struct RepoSettings {
     auto_start_draft: bool,
     executable_draft: String,
     repo_url_draft: String,
+    catalog_name_draft: String,
+    catalog_url_draft: String,
     legacy_url_draft: String,
 }
 
@@ -31,6 +34,8 @@ impl RepoSettings {
             auto_start_draft: config.auto_start,
             executable_draft: config.executable.clone(),
             repo_url_draft: String::new(),
+            catalog_name_draft: String::new(),
+            catalog_url_draft: String::new(),
             legacy_url_draft: String::new(),
         }
     }
@@ -501,6 +506,124 @@ impl RepoSettings {
             }
         });
 
+        // --- Catálogos de libros (OPDS) ------------------------------------
+        let mut add_catalog: Option<(String, String)> = None;
+        let mut remove_catalog: Option<usize> = None;
+        card(ui, palette, |ui| {
+            ui.label(
+                RichText::new(lang.pick("Catálogos de libros (OPDS)", "Book catalogs (OPDS)"))
+                    .font(bold_font(14.0))
+                    .color(palette.text),
+            );
+            ui.label(
+                RichText::new(lang.pick(
+                    "Aparecen en Explorar, en la sección Libros. No necesitan Suwayomi.",
+                    "They show up in Explore, under Books. They don't need Suwayomi.",
+                ))
+                .size(11.5)
+                .color(palette.muted),
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let name_width = 180.0;
+                let url_width = (ui.available_width() - name_width - 104.0 - 16.0).max(150.0);
+                let url = ui.add(
+                    egui::TextEdit::singleline(&mut self.catalog_url_draft)
+                        .hint_text(lang.pick("Dirección del catálogo", "Catalog address"))
+                        .desired_width(url_width),
+                );
+                let name = ui.add(
+                    egui::TextEdit::singleline(&mut self.catalog_name_draft)
+                        .hint_text(lang.pick("Nombre (opcional)", "Name (optional)"))
+                        .desired_width(name_width),
+                );
+                let enter = (url.lost_focus() || name.lost_focus())
+                    && ui.input(|state| state.key_pressed(egui::Key::Enter));
+                if ui
+                    .add(secondary_button(lang.pick("Agregar", "Add"), palette))
+                    .clicked()
+                    || enter
+                {
+                    add_catalog = Some((
+                        self.catalog_name_draft.clone(),
+                        self.catalog_url_draft.clone(),
+                    ));
+                }
+            });
+            // Los sugeridos desaparecen a medida que se agregan.
+            let missing: Vec<_> = QUICK_CATALOGS
+                .iter()
+                .filter(|(_, url)| !store.catalogs().iter().any(|saved| saved.url == *url))
+                .collect();
+            if !missing.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(lang.pick("Gratis y legales:", "Free and legal:"))
+                            .size(11.5)
+                            .color(palette.muted),
+                    );
+                    for (name, url) in missing {
+                        let label = format!("{} {name}", lang.pick("Agregar", "Add"));
+                        if ui.add(compact_button(&label, palette)).clicked() {
+                            add_catalog = Some(((*name).to_owned(), (*url).to_owned()));
+                        }
+                    }
+                });
+            }
+            for (index, catalog) in store.catalogs().iter().enumerate() {
+                let row_width = ui.available_width();
+                let row_left = ui.cursor().min.x;
+                let row_top = ui.cursor().min.y;
+                ui.allocate_ui_with_layout(
+                    egui::vec2(row_width, 40.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        let remove_width = 84.0;
+                        let url_width =
+                            (ui.available_width() - 180.0 - remove_width - 20.0).max(40.0);
+                        let name = RichText::new(&catalog.name)
+                            .font(bold_font(12.5))
+                            .color(palette.text);
+                        let url = RichText::new(&catalog.url)
+                            .size(11.5)
+                            .monospace()
+                            .color(palette.muted);
+                        for (width, text, full) in
+                            [(180.0, name, &catalog.name), (url_width, url, &catalog.url)]
+                        {
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(width, 22.0),
+                                Layout::top_down(Align::LEFT),
+                                |ui| {
+                                    ui.set_width(width);
+                                    ui.add(egui::Label::new(text).truncate())
+                                        .on_hover_text(full);
+                                },
+                            );
+                        }
+                        if ui
+                            .add(
+                                compact_button(lang.pick("Quitar", "Remove"), palette)
+                                    .min_size(egui::vec2(remove_width, 28.0)),
+                            )
+                            .clicked()
+                        {
+                            remove_catalog = Some(index);
+                        }
+                    },
+                );
+                let line_y = row_top + 39.5;
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(row_left, line_y),
+                        egui::pos2(row_left + row_width, line_y),
+                    ],
+                    Stroke::new(1.0, palette.border.gamma_multiply(0.6)),
+                );
+            }
+        });
+
         // --- URLs Koma locales (v0.1) --------------------------------------
         let mut add_legacy = false;
         let mut remove_legacy: Option<usize> = None;
@@ -617,6 +740,23 @@ impl RepoSettings {
         }
         if let Some(index_url) = remove_store
             && let Err(error) = suwayomi.remove_store(&index_url, ctx)
+        {
+            toasts.error(error);
+        }
+        if let Some((name, url)) = add_catalog {
+            match store.add_catalog(&name, &url) {
+                Ok(()) => {
+                    // Un sugerido no borra lo que se estaba escribiendo.
+                    if url == self.catalog_url_draft {
+                        self.catalog_url_draft.clear();
+                        self.catalog_name_draft.clear();
+                    }
+                }
+                Err(error) => toasts.error(error),
+            }
+        }
+        if let Some(index) = remove_catalog
+            && let Err(error) = store.remove_catalog(index)
         {
             toasts.error(error);
         }

@@ -2,9 +2,12 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+use crate::core::library::{is_book_path, is_epub_path};
 
 /// Tipo de contenido de un ítem de la biblioteca.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -40,6 +43,15 @@ pub struct LibraryItem {
     /// primera apertura; se omite del JSON para no alterar ítems no abiertos.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened_at: Option<DateTime<Utc>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// Solo en EPUB, donde `last_page` es el capítulo: milésimas ya leídas de él.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub chapter_permille: u16,
+}
+
+fn is_zero(value: &u16) -> bool {
+    *value == 0
 }
 
 fn default_total_pages() -> u32 {
@@ -60,6 +72,46 @@ impl LibraryItem {
             self.updated_at = Utc::now();
         }
         changed
+    }
+
+    /// Progreso de un EPUB: capítulo y milésimas leídas dentro de él.
+    pub fn set_book_progress(&mut self, chapter: u32, chapters: u32, permille: u16) -> bool {
+        let permille = permille.min(1000);
+        let moved = self.set_progress(chapter, chapters);
+        let changed = moved || self.chapter_permille != permille;
+        if changed {
+            self.chapter_permille = permille;
+            self.updated_at = Utc::now();
+        }
+        changed
+    }
+
+    pub fn is_epub(&self) -> bool {
+        is_epub_path(Path::new(&self.path))
+    }
+
+    /// Si ya se avanzó algo desde el principio.
+    pub fn started(&self) -> bool {
+        self.last_page > 0 || self.chapter_permille > 0
+    }
+
+    /// Parte leída, de 0 a 1.
+    pub fn fraction(&self) -> f32 {
+        let total = self.total_pages.max(1) as f32;
+        if self.is_epub() {
+            (self.last_page as f32 + f32::from(self.chapter_permille) / 1000.0) / total
+        } else {
+            self.display_page() as f32 / total
+        }
+    }
+
+    /// Clave del Historial: la carpeta para una serie, el archivo para un libro.
+    pub fn history_key(&self) -> &str {
+        if is_book_path(Path::new(&self.path)) {
+            &self.path
+        } else {
+            self.series_key()
+        }
     }
 
     /// Marca el ítem como abierto recientemente para que aparezca en el
@@ -238,7 +290,7 @@ impl LibraryData {
             .collect();
         opened.sort_by_key(|item| Reverse(item.opened_at));
         let mut seen = std::collections::HashSet::new();
-        opened.retain(|item| seen.insert(item.series_key()));
+        opened.retain(|item| seen.insert(item.history_key()));
         opened
     }
 
@@ -278,13 +330,13 @@ impl LibraryData {
             .items
             .iter()
             .find(|item| item.id == item_id)
-            .map(|item| item.series_key().to_owned())
+            .map(|item| item.history_key().to_owned())
         else {
             return false;
         };
         let mut changed = false;
         for item in &mut self.items {
-            if item.series_key() == key {
+            if item.history_key() == key {
                 changed |= item.opened_at.take().is_some();
             }
         }
@@ -503,6 +555,8 @@ mod tests {
             total_pages: 10,
             updated_at: DateTime::from_timestamp(1_700_000_000, 0).unwrap(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         };
 
         let value = serde_json::to_value(&item).unwrap();
@@ -555,6 +609,8 @@ mod tests {
             total_pages: 10,
             updated_at: DateTime::from_timestamp(0, 0).unwrap(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         };
 
         assert!(item.set_progress(50, 8));
@@ -579,6 +635,8 @@ mod tests {
             total_pages: 5,
             updated_at: DateTime::from_timestamp(0, 0).unwrap(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         };
         let json = serde_json::to_value(&item).unwrap();
         assert!(json.get("opened_at").is_none());
@@ -712,6 +770,8 @@ mod tests {
             total_pages: 1,
             updated_at: Utc::now(),
             opened_at: DateTime::from_timestamp(opened, 0),
+            author: None,
+            chapter_permille: 0,
         };
         let mut library = LibraryData {
             library_roots: Vec::new(),
@@ -769,6 +829,8 @@ mod tests {
             total_pages: 5,
             updated_at: DateTime::from_timestamp(0, 0).unwrap(),
             opened_at: Some(Utc::now()),
+            author: None,
+            chapter_permille: 0,
         };
         library.items.push(item);
         assert_eq!(library.history_count(), 3);

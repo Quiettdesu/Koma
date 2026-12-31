@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
+  <ShortName>Catálogo de prueba</ShortName>
+  <Url type="text/html" template="https://libros.example/web/{searchTerms}"/>
+  <Url type="application/atom+xml" template="/opds/simple?q={searchTerms}"/>
+  <Url type="application/atom+xml;profile=opds-catalog;kind=acquisition" template="/opds/buscar?q={searchTerms}&amp;p={startPage?}&amp;l={language?}"/>
+</OpenSearchDescription>

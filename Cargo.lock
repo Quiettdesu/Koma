@@ -1625,6 +1625,7 @@ dependencies = [
  "image",
  "libc",
  "natord",
+ "quick-xml",
  "reqwest",
  "rfd",
  "serde",

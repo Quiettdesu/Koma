@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:dcterms="http://purl.org/dc/terms/">
+<id>http://www.gutenberg.org/ebooks/99.opds</id>
+<title>Una novela de prueba by Ana Prueba</title>
+<link rel="search" type="application/opensearchdescription+xml" href="https://www.gutenberg.org/catalog/osd-books.xml"/>
+<entry>
+<title>Una novela de prueba</title>
+<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml">
+<p>This edition had all images removed.</p>
+<p>
+Summary:
+Una historia inventada
+para probar el lector.
+</p>
+<p>EBook No.: 99</p>
+</div></content>
+<id>urn:gutenberg:99:2</id>
+<author><name>Prueba, Ana de</name></author>
+<dcterms:language>es</dcterms:language>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB (no images)" length="900" href="https://www.gutenberg.org/ebooks/99.epub.noimages"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image" href="https://www.gutenberg.org/cache/epub/99/pg99.cover.medium.jpg"/>
+<link type="image/jpeg" rel="http://opds-spec.org/image/thumbnail" href="https://www.gutenberg.org/cache/epub/99/pg99.cover.small.jpg"/>
+</entry>
+<entry>
+<title>Una novela de prueba</title>
+<content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>This edition has images.</p></div></content>
+<id>urn:gutenberg:99:3</id>
+<author><name>Prueba, Ana de</name></author>
+<dcterms:language>es</dcterms:language>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB (older e-readers)" length="700" href="https://www.gutenberg.org/ebooks/99.epub.images"/>
+<link type="application/epub+zip" rel="http://opds-spec.org/acquisition" title="EPUB3" length="600" href="https://www.gutenberg.org/ebooks/99.epub3.images"/>
+</entry>
+</feed>

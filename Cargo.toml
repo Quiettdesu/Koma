@@ -32,6 +32,8 @@ reqwest = { version = "0.13.6", default-features = false, features = [
 ] }
 sha2 = "0.10"
 hayro = "0.10.0"
+# El mismo que ya trae winit; `escape-html` resuelve `&nbsp;` y compañía.
+quick-xml = { version = "0.41", features = ["escape-html"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

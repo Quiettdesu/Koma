@@ -2,6 +2,7 @@
 //! grilla/lista con acciones rápidas y detalle estilo Tachimanga.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -11,6 +12,7 @@ use eframe::egui::{
     self, Align, Color32, Context, Layout, Margin, RichText, ScrollArea, Sense, Stroke, Ui,
 };
 
+use super::books::BooksView;
 use super::chapters::{chapter_key, chapter_keys, groups, ordered_chapters, version_ids};
 use super::downloads::{ChapterDownload, Downloads};
 use crate::core::models::{LibraryData, RemoteBookmark, RemoteProgress};
@@ -18,6 +20,7 @@ use crate::core::settings::{AppSettings, Language};
 use crate::core::workers::BgPool;
 pub use crate::reader::view::{RemoteChapterInfo, RemoteChapterOpen};
 use crate::repos::images::{RemoteImageCache, remote_cover_key};
+use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{
     Chapter, DownloadAction, MangaDetail, MangaSummary, Source, SourceMangaKind, SourceMangaPage,
     SuwayomiClient, SuwayomiController, content_warning_is_adult, resolve_image_url,
@@ -36,7 +39,7 @@ const MAX_ACTIVE_SOURCES: usize = 6;
 /// Espera máxima a las fuentes lentas antes de mostrar lo que ya llegó.
 const PARTIAL_AFTER: Duration = Duration::from_secs(2);
 const GRID_TARGET_WIDTH: f32 = 156.0;
-const GRID_GAP: f32 = 14.0;
+pub(super) const GRID_GAP: f32 = 14.0;
 /// Altura de la tarjeta de fila (portada 48×72 + margen 8 arriba/abajo). El
 /// `ScrollArea::show_rows` suma automáticamente el espaciado vertical (6 px).
 const LIST_ROW_HEIGHT: f32 = 90.0;
@@ -55,6 +58,8 @@ pub struct ExploreOutcome {
     /// Se pidió volver desde un detalle abierto en Biblioteca.
     pub back_to_library: bool,
     pub library_changed: bool,
+    /// Libro de la biblioteca que hay que abrir.
+    pub open_item: Option<String>,
 }
 
 struct PendingResume {
@@ -100,6 +105,7 @@ enum ResultAction {
 
 /// Estado de la pestaña Explorar.
 pub struct ExploreView {
+    pub books: BooksView,
     events_tx: Sender<ExploreEvent>,
     events_rx: Receiver<ExploreEvent>,
     pool: BgPool,
@@ -160,6 +166,7 @@ impl ExploreView {
     pub fn new() -> Self {
         let (events_tx, events_rx) = mpsc::channel();
         Self {
+            books: BooksView::new(),
             events_tx,
             events_rx,
             pool: BgPool::new(4, "explore"),
@@ -267,6 +274,8 @@ impl ExploreView {
         go_extensions: &mut bool,
         go_settings: &mut bool,
         downloads: &mut Downloads,
+        store: &mut ReposStore,
+        books_dir: &Path,
     ) -> ExploreOutcome {
         let mut outcome = ExploreOutcome::default();
         self.poll_events(&suwayomi.sources, lang, toasts);
@@ -278,11 +287,32 @@ impl ExploreView {
             return outcome;
         }
 
+        // Lo que se pide desde Biblioteca es siempre una serie.
+        if self.pending_detail.is_some() || self.pending_resume.is_some() {
+            settings.explore_books = false;
+        }
         let mut layout_changed = false;
         ui.horizontal(|ui| {
             ui.heading(lang.pick("Explorar", "Explore"));
+            ui.add_space(8.0);
+            let books_label = lang.pick("Libros", "Books");
+            segmented_track(ui, &["Manga", books_label], palette, |ui| {
+                for (label, books) in [("Manga", false), (books_label, true)] {
+                    if segmented_tab(ui, label, settings.explore_books == books, palette).clicked()
+                        && settings.explore_books != books
+                    {
+                        settings.explore_books = books;
+                        self.cancel_resume();
+                        // Un capítulo pedido recién no debe abrirse sobre los libros.
+                        self.chapter_epoch = self.chapter_epoch.wrapping_add(1);
+                        self.quick_loading = None;
+                        self.chapter_loading = None;
+                        layout_changed = true;
+                    }
+                }
+            });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if self.detail.is_none() {
+                if self.detail.is_none() && !settings.explore_books {
                     let grid_label = lang.pick("Grilla", "Grid");
                     let list_label = lang.pick("Lista", "List");
                     segmented_track(ui, &[grid_label, list_label], palette, |ui| {
@@ -306,6 +336,15 @@ impl ExploreView {
             covers.cancel_pending();
         }
         ui.add_space(10.0);
+
+        if settings.explore_books {
+            let shown = self.books.show(
+                ui, ctx, library, books_dir, store, covers, palette, lang, toasts,
+            );
+            outcome.open_item = shown.open_item;
+            *go_settings |= shown.go_settings;
+            return outcome;
+        }
 
         if let Some(title) = self.resuming_title().map(str::to_owned) {
             ui.horizontal(|ui| {
@@ -2591,7 +2630,7 @@ fn toggle_bookmark(library: &mut LibraryData, server_url: &str, manga: &MangaSum
     }
 }
 
-fn grid_metrics(available: f32) -> (usize, f32) {
+pub(super) fn grid_metrics(available: f32) -> (usize, f32) {
     let available = available.max(220.0);
     let columns =
         (((available + GRID_GAP) / (GRID_TARGET_WIDTH + GRID_GAP)).floor() as usize).clamp(2, 8);
@@ -2937,7 +2976,7 @@ fn paint_overlay_button(
     }
 }
 
-fn prefetch_cover_if_any(
+pub(super) fn prefetch_cover_if_any(
     covers: &mut RemoteImageCache,
     server_url: &str,
     raw_url: Option<&str>,

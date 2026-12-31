@@ -273,7 +273,7 @@ impl PageSource {
     }
 }
 
-fn file_stamp(path: &Path) -> String {
+pub(crate) fn file_stamp(path: &Path) -> String {
     let Ok(metadata) = fs::metadata(path) else {
         return "missing".to_owned();
     };
@@ -353,7 +353,7 @@ fn list_zip_pages(path: &Path) -> Result<Vec<ZipPage>, String> {
     Ok(pages)
 }
 
-fn read_limited<R: Read>(reader: R, limit: u64, name: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn read_limited<R: Read>(reader: R, limit: u64, name: &str) -> Result<Vec<u8>, String> {
     let mut bytes = Vec::new();
     reader
         .take(limit.saturating_add(1))
@@ -369,7 +369,7 @@ fn read_limited<R: Read>(reader: R, limit: u64, name: &str) -> Result<Vec<u8>, S
     Ok(bytes)
 }
 
-fn dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn dimensions_from_bytes(bytes: &[u8]) -> Option<(u32, u32)> {
     let reader = image::ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
@@ -427,6 +427,8 @@ mod tests {
             total_pages: 1,
             updated_at: Utc::now(),
             opened_at: None,
+            author: None,
+            chapter_permille: 0,
         }
     }
 

@@ -15,7 +15,7 @@ use eframe::egui::{
 use crate::core::backup::{Backup, read_backup, write_backup};
 use crate::core::cache::DiskCache;
 use crate::core::library::{
-    merge_scan, normalize_loaded_library, scan_root, series_siblings, sync_root,
+    ScanOutcome, merge_scan, normalize_loaded_library, scan_root, series_siblings, sync_root,
 };
 use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
@@ -30,6 +30,7 @@ use crate::core::storage::{AppPaths, load_json, save_json};
 use crate::explore::downloads::Downloads;
 use crate::explore::updates::UpdateChecker;
 use crate::explore::view::{ExploreView, RemoteChapterOpen};
+use crate::reader::book::BookReader;
 use crate::reader::cache::{
     COVER_DISK_CACHE_BYTES, COVER_DISK_ENTRY_BYTES, CoverCache, CoverState, DEFAULT_COVER_CAPACITY,
 };
@@ -155,6 +156,15 @@ fn options_menu(button: egui::Button<'_>) -> egui::containers::menu::MenuButton<
     )
 }
 
+/// Unidad del progreso: un EPUB avanza por capítulos.
+fn page_word(item: &LibraryItem, lang: Language) -> &'static str {
+    if item.is_epub() {
+        lang.pick("Capítulo", "Chapter")
+    } else {
+        lang.pick("Página", "Page")
+    }
+}
+
 fn local_mode_key(item: &LibraryItem) -> String {
     format!("local:{}", item.series_key())
 }
@@ -187,6 +197,8 @@ pub struct KomaApp {
     view: View,
     library_tab: LibraryTab,
     reader: Option<ReaderState>,
+    /// Libro EPUB abierto; excluye a `reader`.
+    book: Option<BookReader>,
     reader_remote: Option<RemoteSession>,
     /// El capítulo remoto abierto se pidió desde Biblioteca.
     reader_from_library: bool,
@@ -288,6 +300,7 @@ impl KomaApp {
             library_tab: LibraryTab::Library,
             reader: None,
             reader_remote: None,
+            book: None,
             reader_from_library: false,
             opening: None,
             repos_store,
@@ -322,6 +335,51 @@ impl KomaApp {
         }
         for error in self.downloads.tick(ctx, &self.suwayomi.config.url) {
             self.toasts.error(error);
+        }
+    }
+
+    /// Suma a la biblioteca los libros OPDS que terminaron de bajar y abre el
+    /// que se está esperando.
+    fn poll_books(&mut self, ctx: &Context) {
+        let lang = self.settings.language;
+        for result in self.explore_view.books.poll() {
+            let done = match result {
+                Ok(done) => done,
+                Err(error) => {
+                    self.toasts.error(format!(
+                        "{}: {error}",
+                        lang.pick(
+                            "No se pudo descargar el libro",
+                            "Could not download the book"
+                        )
+                    ));
+                    continue;
+                }
+            };
+            let (id, title) = (done.item.id.clone(), done.item.title.clone());
+            let outcome = ScanOutcome {
+                items: vec![done.item],
+                ..ScanOutcome::default()
+            };
+            merge_scan(&mut self.library, &outcome);
+            sync_root(&mut self.library, &self.paths.books_dir(), &outcome);
+            self.library_dirty = true;
+            self.save_library(ctx);
+
+            let waiting = done.on_screen
+                && self.view == View::Explore
+                && self.settings.explore_books
+                && self.settings.onboarding_done
+                && self.reader.is_none()
+                && self.book.is_none();
+            if waiting {
+                self.open_reader(ctx, &id);
+            } else {
+                self.toasts.success(format!(
+                    "«{title}» {}",
+                    lang.pick("ya está en tu biblioteca.", "is now in your library.")
+                ));
+            }
         }
     }
 
@@ -1077,8 +1135,8 @@ impl KomaApp {
                         &palette,
                         lang.pick("Tu biblioteca local está vacía", "Your local library is empty"),
                         lang.pick(
-                            "Elegí una carpeta con subcarpetas de imágenes (JPG, PNG, WebP) o archivos .cbz y .pdf. Koma detecta la portada y ordena las páginas.",
-                            "Choose a folder with image subfolders (JPG, PNG, WebP) or .cbz and .pdf files. Koma detects covers and sorts pages.",
+                            "Elegí una carpeta con subcarpetas de imágenes (JPG, PNG, WebP) o archivos .cbz, .pdf y .epub. Koma detecta la portada y ordena las páginas.",
+                            "Choose a folder with image subfolders (JPG, PNG, WebP) or .cbz, .pdf and .epub files. Koma detects covers and sorts pages.",
                         ),
                         Some(lang.pick("Elegir carpeta", "Choose folder")),
                     ) {
@@ -1354,7 +1412,9 @@ impl KomaApp {
         ui.horizontal(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.library_query)
-                    .hint_text(lang.pick("Buscar por título…", "Search by title…"))
+                    .hint_text(
+                        lang.pick("Buscar por título o autor…", "Search by title or author…"),
+                    )
                     .desired_width(240.0),
             );
             let label = format!(
@@ -1451,7 +1511,12 @@ impl KomaApp {
             &mut go_extensions,
             &mut go_settings,
             &mut self.downloads,
+            &mut self.repos_store,
+            &self.paths.books_dir(),
         );
+        if let Some(item_id) = &outcome.open_item {
+            self.open_reader(ctx, item_id);
+        }
         if outcome.library_changed {
             self.mark_library_dirty(ctx, false);
         }
@@ -1501,8 +1566,8 @@ impl KomaApp {
 
         if found == 0 {
             self.toasts.warn(lang.pick(
-                "No se encontraron carpetas con imágenes ni archivos .cbz o .pdf compatibles.",
-                "No folders with images or compatible .cbz or .pdf files were found.",
+                "No se encontraron carpetas con imágenes ni archivos .cbz, .pdf o .epub compatibles.",
+                "No folders with images or compatible .cbz, .pdf or .epub files were found.",
             ));
         } else if lang == Language::Es {
             self.toasts.success(format!(
@@ -1551,6 +1616,12 @@ impl KomaApp {
             return;
         };
 
+        if item.is_epub() {
+            self.opening = None;
+            self.image_cache.cancel_pending();
+            self.book = Some(BookReader::open(ctx, item));
+            return;
+        }
         self.opening = Some(LocalOpening::start(ctx, item));
     }
 
@@ -1744,6 +1815,47 @@ impl KomaApp {
         }
     }
 
+    fn show_book(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let lang = self.settings.language;
+        let Some(book) = self.book.as_mut() else {
+            return;
+        };
+        let back_label = if self.view == View::Explore {
+            lang.pick("Volver a Explorar", "Back to Explore")
+        } else {
+            lang.pick("Volver a Biblioteca", "Back to Library")
+        };
+        let steps = (
+            self.settings.reader_scroll_step,
+            self.settings.reader_wheel_step,
+        );
+        let style = &mut self.settings.book_style;
+        let outcome = book.show(ui, style, steps, back_label, lang, &self.palette);
+        let mut items = self.library.items.iter_mut();
+        if let Some((chapter, total, permille)) = outcome.progress
+            && let Some(item) = items.find(|item| item.id == book.item_id())
+        {
+            let opened = !std::mem::replace(&mut book.in_history, true) && item.touch_history();
+            if item.set_book_progress(chapter, total, permille) || opened {
+                self.mark_library_dirty(&ctx, false);
+            }
+        }
+        if let Some(error) = &outcome.failed {
+            self.toasts.error(format!(
+                "{}: {error}",
+                lang.pick("No se pudo abrir el libro", "Could not open the book")
+            ));
+        }
+        if outcome.back || outcome.failed.is_some() {
+            self.book = None;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            if self.library_dirty {
+                self.save_library(&ctx);
+            }
+        }
+    }
+
     fn poll_library_save(&mut self, ctx: &Context) {
         let Some(due) = self.save_due else {
             return;
@@ -1780,8 +1892,11 @@ impl eframe::App for KomaApp {
         self.poll_opening(&ctx);
         self.poll_updates(&ctx);
         self.poll_downloads(&ctx);
+        self.poll_books(&ctx);
 
-        if self.reader.is_some() {
+        if self.book.is_some() {
+            self.show_book(ui);
+        } else if self.reader.is_some() {
             self.show_reader(ui);
         } else if !self.settings.onboarding_done {
             self.show_wizard(ui);
@@ -2069,11 +2184,16 @@ fn show_library_card(
                 crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(if lang == Language::Es {
-                            format!("Pág. {}/{}", item.display_page(), item.total_pages.max(1))
-                        } else {
-                            format!("Page {}/{}", item.display_page(), item.total_pages.max(1))
-                        })
+                        RichText::new(format!(
+                            "{} {}/{}",
+                            if item.is_epub() {
+                                lang.pick("Cap.", "Ch.")
+                            } else {
+                                lang.pick("Pág.", "Page")
+                            },
+                            item.display_page(),
+                            item.total_pages.max(1)
+                        ))
                         .size(11.5)
                         .color(palette.muted),
                     );
@@ -2081,11 +2201,11 @@ fn show_library_card(
             });
 
             ui.add_space(6.0);
-            let fraction = item.display_page() as f32 / item.total_pages.max(1) as f32;
+            let fraction = item.fraction();
             progress_bar(ui, fraction, cover_size.x, palette);
 
             ui.add_space(10.0);
-            let action_label = if item.last_page > 0 {
+            let action_label = if item.started() {
                 lang.pick("Continuar", "Continue")
             } else {
                 lang.pick("Leer", "Read")
@@ -2409,7 +2529,7 @@ fn render_history(
         let chapters = library
             .items
             .iter()
-            .filter(|other| other.series_key() == item.series_key())
+            .filter(|other| other.history_key() == item.history_key())
             .count();
         let series = item.series_key().rsplit('/').next().unwrap_or_default();
         rows.push(HistoryRow {
@@ -2631,7 +2751,7 @@ fn render_history(
                                                     RichText::new(format!(
                                                         "{} · {} {}/{} · {}",
                                                         item_type_label(item.item_type, lang),
-                                                        lang.pick("Página", "Page"),
+                                                        page_word(item, lang),
                                                         item.display_page(),
                                                         item.total_pages.max(1),
                                                         row.updated_at.format("%d/%m %H:%M")
@@ -2642,8 +2762,7 @@ fn render_history(
                                                 .truncate(),
                                             );
                                             ui.add_space(6.0);
-                                            let fraction = item.display_page() as f32
-                                                / item.total_pages.max(1) as f32;
+                                            let fraction = item.fraction();
                                             progress_bar(
                                                 ui,
                                                 fraction,
@@ -2657,7 +2776,7 @@ fn render_history(
 
                             let action_label = match &row.kind {
                                 HistoryKind::Remote { .. } => lang.pick("Continuar", "Continue"),
-                                HistoryKind::Local { item, .. } if item.last_page > 0 => {
+                                HistoryKind::Local { item, .. } if item.started() => {
                                     lang.pick("Continuar", "Continue")
                                 }
                                 HistoryKind::Local { .. } => lang.pick("Leer", "Read"),
@@ -2811,7 +2930,7 @@ fn show_local_detail(
     let page_label = |item: &LibraryItem| {
         format!(
             "{} {}/{}",
-            lang.pick("Página", "Page"),
+            page_word(item, lang),
             item.display_page(),
             item.total_pages.max(1)
         )
@@ -2845,12 +2964,15 @@ fn show_local_detail(
                             .font(bold_font(20.0))
                             .color(palette.text),
                     );
+                    if let Some(author) = &item.author {
+                        ui.label(RichText::new(author).color(palette.text));
+                    }
                     crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
                     ui.label(RichText::new(page_label(item)).color(palette.muted));
-                    let fraction = item.display_page() as f32 / item.total_pages.max(1) as f32;
+                    let fraction = item.fraction();
                     progress_bar(ui, fraction, 220.0, palette);
                     ui.label(RichText::new(&item.path).size(11.5).color(palette.muted));
-                    let label = if item.last_page > 0 {
+                    let label = if item.started() {
                         lang.pick("Continuar leyendo", "Continue reading")
                     } else {
                         lang.pick("Leer", "Read")

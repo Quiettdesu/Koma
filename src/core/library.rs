@@ -11,10 +11,12 @@ use zip::ZipArchive;
 use crate::core::models::{ItemType, LibraryData, LibraryItem};
 use crate::core::pdf::PdfDoc;
 use crate::core::storage::{canonical_storage_path, path_from_storage, path_to_storage};
+use crate::reader::epub::EpubDoc;
 
 const IMAGE_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const CBZ_EXTENSION: &str = "cbz";
 const PDF_EXTENSION: &str = "pdf";
+const EPUB_EXTENSION: &str = "epub";
 
 /// Un ítem detectado durante el escaneo, todavía sin progreso de lectura.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,6 +26,7 @@ pub struct ScannedItem {
     pub path: String,
     pub item_type: ItemType,
     pub total_pages: u32,
+    pub author: Option<String>,
 }
 
 /// Resultado de escanear una carpeta.
@@ -75,6 +78,17 @@ pub fn is_pdf_path(path: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case(PDF_EXTENSION))
 }
 
+pub fn is_epub_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case(EPUB_EXTENSION))
+}
+
+/// Un libro suelto: no se encadena con los archivos de su carpeta.
+pub fn is_book_path(path: &Path) -> bool {
+    is_pdf_path(path) || is_epub_path(path)
+}
+
 /// Indica si una entrada interna de ZIP es una página mostrable.
 ///
 /// Acepta separadores `/` y `\` (ZIPs creados en Windows) y descarta
@@ -123,7 +137,7 @@ pub fn infer_type(title: &str) -> ItemType {
 /// Escanea `root` de forma recursiva.
 ///
 /// - Toda carpeta que contenga imágenes compatibles directamente es un ítem.
-/// - Todo archivo `.cbz` o `.pdf` encontrado es un ítem (una unidad de lectura).
+/// - Todo archivo `.cbz`, `.pdf` o `.epub` encontrado es un ítem (una unidad de lectura).
 /// - No se siguen directorios simbólicos ni se entra en carpetas ocultas.
 pub fn scan_root(root: &Path) -> ScanOutcome {
     let mut outcome = ScanOutcome::default();
@@ -170,7 +184,7 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
         } else if file_type.is_file() {
             if is_supported_image_path(&path) {
                 images.push(path);
-            } else if is_cbz_path(&path) || is_pdf_path(&path) {
+            } else if is_cbz_path(&path) || is_book_path(&path) {
                 archives.push(path);
             }
         }
@@ -195,6 +209,7 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
             path: storage_path,
             item_type,
             total_pages: images.len() as u32,
+            author: None,
         });
     }
 
@@ -202,33 +217,8 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
         natord::compare_ignore_case(&file_name_lossy(left), &file_name_lossy(right))
     });
     for archive_path in archives {
-        let is_pdf = is_pdf_path(&archive_path);
-        let count = if is_pdf {
-            PdfDoc::new(archive_path.clone())
-                .page_count()
-                .map(|pages| pages as u32)
-        } else {
-            count_cbz_pages(&archive_path)
-        };
-        match count {
-            Ok(total_pages) => {
-                let title = archive_path
-                    .file_stem()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| "Sin título".to_owned());
-                let storage_path = canonical_storage_path(&archive_path);
-                outcome.items.push(ScannedItem {
-                    id: item_id(&storage_path),
-                    item_type: if is_pdf {
-                        ItemType::Book
-                    } else {
-                        infer_type(&title)
-                    },
-                    title,
-                    path: storage_path,
-                    total_pages,
-                });
-            }
+        match scan_archive(&archive_path) {
+            Ok(item) => outcome.items.push(item),
             Err(error) => {
                 outcome
                     .warnings
@@ -245,14 +235,46 @@ fn scan_dir(dir: &Path, outcome: &mut ScanOutcome) {
     }
 }
 
+/// Lee lo necesario de un `.cbz`, `.pdf` o `.epub` para listarlo.
+pub fn scan_archive(path: &Path) -> Result<ScannedItem, String> {
+    let mut title = path
+        .file_stem()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "Sin título".to_owned());
+    let mut author = None;
+    let total_pages = if is_epub_path(path) {
+        let doc = EpubDoc::open(path)?;
+        title = doc.title.unwrap_or(title);
+        author = doc.author;
+        doc.chapters.len() as u32
+    } else if is_pdf_path(path) {
+        PdfDoc::new(path.to_owned()).page_count()? as u32
+    } else {
+        count_cbz_pages(path)?
+    };
+    let storage_path = canonical_storage_path(path);
+    Ok(ScannedItem {
+        id: item_id(&storage_path),
+        item_type: if is_book_path(path) {
+            ItemType::Book
+        } else {
+            infer_type(&title)
+        },
+        title,
+        path: storage_path,
+        total_pages,
+        author,
+    })
+}
+
 /// Capítulos de la misma serie que `item`: los ítems que comparten carpeta
-/// padre, en orden natural. Incluye al propio ítem. Cada PDF es un libro
+/// padre, en orden natural. Incluye al propio ítem. Cada PDF o EPUB es un libro
 /// suelto: no se encadena con sus vecinos.
 pub fn series_siblings(items: &[LibraryItem], item: &LibraryItem) -> Vec<LibraryItem> {
     fn name(path: &str) -> &str {
         path.rsplit_once('/').map_or(path, |(_, name)| name)
     }
-    let is_book = |other: &LibraryItem| is_pdf_path(Path::new(&other.path));
+    let is_book = |other: &LibraryItem| is_book_path(Path::new(&other.path));
     if is_book(item) {
         return vec![item.clone()];
     }
@@ -280,6 +302,7 @@ pub fn merge_scan(library: &mut LibraryData, outcome: &ScanOutcome) -> MergeSumm
                 || existing.path != scanned.path
                 || existing.item_type != scanned.item_type
                 || existing.total_pages != total_pages
+                || existing.author != scanned.author
                 || existing.last_page != clamped_page;
 
             if changed {
@@ -287,6 +310,7 @@ pub fn merge_scan(library: &mut LibraryData, outcome: &ScanOutcome) -> MergeSumm
                 existing.path = scanned.path.clone();
                 existing.item_type = scanned.item_type;
                 existing.total_pages = total_pages;
+                existing.author = scanned.author.clone();
                 existing.last_page = clamped_page;
                 existing.updated_at = Utc::now();
                 summary.updated += 1;
@@ -302,6 +326,8 @@ pub fn merge_scan(library: &mut LibraryData, outcome: &ScanOutcome) -> MergeSumm
                 total_pages,
                 updated_at: Utc::now(),
                 opened_at: None,
+                author: scanned.author.clone(),
+                chapter_permille: 0,
             });
             summary.added += 1;
         }
@@ -614,6 +640,8 @@ mod tests {
                     total_pages: 10,
                     updated_at: Utc::now(),
                     opened_at: None,
+                    author: None,
+                    chapter_permille: 0,
                 },
                 LibraryItem {
                     id: "viejo-2".into(),
@@ -625,6 +653,8 @@ mod tests {
                     total_pages: 10,
                     updated_at: Utc::now(),
                     opened_at: None,
+                    author: None,
+                    chapter_permille: 0,
                 },
             ],
         };
@@ -715,5 +745,38 @@ mod tests {
         merge_scan(&mut library, &outcome);
         assert_eq!(series_siblings(&library.items, &library.items[0]).len(), 1);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn epubs_are_listed_with_metadata_and_stay_single_books() {
+        let dir = temp_dir("epub");
+        crate::reader::epub::write_sample_epub(&dir.join("a.epub"));
+        crate::reader::epub::write_sample_epub(&dir.join("b.EPUB"));
+        fs::write(dir.join("roto.epub"), b"no es un zip").unwrap();
+
+        let outcome = scan_root(&dir);
+        assert_eq!(outcome.items.len(), 2);
+        assert_eq!(outcome.warnings.len(), 1);
+        let mut library = LibraryData::default();
+        merge_scan(&mut library, &outcome);
+        let item = &mut library.items[0];
+        assert_eq!(item.title, "El faro & la niebla");
+        assert_eq!(item.author.as_deref(), Some("Ana Ruiz, Leo Paz"));
+        assert_eq!((item.item_type, item.total_pages), (ItemType::Book, 2));
+        assert!(item.set_book_progress(1, 2, 250));
+        assert!(!item.set_book_progress(1, 2, 250));
+
+        // Reescanear conserva el progreso dentro del capítulo.
+        merge_scan(&mut library, &outcome);
+        assert_eq!(library.items[0].chapter_permille, 250);
+        assert_eq!(library.items[0].fraction(), 0.625);
+
+        // Dos libros de una carpeta son dos filas del Historial, sin cadena.
+        for item in &mut library.items {
+            item.touch_history();
+        }
+        assert_eq!(library.local_history().len(), 2);
+        assert_eq!(series_siblings(&library.items, &library.items[0]).len(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
