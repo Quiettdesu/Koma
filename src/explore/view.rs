@@ -2113,7 +2113,7 @@ impl ExploreView {
                 .filter_map(|chapter| chapter.chapter_number)
                 .reduce(f32::max)
             {
-                anilist.reached(server_url, summary.id, number);
+                anilist.reached(server_url, summary.id, &summary.title, number);
             }
         }
 

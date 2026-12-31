@@ -133,7 +133,8 @@ src/
     ├── store.rs         ReposStore (config Suwayomi + URLs v0.1) y validación
     ├── opds.rs          cliente OPDS 1.2 y 2.0: feeds, búsqueda y descarga de EPUB y PDF
     ├── anilist.rs       cuenta de AniList (flujo implícito; recibe el token en
-    │                    127.0.0.1:7823 solo mientras se autoriza), vínculos y envío;
+    │                    127.0.0.1:7823 solo mientras se autoriza), vínculos (a mano, o solos
+    │                    si una única obra tiene el mismo título) y envío;
     │                    guarda `anilist.json` (con el token, 0600) fuera de la copia de
     │                    seguridad y de la sincronización
     ├── suwayomi.rs      SuwayomiClient (GraphQL), modelos (contentWarning,

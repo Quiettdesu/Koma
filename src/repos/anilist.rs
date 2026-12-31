@@ -5,7 +5,7 @@
 //! shortcut: solo series de Suwayomi (los archivos locales no tienen número de
 //! capítulo); sumar vínculo por ítem local si hace falta.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -37,6 +37,8 @@ struct Store {
     token: String,
     user: String,
     links: Vec<Link>,
+    /// Series que se desvincularon a mano: no se vuelven a vincular solas.
+    unlinked: Vec<(String, i64)>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -57,6 +59,16 @@ struct Media {
     id: i64,
     title: String,
     year: Option<i64>,
+    /// Todos los nombres con los que AniList la conoce.
+    names: Vec<String>,
+    novel: bool,
+}
+
+/// Serie leída y sin vincular, a la espera de la búsqueda automática.
+struct Wanted {
+    title: String,
+    read: u32,
+    searched: bool,
 }
 
 struct Search {
@@ -78,6 +90,11 @@ enum Event {
     Callback(Result<String, &'static str>),
     Found {
         query: String,
+        result: Result<Vec<Media>, String>,
+    },
+    /// Resultado de buscar sola una serie leída.
+    Auto {
+        key: (String, i64),
         result: Result<Vec<Media>, String>,
     },
     Sent {
@@ -107,6 +124,7 @@ pub struct AniList {
     /// Por qué falló lo último del acceso. Queda en la tarjeta.
     problem: Option<String>,
     search: Option<Search>,
+    wanted: HashMap<(String, i64), Wanted>,
     errors: Vec<String>,
 }
 
@@ -136,6 +154,7 @@ impl AniList {
             opened: None,
             problem: None,
             search: None,
+            wanted: HashMap::new(),
             errors,
         }
     }
@@ -159,8 +178,9 @@ impl AniList {
             .find(|link| link.server == server && link.manga_id == manga_id)
     }
 
-    /// Se terminó de leer el capítulo `number`. Nunca baja lo ya anotado.
-    pub fn reached(&mut self, server: &str, manga_id: i64, number: f32) {
+    /// Se terminó de leer el capítulo `number`. Nunca baja lo ya anotado. Una
+    /// serie sin vincular se busca sola por su título.
+    pub fn reached(&mut self, server: &str, manga_id: i64, title: &str, number: f32) {
         // AniList cuenta capítulos enteros: el 45.5 no completa el 46.
         let number = number.max(0.0) as u32;
         let Some(link) = self
@@ -169,6 +189,15 @@ impl AniList {
             .iter_mut()
             .find(|link| link.server == server && link.manga_id == manga_id)
         else {
+            let key = (server.to_owned(), manga_id);
+            if number > 0 && !self.store.token.is_empty() && !self.store.unlinked.contains(&key) {
+                let wanted = self.wanted.entry(key).or_insert_with(|| Wanted {
+                    title: title.to_owned(),
+                    read: 0,
+                    searched: false,
+                });
+                wanted.read = wanted.read.max(number);
+            }
             return;
         };
         if number > link.read {
@@ -225,6 +254,7 @@ impl AniList {
                         }
                     }
                 }
+                Event::Auto { key, result } => self.auto_link(key, result),
                 Event::Sent {
                     media_id,
                     progress,
@@ -257,6 +287,20 @@ impl AniList {
                 }
             }
         }
+        let search: Vec<((String, i64), String)> = self
+            .wanted
+            .iter_mut()
+            .filter_map(|(key, wanted)| {
+                let new = !std::mem::replace(&mut wanted.searched, true);
+                new.then(|| (key.clone(), wanted.title.clone()))
+            })
+            .collect();
+        for (key, title) in search {
+            self.spawn(ctx, move || Event::Auto {
+                result: search_manga(API, &title),
+                key,
+            });
+        }
         if std::mem::take(&mut self.dirty) && !self.store.token.is_empty() {
             let pending: Vec<(i64, u32)> = self
                 .store
@@ -278,6 +322,43 @@ impl AniList {
             }
         }
         std::mem::take(&mut self.errors)
+    }
+
+    /// Vincula solo si exactamente una obra se llama igual: anotar en la
+    /// equivocada tocaría la lista pública de quien lee.
+    fn auto_link(&mut self, key: (String, i64), result: Result<Vec<Media>, String>) {
+        let Some(wanted) = self.wanted.get(&key) else {
+            return;
+        };
+        if self.link(&key.0, key.1).is_some() || self.store.unlinked.contains(&key) {
+            return;
+        }
+        let results = match result {
+            Ok(results) => results,
+            Err(error) => return self.errors.push(error),
+        };
+        let name = plain(&wanted.title);
+        let mut same = results
+            .iter()
+            .filter(|media| !media.novel && media.names.iter().any(|other| plain(other) == name));
+        match (same.next(), same.next()) {
+            (Some(media), None) if !name.is_empty() => {
+                self.store.links.push(Link {
+                    server: key.0,
+                    manga_id: key.1,
+                    media_id: media.id,
+                    title: media.title.clone(),
+                    read: wanted.read,
+                    sent: 0,
+                });
+                self.dirty = true;
+                self.save();
+            }
+            _ => self.errors.push(format!(
+                "AniList: «{}» no se pudo vincular sola. Vinculala desde el detalle de la serie.",
+                wanted.title
+            )),
+        }
     }
 
     fn spawn(&self, ctx: &Context, job: impl FnOnce() -> Event + Send + 'static) {
@@ -341,8 +422,8 @@ impl AniList {
         let muted = |text: &str| RichText::new(text).color(palette.muted);
         section_title(ui, "AniList", palette);
         ui.label(muted(lang.pick(
-            "Anota en tu lista de AniList hasta qué capítulo leíste las series de Suwayomi que vincules.",
-            "Records on your AniList list how far you have read the Suwayomi series you link.",
+            "Anota en tu lista de AniList hasta qué capítulo leíste las series de Suwayomi. Las que tienen el mismo título se vinculan solas; el resto, desde su detalle. Los archivos locales no se anotan.",
+            "Records on your AniList list how far you have read Suwayomi series. Those with a matching title link by themselves; link the rest from their details page. Local files are not recorded.",
         )));
         if !self.store.token.is_empty() {
             ui.horizontal(|ui| {
@@ -524,6 +605,7 @@ impl AniList {
                     self.store
                         .links
                         .retain(|link| !(link.server == server && link.manga_id == manga_id));
+                    self.store.unlinked.push((server.to_owned(), manga_id));
                     self.save();
                 }
             });
@@ -582,6 +664,9 @@ impl AniList {
             }
         }
         if let Some((media_id, title)) = chosen {
+            self.store
+                .unlinked
+                .retain(|key| !(key.0 == server && key.1 == manga_id));
             self.store.links.push(Link {
                 server: server.to_owned(),
                 manga_id,
@@ -611,6 +696,15 @@ impl AniList {
             query,
         });
     }
+}
+
+/// Título comparable: sin mayúsculas, espacios ni signos.
+fn plain(title: &str) -> String {
+    title
+        .chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// El token de AniList es un JWT: tres partes separadas por puntos.
@@ -752,7 +846,7 @@ fn search_manga(api: &str, search: &str) -> Result<Vec<Media>, String> {
         api,
         None,
         "query ($s: String) { Page(perPage: 8) { media(search: $s, type: MANGA) \
-         { id title { romaji english } startDate { year } } } }",
+         { id format synonyms title { romaji english native } startDate { year } } } }",
         json!({ "s": search }),
     )?;
     Ok(data["Page"]["media"]
@@ -767,6 +861,19 @@ fn search_manga(api: &str, search: &str) -> Result<Vec<Media>, String> {
                 id: media["id"].as_i64()?,
                 title: title.to_owned(),
                 year: media["startDate"]["year"].as_i64(),
+                names: ["romaji", "english", "native"]
+                    .iter()
+                    .filter_map(|kind| media["title"][kind].as_str())
+                    .chain(
+                        media["synonyms"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str),
+                    )
+                    .map(str::to_owned)
+                    .collect(),
+                novel: media["format"] == "NOVEL",
             })
         })
         .collect())
@@ -922,6 +1029,40 @@ mod tests {
     }
 
     #[test]
+    fn an_unlinked_series_links_itself_only_on_a_single_exact_title() {
+        let dir = std::env::temp_dir().join(format!("koma-anilist-auto-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut anilist = AniList::new(&dir);
+        anilist.store.token = "a.b.c".into();
+        let media = |id, name: &str, novel| Media {
+            id,
+            title: name.to_owned(),
+            year: None,
+            names: vec![name.to_owned()],
+            novel,
+        };
+        anilist.reached("s", 1, "Solo Leveling", 12.0);
+        anilist.reached("s", 2, "Berserk", 3.0);
+        anilist.auto_link(
+            ("s".into(), 1),
+            Ok(vec![
+                media(7, "SOLO LEVELING!", false),
+                media(8, "Solo Leveling", true),
+                media(9, "Solo Leveling: Ragnarok", false),
+            ]),
+        );
+        anilist.auto_link(
+            ("s".into(), 2),
+            Ok(vec![media(1, "Berserk", false), media(2, "Berserk", false)]),
+        );
+        let link = anilist.link("s", 1).unwrap();
+        assert_eq!((link.media_id, link.read), (7, 12));
+        assert!(anilist.link("s", 2).is_none());
+        assert_eq!(anilist.errors.len(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
     fn reading_is_remembered_and_never_goes_back() {
         let dir = std::env::temp_dir().join(format!("koma-anilist-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -934,9 +1075,9 @@ mod tests {
             read: 0,
             sent: 0,
         });
-        anilist.reached("s", 1, 45.5);
-        anilist.reached("s", 1, 3.0);
-        anilist.reached("s", 2, 90.0);
+        anilist.reached("s", 1, "T", 45.5);
+        anilist.reached("s", 1, "T", 3.0);
+        anilist.reached("s", 2, "T", 90.0);
         assert_eq!(AniList::new(&dir).link("s", 1).unwrap().read, 45);
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -2232,8 +2232,12 @@ impl KomaApp {
             if progress.page.saturating_add(1) >= progress.total_pages
                 && let Some((_, number)) = remote.numbers.iter().find(|(id, _)| *id == chapter_id)
             {
-                self.anilist
-                    .reached(&remote.server, remote.manga_id, *number);
+                self.anilist.reached(
+                    &remote.server,
+                    remote.manga_id,
+                    &remote.manga_title,
+                    *number,
+                );
             }
             let title = format!("{} — {}", remote.manga_title, progress.chapter_name);
             let turned = self.library.set_remote_progress(
