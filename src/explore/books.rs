@@ -32,7 +32,7 @@ use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_CONTROL, lerp_color};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
     chip, cover_size, empty_state, paint_shadow, primary_button, progress_bar, remote_cover,
-    secondary_button,
+    secondary_button, text_input,
 };
 
 /// Las portadas OPDS ya vienen con URL absoluta; la base solo debe ser válida.
@@ -466,11 +466,8 @@ impl BooksView {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let button = secondary_button(lang.pick("Buscar", "Search"), palette);
                     let clicked = ui.add(button).clicked();
-                    let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.query)
-                            .hint_text(hint)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let input =
+                        ui.add(text_input(&mut self.query, hint).desired_width(f32::INFINITY));
                     let enter =
                         input.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
                     if clicked || enter {
@@ -511,6 +508,7 @@ impl BooksView {
                         480,
                         palette,
                         lang,
+                        &book.title,
                         Sense::hover(),
                     );
                     ui.vertical(|ui| {
@@ -885,6 +883,7 @@ fn book_card(
                         GRID_COVER_EDGE,
                         palette,
                         lang,
+                        &entry.title,
                         Sense::hover(),
                     );
                     ui.add_space(8.0);

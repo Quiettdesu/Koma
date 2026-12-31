@@ -313,6 +313,7 @@ impl Downloads {
                             260,
                             palette,
                             lang,
+                            &entry.manga.title,
                             Sense::hover(),
                         );
                         ui.vertical(|ui| {

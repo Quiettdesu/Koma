@@ -10,9 +10,10 @@ use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{ConnectionStatus, SuwayomiConfig, SuwayomiController};
 use crate::ui::Palette;
 use crate::ui::text::bold_font;
-use crate::ui::theme::lerp_color;
 use crate::ui::toast::Toasts;
-use crate::ui::widgets::{chip, compact_button, primary_button, secondary_button, status_dot};
+use crate::ui::widgets::{
+    chip, compact_button, primary_button, secondary_button, section_card, status_dot, text_input,
+};
 
 /// Estado efímero de los borradores de configuración de repositorios.
 pub struct RepoSettings {
@@ -91,7 +92,7 @@ impl RepoSettings {
             || self.executable_draft.trim() != saved_config.executable;
 
         // --- Servidor --------------------------------------------------------
-        card(ui, palette, |ui| {
+        section_card(ui, palette, |ui| {
             ui.label(
                 RichText::new(lang.pick("Servidor Suwayomi", "Suwayomi server"))
                     .font(bold_font(14.0))
@@ -126,8 +127,7 @@ impl RepoSettings {
                 let buttons_width = 238.0;
                 let input_width = (ui.available_width() - buttons_width).max(160.0);
                 ui.add(
-                    egui::TextEdit::singleline(&mut self.url_draft)
-                        .hint_text("http://127.0.0.1:4567")
+                    text_input(&mut self.url_draft, "http://127.0.0.1:4567")
                         .desired_width(input_width),
                 );
                 if primary_button(ui, lang.pick("Guardar", "Save"), palette).clicked() {
@@ -150,12 +150,14 @@ impl RepoSettings {
                     let buttons_width = 196.0;
                     let input_width = (ui.available_width() - buttons_width).max(140.0);
                     ui.add(
-                        egui::TextEdit::singleline(&mut self.executable_draft)
-                            .hint_text(lang.pick(
+                        text_input(
+                            &mut self.executable_draft,
+                            lang.pick(
                                 "JAR o ejecutable (vacío = administrado)",
                                 "JAR or executable (empty = managed)",
-                            ))
-                            .desired_width(input_width),
+                            ),
+                        )
+                        .desired_width(input_width),
                     );
                     if ui
                         .add(secondary_button(lang.pick("Elegir…", "Choose…"), palette))
@@ -346,7 +348,7 @@ impl RepoSettings {
         });
 
         // --- Tiendas del servidor -------------------------------------------
-        card(ui, palette, |ui| {
+        section_card(ui, palette, |ui| {
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(lang.pick("Repositorios del servidor", "Server repositories"))
@@ -390,9 +392,11 @@ impl RepoSettings {
                 let input_width = (ui.available_width() - button_width - 8.0).max(160.0);
                 let input = ui.add_enabled(
                     !suwayomi.store_busy,
-                    egui::TextEdit::singleline(&mut self.repo_url_draft)
-                        .hint_text("https://github.com/ejemplo/extensions/raw/repo/index.pb")
-                        .desired_width(input_width),
+                    text_input(
+                        &mut self.repo_url_draft,
+                        "https://github.com/ejemplo/extensions/raw/repo/index.pb",
+                    )
+                    .desired_width(input_width),
                 );
                 let enter =
                     input.lost_focus() && ui.input(|state| state.key_pressed(egui::Key::Enter));
@@ -509,7 +513,7 @@ impl RepoSettings {
         // --- Catálogos de libros (OPDS) ------------------------------------
         let mut add_catalog: Option<(String, String)> = None;
         let mut remove_catalog: Option<usize> = None;
-        card(ui, palette, |ui| {
+        section_card(ui, palette, |ui| {
             ui.label(
                 RichText::new(lang.pick("Catálogos de libros (OPDS)", "Book catalogs (OPDS)"))
                     .font(bold_font(14.0))
@@ -528,14 +532,18 @@ impl RepoSettings {
                 let name_width = 180.0;
                 let url_width = (ui.available_width() - name_width - 104.0 - 16.0).max(150.0);
                 let url = ui.add(
-                    egui::TextEdit::singleline(&mut self.catalog_url_draft)
-                        .hint_text(lang.pick("Dirección del catálogo", "Catalog address"))
-                        .desired_width(url_width),
+                    text_input(
+                        &mut self.catalog_url_draft,
+                        lang.pick("Dirección del catálogo", "Catalog address"),
+                    )
+                    .desired_width(url_width),
                 );
                 let name = ui.add(
-                    egui::TextEdit::singleline(&mut self.catalog_name_draft)
-                        .hint_text(lang.pick("Nombre (opcional)", "Name (optional)"))
-                        .desired_width(name_width),
+                    text_input(
+                        &mut self.catalog_name_draft,
+                        lang.pick("Nombre (opcional)", "Name (optional)"),
+                    )
+                    .desired_width(name_width),
                 );
                 let enter = (url.lost_focus() || name.lost_focus())
                     && ui.input(|state| state.key_pressed(egui::Key::Enter));
@@ -627,7 +635,7 @@ impl RepoSettings {
         // --- URLs Koma locales (v0.1) --------------------------------------
         let mut add_legacy = false;
         let mut remove_legacy: Option<usize> = None;
-        card(ui, palette, |ui| {
+        section_card(ui, palette, |ui| {
             egui::CollapsingHeader::new(
                 RichText::new(lang.pick("URLs Koma locales (v0.1)", "Legacy Koma URLs (v0.1)"))
                     .font(bold_font(14.0))
@@ -650,8 +658,7 @@ impl RepoSettings {
                     let button_width = 104.0;
                     let input_width = (ui.available_width() - button_width - 8.0).max(150.0);
                     let input = ui.add(
-                        egui::TextEdit::singleline(&mut self.legacy_url_draft)
-                            .hint_text("https://ejemplo.org/koma/index.json")
+                        text_input(&mut self.legacy_url_draft, "https://ejemplo.org/koma/index.json")
                             .desired_width(input_width),
                     );
                     let enter =
@@ -836,23 +843,6 @@ impl RepoSettings {
             Err(error) => toasts.error(error),
         }
     }
-}
-
-fn card(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 10.0;
-        add(ui);
-    });
-    ui.add_space(12.0);
-    let y = ui.cursor().min.y + 0.5;
-    let left = ui.cursor().min.x;
-    let right = left + ui.available_width();
-    ui.painter().line_segment(
-        [egui::pos2(left, y), egui::pos2(right, y)],
-        Stroke::new(1.0, lerp_color(palette.border, palette.panel_bg, 0.15)),
-    );
-    ui.add_space(12.0);
 }
 
 fn status_badge(

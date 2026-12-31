@@ -52,13 +52,13 @@ use crate::repos::suwayomi::{ConnectionStatus, MangaSummary, SuwayomiController,
 use crate::repos::view::ExtensionsView;
 use crate::ui::Palette;
 use crate::ui::text::{bold_font, configure_fonts};
-use crate::ui::theme::{MOTION, RADIUS_CARD, apply_theme, lerp_color};
+use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_COVER, apply_theme, lerp_color};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
     accent_picker, compact_button, cover_painter, cover_size, empty_state, nav_tab,
     paint_bar_edges, paint_cover_fill, paint_cover_placeholder, paint_cover_skeleton, paint_shadow,
     primary_button_sized, progress_bar, quiet_button, remote_cover, reserve_tab_indicator,
-    secondary_button, segmented_tab, segmented_track, status_dot,
+    secondary_button, section_card, segmented_tab, segmented_track, status_dot, text_input,
 };
 use crate::ui::window::{Icon, drag_area, icon_button, resize_edges, window_buttons};
 
@@ -70,7 +70,7 @@ const GRID_GAP: f32 = 14.0;
 const CARD_PADDING: f32 = 6.0;
 /// Alto reservado para texto, progreso y acción bajo la portada. Fijo para
 /// que ninguna tarjeta cambie de tamaño al cargar la imagen o hacer hover.
-const CARD_FIXED_EXTRA: f32 = 112.0;
+const CARD_FIXED_EXTRA: f32 = 74.0;
 const HISTORY_COVER: egui::Vec2 = egui::vec2(48.0, 72.0);
 /// Caché en disco de portadas/iconos: 96 MiB totales, 8 MiB por imagen.
 const IMAGE_DISK_CACHE_BYTES: u64 = 96 * 1024 * 1024;
@@ -142,9 +142,11 @@ impl CategoryMenu {
         }
         ui.horizontal(|ui| {
             let input = ui.add(
-                egui::TextEdit::singleline(&mut self.draft)
-                    .hint_text(lang.pick("Nueva categoría", "New category"))
-                    .desired_width(140.0),
+                text_input(
+                    &mut self.draft,
+                    lang.pick("Nueva categoría", "New category"),
+                )
+                .desired_width(140.0),
             );
             let enter = input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
             let add = ui.add(compact_button(lang.pick("Agregar", "Add"), palette));
@@ -554,6 +556,16 @@ impl KomaApp {
                 drag_area(ui, full);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
+                    // La marca: un cuadrito del color de acento con la inicial.
+                    let (mark, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), Sense::hover());
+                    ui.painter().rect_filled(mark, 7.0, palette.accent);
+                    ui.painter().text(
+                        mark.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "K",
+                        bold_font(14.0),
+                        palette.on_accent,
+                    );
                     ui.label(
                         RichText::new("Koma")
                             .font(bold_font(20.0))
@@ -863,158 +875,163 @@ impl KomaApp {
             .id_salt("koma_settings_scroll")
             .auto_shrink([false, false])
             .show(ui, |ui| {
-                ui.vertical(|ui| {
-                    ui.set_max_width(ui.available_width().min(860.0));
-                    ui.horizontal(|ui| ui.heading(lang.pick("Ajustes", "Settings")));
+                // Una columna centrada: en pantallas anchas no queda todo a un costado.
+                let width = ui.available_width().min(760.0);
+                let side = ((ui.available_width() - width) / 2.0).floor();
+                ui.horizontal_top(|ui| {
+                    ui.add_space(side);
+                    ui.vertical(|ui| {
+                        ui.set_width(width);
+                        ui.heading(lang.pick("Ajustes", "Settings"));
+                        ui.add_space(12.0);
 
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Idioma", "Language"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        ui.horizontal(|ui| {
-                            for language in [Language::Es, Language::En] {
-                                if ui
-                                    .add(
-                                        secondary_button(language.native_name(), &palette)
-                                            .selected(self.settings.language == language),
-                                    )
-                                    .clicked()
-                                {
-                                    self.settings.language = language;
-                                }
-                            }
-                        });
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Tema", "Theme"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        ui.horizontal(|ui| {
-                            for theme in [
-                                ThemePreference::Light,
-                                ThemePreference::Dark,
-                                ThemePreference::System,
-                            ] {
-                                if ui
-                                    .add(
-                                        secondary_button(theme.label(lang), &palette)
-                                            .selected(self.settings.theme == theme),
-                                    )
-                                    .clicked()
-                                {
-                                    self.settings.theme = theme;
-                                }
-                            }
-                        });
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Color de acento", "Accent color"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        if let Some(accent) =
-                            accent_picker(ui, self.settings.accent, &palette, lang)
-                        {
-                            self.settings.accent = accent;
-                        }
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Contenido", "Content"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        ui.checkbox(
-                            &mut self.settings.show_adult,
-                            lang.pick(
-                                "Incluir contenido adulto (18+) en Explorar y Extensiones",
-                                "Include adult content (18+) in Explore and Extensions",
-                            ),
-                        );
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Lector", "Reader"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        ui.horizontal(|ui| {
+                        section_card(ui, &palette, |ui| {
                             ui.label(
-                                RichText::new(if lang == Language::Es {
-                                    format!(
-                                        "Zoom guardado: {}%",
-                                        (self.settings.reader_page_zoom * 100.0).round() as i32
-                                    )
-                                } else {
-                                    format!(
-                                        "Saved zoom: {}%",
-                                        (self.settings.reader_page_zoom * 100.0).round() as i32
-                                    )
-                                })
-                                .color(palette.muted),
+                                RichText::new(lang.pick("Idioma", "Language"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
                             );
-                            ui.add_space(4.0);
-                            if ui
-                                .add(secondary_button(
-                                    &format!(
-                                        "{} {}%",
-                                        lang.pick("Restablecer a", "Reset to"),
-                                        (DEFAULT_READER_ZOOM * 100.0).round() as i32
-                                    ),
-                                    &palette,
-                                ))
-                                .clicked()
+                            ui.horizontal(|ui| {
+                                for language in [Language::Es, Language::En] {
+                                    if ui
+                                        .add(
+                                            secondary_button(language.native_name(), &palette)
+                                                .selected(self.settings.language == language),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.settings.language = language;
+                                    }
+                                }
+                            });
+                        });
+
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Tema", "Theme"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            ui.horizontal(|ui| {
+                                for theme in [
+                                    ThemePreference::Light,
+                                    ThemePreference::Dark,
+                                    ThemePreference::System,
+                                ] {
+                                    if ui
+                                        .add(
+                                            secondary_button(theme.label(lang), &palette)
+                                                .selected(self.settings.theme == theme),
+                                        )
+                                        .clicked()
+                                    {
+                                        self.settings.theme = theme;
+                                    }
+                                }
+                            });
+                        });
+
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Color de acento", "Accent color"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            if let Some(accent) =
+                                accent_picker(ui, self.settings.accent, &palette, lang)
                             {
-                                self.settings.reader_page_zoom = DEFAULT_READER_ZOOM;
+                                self.settings.accent = accent;
                             }
                         });
-                        egui::Grid::new("reader_steps")
-                            .num_columns(2)
-                            .show(ui, |ui| {
+
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Contenido", "Content"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            ui.checkbox(
+                                &mut self.settings.show_adult,
+                                lang.pick(
+                                    "Incluir contenido adulto (18+) en Explorar y Extensiones",
+                                    "Include adult content (18+) in Explore and Extensions",
+                                ),
+                            );
+                        });
+
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Lector", "Reader"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            ui.horizontal(|ui| {
+                                let saved = lang.pick("Zoom guardado", "Saved zoom");
+                                ui.label(RichText::new(saved).color(palette.muted));
+                                let percent = (self.settings.reader_page_zoom * 100.0).round();
+                                ui.label(
+                                    RichText::new(format!("{percent}%"))
+                                        .font(bold_font(14.0))
+                                        .color(palette.text),
+                                );
+                                ui.add_space(32.0);
+                                if ui
+                                    .add(secondary_button(
+                                        &format!(
+                                            "{} {}%",
+                                            lang.pick("Restablecer a", "Reset to"),
+                                            (DEFAULT_READER_ZOOM * 100.0).round() as i32
+                                        ),
+                                        &palette,
+                                    ))
+                                    .clicked()
                                 {
-                                    let mut percent =
-                                        (self.settings.reader_scroll_step * 100.0).round() as i32;
-                                    ui.label(
-                                        RichText::new(lang.pick("Paso de scroll", "Scroll step"))
-                                            .color(palette.muted),
-                                    );
-                                    let slider = egui::Slider::new(&mut percent, 25..=100)
-                                        .step_by(5.0)
-                                        .suffix("%");
-                                    if ui
-                                        .add(slider)
-                                        .on_hover_text(lang.pick(
-                                            "Cuánto avanzan las teclas de bajar y subir.",
-                                            "How far the down and up keys move.",
-                                        ))
-                                        .changed()
-                                    {
-                                        self.settings.reader_scroll_step = percent as f32 / 100.0;
-                                    }
-                                    ui.end_row();
+                                    self.settings.reader_page_zoom = DEFAULT_READER_ZOOM;
                                 }
-                                {
-                                    let mut percent =
-                                        (self.settings.reader_wheel_step * 100.0).round() as i32;
-                                    ui.label(
-                                        RichText::new(
-                                            lang.pick("Velocidad de la rueda", "Wheel speed"),
-                                        )
-                                        .color(palette.muted),
-                                    );
-                                    let slider = egui::Slider::new(&mut percent, 5..=50)
-                                        .step_by(5.0)
-                                        .suffix("%");
-                                    if ui
+                            });
+                            egui::Grid::new("reader_steps")
+                                .num_columns(2)
+                                .show(ui, |ui| {
+                                    {
+                                        let mut percent = (self.settings.reader_scroll_step * 100.0)
+                                            .round()
+                                            as i32;
+                                        ui.label(
+                                            RichText::new(
+                                                lang.pick("Paso de scroll", "Scroll step"),
+                                            )
+                                            .color(palette.muted),
+                                        );
+                                        let slider = egui::Slider::new(&mut percent, 25..=100)
+                                            .step_by(5.0)
+                                            .suffix("%");
+                                        if ui
+                                            .add(slider)
+                                            .on_hover_text(lang.pick(
+                                                "Cuánto avanzan las teclas de bajar y subir.",
+                                                "How far the down and up keys move.",
+                                            ))
+                                            .changed()
+                                        {
+                                            self.settings.reader_scroll_step =
+                                                percent as f32 / 100.0;
+                                        }
+                                        ui.end_row();
+                                    }
+                                    {
+                                        let mut percent = (self.settings.reader_wheel_step * 100.0)
+                                            .round()
+                                            as i32;
+                                        ui.label(
+                                            RichText::new(
+                                                lang.pick("Velocidad de la rueda", "Wheel speed"),
+                                            )
+                                            .color(palette.muted),
+                                        );
+                                        let slider = egui::Slider::new(&mut percent, 5..=50)
+                                            .step_by(5.0)
+                                            .suffix("%");
+                                        if ui
                                 .add(slider)
                                 .on_hover_text(lang.pick(
                                     "Parte de la ventana que avanza cada muesca de la rueda.",
@@ -1024,100 +1041,107 @@ impl KomaApp {
                             {
                                 self.settings.reader_wheel_step = percent as f32 / 100.0;
                             }
-                                    ui.end_row();
+                                        ui.end_row();
+                                    }
+                                });
+                        });
+
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Lectura visual", "Reading looks"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            let view = &mut self.settings.reader_view;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(lang.pick("Filtro nocturno", "Night filter"))
+                                        .color(palette.muted),
+                                );
+                                for filter in PageFilter::ALL {
+                                    let button = secondary_button(filter.label(lang), &palette);
+                                    if ui.add(button.selected(view.filter == filter)).clicked() {
+                                        view.filter = filter;
+                                    }
                                 }
                             });
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Lectura visual", "Reading looks"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        let view = &mut self.settings.reader_view;
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(lang.pick("Filtro nocturno", "Night filter"))
-                                    .color(palette.muted),
-                            );
-                            for filter in PageFilter::ALL {
-                                let button = secondary_button(filter.label(lang), &palette);
-                                if ui.add(button.selected(view.filter == filter)).clicked() {
-                                    view.filter = filter;
-                                }
+                            if view.filter != PageFilter::Off {
+                                let filter = view.filter;
+                                strength_slider(
+                                    ui,
+                                    &mut view.filter_strength,
+                                    filter,
+                                    lang,
+                                    &palette,
+                                );
                             }
+                            ui.checkbox(
+                                &mut view.solid_bars,
+                                lang.pick(
+                                    "Barras del lector opacas (sin transparencia)",
+                                    "Opaque reader bars (no transparency)",
+                                ),
+                            );
                         });
-                        if view.filter != PageFilter::Off {
-                            let filter = view.filter;
-                            strength_slider(ui, &mut view.filter_strength, filter, lang, &palette);
-                        }
-                        ui.checkbox(
-                            &mut view.solid_bars,
-                            lang.pick(
-                                "Barras del lector opacas (sin transparencia)",
-                                "Opaque reader bars (no transparency)",
-                            ),
-                        );
-                    });
 
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Atajos de teclado", "Keyboard shortcuts"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        if ui
-                            .add(secondary_button(
-                                lang.pick("Ver y cambiar atajos", "View and change shortcuts"),
-                                &palette,
-                            ))
-                            .clicked()
-                        {
-                            self.help.open = true;
-                        }
-                    });
-
-                    settings_card(ui, &palette, |ui| {
-                        ui.label(
-                            RichText::new(lang.pick("Asistente inicial", "First-run wizard"))
-                                .font(bold_font(14.0))
-                                .color(palette.text),
-                        );
-                        ui.horizontal(|ui| {
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Atajos de teclado", "Keyboard shortcuts"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
                             if ui
                                 .add(secondary_button(
-                                    lang.pick(
-                                        "Volver a mostrar el asistente",
-                                        "Show the wizard again",
-                                    ),
+                                    lang.pick("Ver y cambiar atajos", "View and change shortcuts"),
                                     &palette,
                                 ))
                                 .clicked()
                             {
-                                self.settings.onboarding_done = false;
-                                self.wizard_can_cancel = true;
+                                self.help.open = true;
                             }
                         });
-                    });
 
-                    settings_card(ui, &palette, |ui| self.show_backup(ui));
-                    settings_card(ui, &palette, |ui| self.show_sync(ui));
-                    let lang = self.settings.language;
-                    settings_card(ui, &palette, |ui| {
-                        self.anilist.show_settings(ui, &palette, lang)
-                    });
+                        section_card(ui, &palette, |ui| {
+                            ui.label(
+                                RichText::new(lang.pick("Asistente inicial", "First-run wizard"))
+                                    .font(bold_font(14.0))
+                                    .color(palette.text),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .add(secondary_button(
+                                        lang.pick(
+                                            "Volver a mostrar el asistente",
+                                            "Show the wizard again",
+                                        ),
+                                        &palette,
+                                    ))
+                                    .clicked()
+                                {
+                                    self.settings.onboarding_done = false;
+                                    self.wizard_can_cancel = true;
+                                }
+                            });
+                        });
 
-                    // Toda la gestión de Repositorios y servidor vive en Ajustes.
-                    self.repo_settings.show(
-                        ui,
-                        &ctx,
-                        &mut self.repos_store,
-                        &mut self.suwayomi,
-                        &palette,
-                        lang,
-                        &mut self.toasts,
-                    );
+                        section_card(ui, &palette, |ui| self.show_backup(ui));
+                        section_card(ui, &palette, |ui| self.show_sync(ui));
+                        let lang = self.settings.language;
+                        section_card(ui, &palette, |ui| {
+                            self.anilist.show_settings(ui, &palette, lang)
+                        });
+
+                        // Toda la gestión de Repositorios y servidor vive en Ajustes.
+                        self.repo_settings.show(
+                            ui,
+                            &ctx,
+                            &mut self.repos_store,
+                            &mut self.suwayomi,
+                            &palette,
+                            lang,
+                            &mut self.toasts,
+                        );
+                    });
                 });
             });
     }
@@ -1330,46 +1354,6 @@ impl KomaApp {
             self.local_detail = None;
         }
 
-        ui.horizontal(|ui| {
-            ui.heading(lang.pick("Biblioteca", "Library"));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                // Con la biblioteca vacía, el botón principal es el del aviso.
-                let empty = self.library_tab == LibraryTab::Library && self.library_is_empty();
-                let label = lang.pick("Elegir carpeta", "Choose folder");
-                if !empty && primary_button_sized(ui, label, Some(152.0), &palette).clicked() {
-                    choose_folder = true;
-                }
-                if ui
-                    .add(secondary_button(
-                        lang.pick("Abrir archivo", "Open file"),
-                        &palette,
-                    ))
-                    .on_hover_text(lang.pick(
-                        "Suma un .cbz, .cbr, .pdf o .epub sin elegir su carpeta.",
-                        "Adds a .cbz, .cbr, .pdf or .epub without choosing its folder.",
-                    ))
-                    .clicked()
-                {
-                    open_files = true;
-                }
-                if !self.library.library_roots.is_empty()
-                    && ui
-                        .add(secondary_button(
-                            lang.pick("Actualizar", "Refresh"),
-                            &palette,
-                        ))
-                        .on_hover_text(lang.pick(
-                            "Vuelve a leer las carpetas elegidas.",
-                            "Reads the chosen folders again.",
-                        ))
-                        .clicked()
-                {
-                    rescan = true;
-                }
-            });
-        });
-        ui.add_space(8.0);
-
         if let Some(opening) = &self.opening {
             ui.horizontal(|ui| {
                 ui.spinner();
@@ -1417,29 +1401,72 @@ impl KomaApp {
             ),
         ];
         let label_refs: Vec<&str> = library_tabs.iter().map(|(_, l)| l.as_str()).collect();
-        segmented_track(ui, &label_refs, &palette, |ui| {
-            for (tab, label) in &library_tabs {
-                if segmented_tab(ui, label, self.library_tab == *tab, &palette).clicked()
-                    && self.library_tab != *tab
-                {
-                    self.library_tab = *tab;
-                    self.confirm_clear_history = false;
-                    if *tab == LibraryTab::Downloads {
-                        self.downloads.request(&ctx, None);
-                    }
-                }
-            }
-        });
-        ui.add_space(12.0);
-
         let filterable = match self.library_tab {
             LibraryTab::Library => !self.library_is_empty(),
             LibraryTab::Bookmarks => !self.library.remote_bookmarks.is_empty(),
             LibraryTab::History | LibraryTab::Downloads => false,
         };
-        if filterable {
-            self.show_library_filters(ui);
+        // Con lugar, todo va en una fila; si no, los filtros bajan a la segunda.
+        let one_row = ui.available_width() >= 1420.0;
+        ui.horizontal(|ui| {
+            segmented_track(ui, &label_refs, &palette, |ui| {
+                for (tab, label) in &library_tabs {
+                    if segmented_tab(ui, label, self.library_tab == *tab, &palette).clicked()
+                        && self.library_tab != *tab
+                    {
+                        self.library_tab = *tab;
+                        self.confirm_clear_history = false;
+                        if *tab == LibraryTab::Downloads {
+                            self.downloads.request(&ctx, None);
+                        }
+                    }
+                }
+            });
+            if one_row && filterable {
+                ui.add_space(8.0);
+                self.show_library_filters(ui);
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                // Con la biblioteca vacía, el botón principal es el del aviso.
+                let empty = self.library_tab == LibraryTab::Library && self.library_is_empty();
+                let label = lang.pick("Elegir carpeta", "Choose folder");
+                if !empty && primary_button_sized(ui, label, None, &palette).clicked() {
+                    choose_folder = true;
+                }
+                let label = lang.pick("Abrir archivo", "Open file");
+                if ui
+                    .add(secondary_button(label, &palette))
+                    .on_hover_text(lang.pick(
+                        "Suma un .cbz, .cbr, .pdf o .epub sin elegir su carpeta.",
+                        "Adds a .cbz, .cbr, .pdf or .epub without choosing its folder.",
+                    ))
+                    .clicked()
+                {
+                    open_files = true;
+                }
+                if !self.library.library_roots.is_empty()
+                    && ui
+                        .add(secondary_button(
+                            lang.pick("Actualizar", "Refresh"),
+                            &palette,
+                        ))
+                        .on_hover_text(lang.pick(
+                            "Vuelve a leer las carpetas elegidas.",
+                            "Reads the chosen folders again.",
+                        ))
+                        .clicked()
+                {
+                    rescan = true;
+                }
+            });
+        });
+        if !one_row && filterable {
+            ui.horizontal(|ui| self.show_library_filters(ui));
         }
+        if filterable {
+            self.show_library_categories(ui);
+        }
+        ui.add_space(8.0);
 
         match self.library_tab {
             LibraryTab::Downloads => {
@@ -1778,53 +1805,51 @@ impl KomaApp {
     }
 
     /// Búsqueda, orden y categorías de Biblioteca y Siguiendo.
+    /// Formato, búsqueda y orden, dentro de la barra de la Biblioteca.
     fn show_library_filters(&mut self, ui: &mut Ui) {
         let palette = self.palette;
         let lang = self.settings.language;
-        ui.horizontal(|ui| {
-            if self.library_tab == LibraryTab::Library {
-                let kinds = [
-                    (Kind::All, lang.pick("Todos", "All")),
-                    (Kind::Comics, "Manhwa/Manga"),
-                    (Kind::Books, lang.pick("Libros", "Books")),
-                ];
-                segmented_track(ui, &kinds.map(|(_, label)| label), &palette, |ui| {
-                    for (kind, label) in kinds {
-                        let selected = self.library_kind == kind;
-                        if segmented_tab(ui, label, selected, &palette).clicked() {
-                            self.library_kind = kind;
-                        }
+        if self.library_tab == LibraryTab::Library {
+            let kinds = [
+                (Kind::All, lang.pick("Todos", "All")),
+                (Kind::Comics, "Manhwa/Manga"),
+                (Kind::Books, lang.pick("Libros", "Books")),
+            ];
+            segmented_track(ui, &kinds.map(|(_, label)| label), &palette, |ui| {
+                for (kind, label) in kinds {
+                    let selected = self.library_kind == kind;
+                    if segmented_tab(ui, label, selected, &palette).clicked() {
+                        self.library_kind = kind;
                     }
-                });
-                ui.add_space(8.0);
-            }
-            ui.add(
-                egui::TextEdit::singleline(&mut self.library_query)
-                    .hint_text(
-                        lang.pick("Buscar por título o autor…", "Search by title or author…"),
-                    )
-                    .desired_width(240.0),
-            );
-            let label = format!(
-                "{}: {}",
-                lang.pick("Orden", "Sort"),
-                self.settings.library_sort.label(lang)
-            );
-            egui::containers::menu::MenuButton::from_button(secondary_button(&label, &palette)).ui(
-                ui,
-                |ui| {
-                    for sort in LibrarySort::ALL {
-                        let selected = self.settings.library_sort == sort;
-                        if ui.selectable_label(selected, sort.label(lang)).clicked() {
-                            self.settings.library_sort = sort;
-                        }
+                }
+            });
+            ui.add_space(8.0);
+        }
+        let hint = lang.pick("Buscar por título o autor…", "Search by title or author…");
+        ui.add(text_input(&mut self.library_query, hint).desired_width(240.0));
+        let label = format!(
+            "{}: {}",
+            lang.pick("Orden", "Sort"),
+            self.settings.library_sort.label(lang)
+        );
+        egui::containers::menu::MenuButton::from_button(secondary_button(&label, &palette)).ui(
+            ui,
+            |ui| {
+                for sort in LibrarySort::ALL {
+                    let selected = self.settings.library_sort == sort;
+                    if ui.selectable_label(selected, sort.label(lang)).clicked() {
+                        self.settings.library_sort = sort;
                     }
-                },
-            );
-        });
+                }
+            },
+        );
+    }
+
+    fn show_library_categories(&mut self, ui: &mut Ui) {
+        let palette = self.palette;
+        let lang = self.settings.language;
         if self.library.categories.is_empty() {
             self.category_filter = None;
-            ui.add_space(8.0);
             return;
         }
         ui.add_space(6.0);
@@ -1878,7 +1903,6 @@ impl KomaApp {
             let ctx = ui.ctx().clone();
             self.mark_library_dirty(&ctx, true);
         }
-        ui.add_space(8.0);
     }
 
     fn show_explore(&mut self, ui: &mut Ui, ctx: &Context) {
@@ -2591,24 +2615,6 @@ impl eframe::App for KomaApp {
 }
 
 /// Grupo de ajustes sin caja: separación por título, espacio y una línea fina.
-fn settings_card(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui)) {
-    ui.add_space(14.0);
-    ui.vertical(|ui| {
-        ui.set_width(ui.available_width());
-        ui.spacing_mut().item_spacing.y = 10.0;
-        add(ui);
-    });
-    ui.add_space(14.0);
-    let y = ui.cursor().min.y + 0.5;
-    let left = ui.cursor().min.x;
-    let right = left + ui.available_width();
-    ui.painter().line_segment(
-        [egui::pos2(left, y), egui::pos2(right, y)],
-        Stroke::new(1.0, palette.border),
-    );
-    ui.add_space(1.0);
-}
-
 fn suwayomi_status(
     status: &ConnectionStatus,
     lang: Language,
@@ -2629,7 +2635,7 @@ fn suwayomi_status(
 fn grid_metrics(available: f32) -> (usize, f32) {
     let available = available.max(230.0);
     let columns =
-        (((available + GRID_GAP) / (GRID_TARGET_WIDTH + GRID_GAP)).floor() as usize).clamp(2, 8);
+        (((available + GRID_GAP) / (GRID_TARGET_WIDTH + GRID_GAP)).floor() as usize).max(2);
     let cell_width =
         ((available - GRID_GAP * (columns.saturating_sub(1) as f32)) / columns as f32).max(96.0);
     (columns, cell_width)
@@ -2794,202 +2800,211 @@ fn show_library_card(
     lang: Language,
     remove_local: &mut Option<(String, bool)>,
 ) -> (bool, bool) {
-    let card_height = cover_size.y + CARD_FIXED_EXTRA;
-    let card_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(cell_width, card_height));
-    let load_cover = ui.is_rect_visible(card_rect);
-    let mut button_clicked = false;
+    let action = if item.started() {
+        lang.pick("Continuar", "Continue")
+    } else {
+        lang.pick("Leer", "Read")
+    };
+    let page = format!(
+        "{} {}/{}",
+        if item.is_epub() {
+            lang.pick("Cap.", "Ch.")
+        } else {
+            lang.pick("Pág.", "Page")
+        },
+        item.display_page(),
+        item.total_pages.max(1)
+    );
+    cover_card(
+        ui,
+        ui.make_persistent_id(("koma_local_card", &item.id)),
+        cover_size,
+        cell_width,
+        palette,
+        lang,
+        |ui| {
+            let (rect, _) = ui.allocate_exact_size(cover_size, Sense::hover());
+            if !ui.is_rect_visible(rect) {
+                paint_cover_skeleton(ui, rect, palette);
+                return rect;
+            }
+            if !cache.contains(&item.id) {
+                cache.load(ctx, item);
+            }
+            let state = cache.get(&item.id);
+            let painter = cover_painter(ui, rect, &item.id, state.is_none(), palette);
+            match state {
+                Some(CoverState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
+                Some(CoverState::Failed(error)) => {
+                    paint_cover_placeholder(&painter, rect, palette, &item.title);
+                    ui.interact(
+                        rect,
+                        ui.make_persistent_id(("cover_error", &item.id)),
+                        Sense::hover(),
+                    )
+                    .on_hover_text(error);
+                }
+                None => {}
+            }
+            rect
+        },
+        &item.title,
+        |ui| {
+            crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
+        },
+        Some((item.fraction(), &page)),
+        action,
+        |ui| {
+            let folder = item.series_key();
+            let siblings = || {
+                library
+                    .items
+                    .iter()
+                    .filter(|other| other.series_key() == folder)
+            };
+            let count = siblings().count();
+            let name = folder.rsplit('/').next().unwrap_or(folder);
+            if count > 1 {
+                ui.checkbox(
+                    &mut menu.whole_folder,
+                    format!(
+                        "{} «{name}» ({count})",
+                        lang.pick("Toda la carpeta", "Whole folder")
+                    ),
+                );
+                ui.separator();
+            }
+            let keys = |whole_folder: bool| {
+                if whole_folder && count > 1 {
+                    siblings().map(|other| local_key(&other.id)).collect()
+                } else {
+                    vec![local_key(&item.id)]
+                }
+            };
+            menu.show(ui, library, &local_key(&item.id), keys, palette, lang);
+            ui.separator();
+            if ui
+                .button(lang.pick("Quitar solo este", "Remove this one"))
+                .clicked()
+            {
+                *remove_local = Some((item.id.clone(), false));
+                ui.close();
+            }
+            if count > 1
+                && ui
+                    .button(format!(
+                        "{} «{name}» ({count})",
+                        lang.pick("Quitar toda la carpeta", "Remove whole folder")
+                    ))
+                    .clicked()
+            {
+                *remove_local = Some((item.id.clone(), true));
+                ui.close();
+            }
+            ui.label(lang.pick("Los archivos no se borran.", "Files are not deleted."));
+        },
+    )
+}
 
-    // Se registra antes que los hijos para que el botón «Leer/Continuar» tenga
-    // prioridad de clic sobre la tarjeta completa.
-    let card_response = ui
-        .interact(
-            card_rect,
-            ui.make_persistent_id(("koma_local_card", &item.id)),
-            Sense::click(),
-        )
+/// Tarjeta de portada: portada, título, una línea de datos y progreso. Las
+/// acciones aparecen sobre la portada al pasar el mouse o con el foco, y también
+/// con clic derecho. Devuelve (botón principal, resto de la tarjeta).
+#[allow(clippy::too_many_arguments)]
+fn cover_card(
+    ui: &mut Ui,
+    id: egui::Id,
+    cover: egui::Vec2,
+    cell_width: f32,
+    palette: &Palette,
+    lang: Language,
+    paint_cover: impl FnOnce(&mut Ui) -> egui::Rect,
+    title: &str,
+    meta: impl FnOnce(&mut Ui),
+    progress: Option<(f32, &str)>,
+    action: &str,
+    mut menu: impl FnMut(&mut Ui),
+) -> (bool, bool) {
+    let size = egui::vec2(cell_width, cover.y + CARD_FIXED_EXTRA);
+    let rect = egui::Rect::from_min_size(ui.cursor().min, size);
+    // Antes que los hijos, para que los botones reciban su clic.
+    let card = ui
+        .interact(rect, id, Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let hovered = card_response.hovered();
-    let t = ctx.animate_bool_with_time(card_response.id.with("hover_t"), hovered, MOTION);
-    paint_shadow(ui.painter(), card_rect, palette, t);
-
+    let focus_id = id.with("action_focus");
+    let focused = card.has_focus() || ui.data(|data| data.get_temp(focus_id)).unwrap_or(false);
+    let t = ui.ctx().animate_bool_with_time(
+        id.with("hover_t"),
+        card.contains_pointer() || focused,
+        MOTION,
+    );
+    paint_shadow(ui.painter(), rect, palette, t);
+    let edge = if focused {
+        palette.accent
+    } else {
+        lerp_color(palette.border, palette.border_strong, t)
+    };
+    let mut clicked = false;
     egui::Frame::new()
         .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-        .stroke(Stroke::new(
-            1.0,
-            lerp_color(palette.border, palette.accent, t * 0.6),
-        ))
+        .stroke(Stroke::new(1.0, edge))
         .corner_radius(RADIUS_CARD)
         .inner_margin(Margin::same(CARD_PADDING as i8))
         .show(ui, |ui| {
-            ui.set_width(cover_size.x);
-            ui.set_height(card_height - CARD_PADDING * 2.0 - 2.0);
+            ui.set_width(cover.x);
+            ui.set_height(size.y - CARD_PADDING * 2.0 - 2.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-
-            let (cover_rect, _) = ui.allocate_exact_size(cover_size, Sense::hover());
-            if load_cover {
-                if !cache.contains(&item.id) {
-                    cache.load(ctx, item);
-                }
-                let state = cache.get(&item.id);
-                let painter = cover_painter(ui, cover_rect, &item.id, state.is_none(), palette);
-                match state {
-                    Some(CoverState::Ready(texture)) => {
-                        paint_cover_fill(&painter, texture, cover_rect)
+            let cover_rect = paint_cover(ui);
+            ui.add_space(8.0);
+            let name = RichText::new(title)
+                .font(bold_font(13.0))
+                .color(palette.text);
+            ui.add(egui::Label::new(name).truncate())
+                .on_hover_text(title);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.spacing_mut().interact_size.y = 20.0;
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if let Some((_, page)) = progress {
+                        ui.label(RichText::new(page).size(11.5).color(palette.muted));
                     }
-                    Some(CoverState::Failed(error)) => {
-                        paint_cover_placeholder(
-                            &painter,
-                            cover_rect,
-                            palette,
-                            lang.pick("Sin portada", "No cover"),
-                        );
-                        ui.interact(
-                            cover_rect,
-                            ui.make_persistent_id(("cover_error", &item.id)),
-                            Sense::hover(),
-                        )
-                        .on_hover_text(error);
-                    }
-                    None => {}
-                }
-            } else {
-                paint_cover_skeleton(ui, cover_rect, palette);
+                    ui.with_layout(Layout::left_to_right(Align::Center), meta);
+                });
+            });
+            if let Some((fraction, _)) = progress {
+                ui.add_space(6.0);
+                progress_bar(ui, fraction, cover.x, palette);
             }
 
-            let fraction = item.fraction();
-            let action = if item.started() {
-                lang.pick("Continuar", "Continue")
-            } else {
-                lang.pick("Leer", "Read")
-            };
-            let page = format!(
-                "{} {}/{}",
-                if item.is_epub() {
-                    lang.pick("Cap.", "Ch.")
-                } else {
-                    lang.pick("Pág.", "Page")
-                },
-                item.display_page(),
-                item.total_pages.max(1)
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(cover_rect.left(), cover_rect.bottom() - 36.0),
+                cover_rect.max,
             );
-            button_clicked = card_body(
-                ui,
-                &item.title,
-                |ui| {
-                    crate::ui::widgets::chip(ui, item_type_label(item.item_type, lang), palette);
-                },
-                &page,
-                fraction,
-                action,
-                cover_size.x,
-                palette,
-                lang,
-                |ui| {
-                    let folder = item.series_key();
-                    let siblings = || {
-                        library
-                            .items
-                            .iter()
-                            .filter(|other| other.series_key() == folder)
-                    };
-                    let count = siblings().count();
-                    let name = folder.rsplit('/').next().unwrap_or(folder);
-                    if count > 1 {
-                        ui.checkbox(
-                            &mut menu.whole_folder,
-                            format!(
-                                "{} «{name}» ({count})",
-                                lang.pick("Toda la carpeta", "Whole folder")
-                            ),
-                        );
-                        ui.separator();
-                    }
-                    let keys = |whole_folder: bool| {
-                        if whole_folder && count > 1 {
-                            siblings().map(|other| local_key(&other.id)).collect()
-                        } else {
-                            vec![local_key(&item.id)]
-                        }
-                    };
-                    menu.show(ui, library, &local_key(&item.id), keys, palette, lang);
-                    ui.separator();
-                    if ui
-                        .button(lang.pick("Quitar solo este", "Remove this one"))
-                        .clicked()
-                    {
-                        *remove_local = Some((item.id.clone(), false));
-                        ui.close();
-                    }
-                    if count > 1
-                        && ui
-                            .button(format!(
-                                "{} «{name}» ({count})",
-                                lang.pick("Quitar toda la carpeta", "Remove whole folder")
-                            ))
-                            .clicked()
-                    {
-                        *remove_local = Some((item.id.clone(), true));
-                        ui.close();
-                    }
-                    ui.label(lang.pick("Los archivos no se borran.", "Files are not deleted."));
-                },
+            let mut actions = ui.new_child(
+                egui::UiBuilder::new()
+                    .id_salt("actions")
+                    .max_rect(strip.shrink(4.0))
+                    .layout(Layout::left_to_right(Align::Center)),
             );
+            actions.set_opacity(t);
+            actions
+                .painter()
+                .rect_filled(strip, RADIUS_COVER, palette.glass_solid);
+            actions.spacing_mut().item_spacing.x = 4.0;
+            actions.spacing_mut().interact_size.y = 28.0;
+            actions.spacing_mut().button_padding.x = 4.0;
+            let half = egui::vec2((strip.width() - 12.0) / 2.0, 28.0);
+            let read = actions.add_sized(half, compact_button(action, palette));
+            clicked = read.clicked();
+            let label = lang.pick("Opciones", "Options");
+            let options = options_menu(compact_button(label, palette).min_size(half))
+                .ui(&mut actions, &mut menu)
+                .0;
+            let focus = read.has_focus() || options.has_focus();
+            ui.data_mut(|data| data.insert_temp(focus_id, focus));
         });
-
-    (button_clicked, card_response.clicked())
-}
-
-/// Título, una línea de datos, progreso y botones de una tarjeta. Devuelve si
-/// se tocó el botón de leer.
-#[allow(clippy::too_many_arguments)]
-fn card_body(
-    ui: &mut Ui,
-    title: &str,
-    meta: impl FnOnce(&mut Ui),
-    page: &str,
-    fraction: f32,
-    action: &str,
-    width: f32,
-    palette: &Palette,
-    lang: Language,
-    menu: impl FnOnce(&mut Ui),
-) -> bool {
-    ui.add_space(8.0);
-    ui.add(
-        egui::Label::new(
-            RichText::new(title)
-                .font(bold_font(13.0))
-                .color(palette.text),
-        )
-        .truncate(),
-    )
-    .on_hover_text(title);
-
-    ui.add_space(4.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.y = 0.0;
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            ui.label(RichText::new(page).size(11.5).color(palette.muted));
-            ui.with_layout(Layout::left_to_right(Align::Center), meta);
-        });
-    });
-
-    ui.add_space(6.0);
-    progress_bar(ui, fraction, width, palette);
-
-    ui.add_space(10.0);
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        ui.spacing_mut().interact_size.y = 28.0;
-        let size = egui::vec2((width - 4.0) / 2.0, 28.0);
-        clicked = ui
-            .add_sized(size, compact_button(action, palette))
-            .clicked();
-        let label = lang.pick("Opciones", "Options");
-        options_menu(compact_button(label, palette).min_size(size)).ui(ui, menu);
-    });
-    clicked
+    card.context_menu(menu);
+    (clicked, card.clicked())
 }
 
 /// Tarjeta de una serie leída en Suwayomi. Devuelve (leer, abrir detalle).
@@ -3006,88 +3021,62 @@ fn show_series_card(
     lang: Language,
     remove_series: &mut Option<(String, i64)>,
 ) -> (bool, bool) {
-    let card_height = cover.y + CARD_FIXED_EXTRA;
-    let card_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(cell_width, card_height));
-    // Antes que los hijos, para que los botones reciban su clic.
-    let card = ui
-        .interact(
-            card_rect,
-            ui.make_persistent_id(("koma_series_card", &progress.server, progress.manga_id)),
-            Sense::click(),
-        )
-        .on_hover_cursor(egui::CursorIcon::PointingHand);
-    let t = ui
-        .ctx()
-        .animate_bool_with_time(card.id.with("hover_t"), card.hovered(), MOTION);
-    paint_shadow(ui.painter(), card_rect, palette, t);
-    let mut read = false;
-    egui::Frame::new()
-        .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-        .stroke(Stroke::new(
-            1.0,
-            lerp_color(palette.border, palette.accent, t * 0.6),
-        ))
-        .corner_radius(RADIUS_CARD)
-        .inner_margin(Margin::same(CARD_PADDING as i8))
-        .show(ui, |ui| {
-            ui.set_width(cover.x);
-            ui.set_height(card_height - CARD_PADDING * 2.0 - 2.0);
-            ui.spacing_mut().item_spacing.y = 0.0;
+    let total = progress.total_pages.max(1);
+    let page = progress.last_page.saturating_add(1).min(total);
+    let title = match progress.series_title() {
+        "" => lang.pick("Serie remota", "Remote series"),
+        title => title,
+    };
+    let chapter = progress.chapter_name();
+    let key = remote_key(&progress.server, progress.manga_id);
+    cover_card(
+        ui,
+        ui.make_persistent_id(("koma_series_card", &progress.server, progress.manga_id)),
+        cover,
+        cell_width,
+        palette,
+        lang,
+        |ui| {
+            // Por ID: casi ninguna serie leída tiene marcador.
+            let url = thumbnail_path(progress.manga_id);
             remote_cover(
                 ui,
                 covers,
                 &progress.server,
-                // Por ID: casi ninguna serie leída tiene marcador.
-                Some(&thumbnail_path(progress.manga_id)),
+                Some(&url),
                 cover,
                 260,
                 palette,
                 lang,
-                Sense::hover(),
-            );
-            let total = progress.total_pages.max(1);
-            let page = progress.last_page.saturating_add(1).min(total);
-            let title = match progress.series_title() {
-                "" => lang.pick("Serie remota", "Remote series"),
-                title => title,
-            };
-            read = card_body(
-                ui,
                 title,
-                |ui| {
-                    let chapter = progress.chapter_name();
-                    ui.add(
-                        egui::Label::new(RichText::new(chapter).size(11.5).color(palette.muted))
-                            .truncate(),
-                    )
-                    .on_hover_text(chapter);
-                },
-                &format!("{page}/{total}"),
-                page as f32 / total as f32,
-                lang.pick("Continuar", "Continue"),
-                cover.x,
-                palette,
-                lang,
-                |ui| {
-                    let key = remote_key(&progress.server, progress.manga_id);
-                    let keys = |_| vec![key.clone()];
-                    menu.show(ui, library, &key, keys, palette, lang);
-                    ui.separator();
-                    if ui
-                        .button(lang.pick("Quitar de la biblioteca", "Remove from the library"))
-                        .clicked()
-                    {
-                        *remove_series = Some((progress.server.clone(), progress.manga_id));
-                        ui.close();
-                    }
-                    ui.label(lang.pick(
-                        "Se borra su progreso y sale del Historial.",
-                        "Its progress is deleted and it leaves History.",
-                    ));
-                },
-            );
-        });
-    (read, card.clicked())
+                Sense::hover(),
+            )
+            .0
+        },
+        title,
+        |ui| {
+            let text = RichText::new(chapter).size(11.5).color(palette.muted);
+            ui.add(egui::Label::new(text).truncate())
+                .on_hover_text(chapter);
+        },
+        Some((page as f32 / total as f32, &format!("{page}/{total}"))),
+        lang.pick("Continuar", "Continue"),
+        |ui| {
+            menu.show(ui, library, &key, |_| vec![key.clone()], palette, lang);
+            ui.separator();
+            if ui
+                .button(lang.pick("Quitar de la biblioteca", "Remove from the library"))
+                .clicked()
+            {
+                *remove_series = Some((progress.server.clone(), progress.manga_id));
+                ui.close();
+            }
+            ui.label(lang.pick(
+                "Se borra su progreso y sale del Historial.",
+                "Its progress is deleted and it leaves History.",
+            ));
+        },
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3134,48 +3123,22 @@ fn render_bookmarks_grid(
                                 egui::vec2(cell_width, card_height),
                                 Layout::top_down(Align::LEFT),
                                 |ui| {
-                                    let card_rect = egui::Rect::from_min_size(
-                                        ui.cursor().min,
-                                        egui::vec2(cell_width, card_height),
-                                    );
-                                    let mut open_clicked = false;
-                                    let mut remove_clicked = false;
                                     let key = remote_key(&bookmark.server, bookmark.manga_id);
-
-                                    // El padre se registra antes que los botones para
-                                    // que «Quitar» y «Abrir» reciban el clic.
-                                    let card_response = ui
-                                        .interact(
-                                            card_rect,
-                                            ui.make_persistent_id((
-                                                "koma_bookmark_card",
-                                                &bookmark.server,
-                                                bookmark.manga_id,
-                                            )),
-                                            Sense::click(),
-                                        )
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    let t = ui.ctx().animate_bool_with_time(
-                                        card_response.id.with("hover_t"),
-                                        card_response.hovered(),
-                                        MOTION,
-                                    );
-                                    paint_shadow(ui.painter(), card_rect, palette, t);
-
-                                    egui::Frame::new()
-                                        .fill(lerp_color(palette.card_bg, palette.card_hover, t))
-                                        .stroke(Stroke::new(
-                                            1.0,
-                                            lerp_color(palette.border, palette.accent, t * 0.6),
-                                        ))
-                                        .corner_radius(RADIUS_CARD)
-                                        .inner_margin(Margin::same(CARD_PADDING as i8))
-                                        .show(ui, |ui| {
-                                            ui.set_width(cover.x);
-                                            ui.set_height(card_height - CARD_PADDING * 2.0 - 2.0);
-                                            ui.spacing_mut().item_spacing.y = 0.0;
-
-                                            let (_, cover_response) = remote_cover(
+                                    let mut remove_clicked = false;
+                                    let new = new_of(bookmark);
+                                    let (open, card) = cover_card(
+                                        ui,
+                                        ui.make_persistent_id((
+                                            "koma_bookmark_card",
+                                            &bookmark.server,
+                                            bookmark.manga_id,
+                                        )),
+                                        cover,
+                                        cell_width,
+                                        palette,
+                                        lang,
+                                        |ui| {
+                                            remote_cover(
                                                 ui,
                                                 covers,
                                                 &bookmark.server,
@@ -3184,28 +3147,13 @@ fn render_bookmarks_grid(
                                                 260,
                                                 palette,
                                                 lang,
-                                                Sense::click(),
-                                            );
-                                            if cover_response
-                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                .clicked()
-                                            {
-                                                open_clicked = true;
-                                            }
-
-                                            ui.add_space(8.0);
-                                            ui.add(
-                                                egui::Label::new(
-                                                    RichText::new(&bookmark.title)
-                                                        .font(bold_font(13.0))
-                                                        .color(palette.text),
-                                                )
-                                                .truncate(),
+                                                &bookmark.title,
+                                                Sense::hover(),
                                             )
-                                            .on_hover_text(&bookmark.title);
-
-                                            ui.add_space(4.0);
-                                            let new = new_of(bookmark);
+                                            .0
+                                        },
+                                        &bookmark.title,
+                                        |ui| {
                                             let meta = bookmark
                                                 .author
                                                 .as_deref()
@@ -3228,66 +3176,31 @@ fn render_bookmarks_grid(
                                                     .color(palette.accent)
                                             };
                                             ui.add(egui::Label::new(meta.size(11.5)).truncate());
-
-                                            if let Some(genre) = bookmark.genre.first() {
-                                                ui.add_space(2.0);
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        RichText::new(genre)
-                                                            .size(11.5)
-                                                            .color(palette.muted),
-                                                    )
-                                                    .truncate(),
-                                                );
+                                        },
+                                        None,
+                                        lang.pick("Abrir", "Open"),
+                                        |ui| {
+                                            menu.show(
+                                                ui,
+                                                library,
+                                                &key,
+                                                |_| vec![key.clone()],
+                                                palette,
+                                                lang,
+                                            );
+                                            ui.separator();
+                                            let stop = lang.pick("Dejar de seguir", "Unfollow");
+                                            if ui.button(stop).clicked() {
+                                                remove_clicked = true;
+                                                ui.close();
                                             }
-
-                                            ui.with_layout(Layout::bottom_up(Align::LEFT), |ui| {
-                                                ui.spacing_mut().item_spacing =
-                                                    egui::vec2(4.0, 0.0);
-                                                ui.horizontal(|ui| {
-                                                    if ui
-                                                        .add_sized(
-                                                            [76.0, 28.0],
-                                                            compact_button(
-                                                                lang.pick("Abrir", "Open"),
-                                                                palette,
-                                                            ),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        open_clicked = true;
-                                                    }
-                                                    let label = lang.pick("Opciones", "Options");
-                                                    options_menu(quiet_button(label, palette)).ui(
-                                                        ui,
-                                                        |ui| {
-                                                            menu.show(
-                                                                ui,
-                                                                library,
-                                                                &key,
-                                                                |_| vec![key.clone()],
-                                                                palette,
-                                                                lang,
-                                                            );
-                                                            ui.separator();
-                                                            let stop = lang.pick(
-                                                                "Dejar de seguir",
-                                                                "Unfollow",
-                                                            );
-                                                            if ui.button(stop).clicked() {
-                                                                remove_clicked = true;
-                                                                ui.close();
-                                                            }
-                                                        },
-                                                    );
-                                                });
-                                            });
-                                        });
+                                        },
+                                    );
 
                                     if remove_clicked {
                                         *remove_bookmark =
                                             Some((bookmark.server.clone(), bookmark.manga_id));
-                                    } else if open_clicked || card_response.clicked() {
+                                    } else if open || card {
                                         *open_detail = Some(open_bookmark(bookmark));
                                     }
                                 },
@@ -3416,6 +3329,7 @@ fn render_history(
                                         140,
                                         palette,
                                         lang,
+                                        progress.series_title(),
                                         Sense::click(),
                                     );
                                     response
@@ -3444,7 +3358,7 @@ fn render_history(
                                                     &painter,
                                                     rect,
                                                     palette,
-                                                    lang.pick("Sin portada", "No cover"),
+                                                    &item.title,
                                                 );
                                                 ui.interact(
                                                     rect,
@@ -3779,12 +3693,9 @@ fn show_local_detail(
                 let painter = cover_painter(ui, rect, &item.id, state.is_none(), palette);
                 match state {
                     Some(CoverState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
-                    Some(CoverState::Failed(_)) => paint_cover_placeholder(
-                        &painter,
-                        rect,
-                        palette,
-                        lang.pick("Sin portada", "No cover"),
-                    ),
+                    Some(CoverState::Failed(_)) => {
+                        paint_cover_placeholder(&painter, rect, palette, &item.title)
+                    }
                     None => {}
                 }
                 ui.vertical(|ui| {

@@ -16,8 +16,8 @@ use crate::repos::images::{RemoteImageCache, RemoteImageState, remote_cover_key}
 use crate::repos::suwayomi::resolve_image_url;
 use crate::ui::text::bold_font;
 use crate::ui::theme::{
-    MOTION, Palette, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_COVER, RADIUS_TRACK,
-    lerp_color,
+    CONTROL_HEIGHT, MOTION, Palette, RADIUS_CARD, RADIUS_CHIP, RADIUS_CONTROL, RADIUS_COVER,
+    RADIUS_TRACK, lerp_color,
 };
 
 /// Relación alto/ancho de portada vertical (2:3).
@@ -107,7 +107,7 @@ pub fn primary_button_sized(
         .max(min_width.unwrap_or(0.0))
         .max(72.0);
     let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, 30.0),
+        egui::vec2(width, CONTROL_HEIGHT),
         if enabled {
             Sense::click()
         } else {
@@ -163,11 +163,20 @@ pub fn primary_button_sized(
     }
 }
 
-/// Botón secundario estándar de 30 px con borde sutil y estados hover nativos.
+/// Botón secundario estándar, del alto común con borde sutil y estados hover nativos.
 pub fn secondary_button(label: &str, _palette: &Palette) -> egui::Button<'static> {
     egui::Button::new(RichText::new(label.to_owned()).size(13.0))
         .corner_radius(RADIUS_CONTROL)
-        .min_size(egui::vec2(0.0, 30.0))
+        .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
+}
+
+/// Campo de una línea con el mismo alto y aire que los botones.
+pub fn text_input<'t>(text: &'t mut String, hint: &str) -> egui::TextEdit<'t> {
+    egui::TextEdit::singleline(text)
+        .hint_text(hint.to_owned())
+        .margin(Margin::symmetric(10, 6))
+        .min_size(egui::vec2(0.0, CONTROL_HEIGHT))
+        .align(Align2::LEFT_CENTER)
 }
 
 /// Botón compacto de 28 px para filas densas (nunca colapsa a altura de texto).
@@ -240,14 +249,14 @@ pub fn segmented_track(
         .collect();
     let content_width: f32 =
         tab_widths.iter().sum::<f32>() + 2.0 * tab_widths.len().saturating_sub(1) as f32;
-    // 3 px de margen interno + 1 px de borde por lado = 4 px por lado.
-    let outer_size = egui::vec2(content_width + 8.0, 28.0 + 8.0);
+    // 2 px de margen interno + 1 px de borde por lado.
+    let outer_size = egui::vec2(content_width + 6.0, CONTROL_HEIGHT);
     let (outer_rect, response) = ui.allocate_exact_size(outer_size, Sense::hover());
 
     let painter = ui.painter_at(outer_rect);
     paint_glass(&painter, outer_rect, RADIUS_TRACK, palette.glass, palette);
 
-    let inner_rect = outer_rect.shrink(4.0);
+    let inner_rect = outer_rect.shrink(3.0);
     let mut child_ui = ui.new_child(
         egui::UiBuilder::new()
             // Dos pistas en el mismo menú no comparten indicador.
@@ -270,7 +279,7 @@ pub fn reserve_tab_indicator(ui: &Ui) {
 
 /// Lleva el indicador hasta `rect`. Las posiciones son relativas al contenedor:
 /// si la ventana cambia de tamaño, el indicador acompaña sin deslizarse.
-fn slide_tab_indicator(ui: &Ui, rect: egui::Rect, palette: &Palette) {
+fn slide_tab_indicator(ui: &Ui, rect: egui::Rect, underline: bool, palette: &Palette) {
     let id = ui.scope_id().with("tab_indicator");
     let Some(slot) = ui.data(|data| data.get_temp::<ShapeIdx>(id)) else {
         return;
@@ -280,29 +289,46 @@ fn slide_tab_indicator(ui: &Ui, rect: egui::Rect, palette: &Palette) {
     let left = ctx.animate_value_with_time(id.with("left"), rect.left() - origin, MOTION);
     let right = ctx.animate_value_with_time(id.with("right"), rect.right() - origin, MOTION);
     let rect = egui::Rect::from_x_y_ranges(origin + left..=origin + right, rect.y_range());
-    ui.painter().set(
-        slot,
-        Shape::rect_filled(rect, RADIUS_CONTROL, palette.selected_bg()),
-    );
+    let shape = if underline {
+        let line = egui::Rect::from_x_y_ranges(
+            rect.x_range().shrink(10.0),
+            rect.bottom() - 2.0..=rect.bottom(),
+        );
+        Shape::rect_filled(line, 1.0, palette.accent)
+    } else {
+        Shape::rect_filled(rect, RADIUS_CONTROL - 2, palette.selected_bg())
+    };
+    ui.painter().set(slot, shape);
 }
 
 /// Pestaña segmentada. El ancho no cambia al seleccionarse.
 pub fn segmented_tab(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
-    sliding_tab(ui, label, selected, 12.5, egui::vec2(24.0, 28.0), palette)
+    let size = egui::vec2(24.0, CONTROL_HEIGHT - 6.0);
+    sliding_tab(ui, label, selected, 12.5, size, false, palette)
 }
 
 /// Pestaña principal de la barra superior.
 pub fn nav_tab(ui: &mut Ui, label: &str, selected: bool, palette: &Palette) -> Response {
-    sliding_tab(ui, label, selected, 13.0, egui::vec2(28.0, 36.0), palette)
+    sliding_tab(
+        ui,
+        label,
+        selected,
+        13.0,
+        egui::vec2(28.0, 36.0),
+        true,
+        palette,
+    )
 }
 
-/// `extra`: margen horizontal total y alto de la pestaña.
+/// `extra`: margen horizontal total y alto de la pestaña. `underline`: el
+/// indicador es una línea bajo la elegida en vez de un relleno.
 fn sliding_tab(
     ui: &mut Ui,
     label: &str,
     selected: bool,
     font_size: f32,
     extra: egui::Vec2,
+    underline: bool,
     palette: &Palette,
 ) -> Response {
     let font = egui::FontId::proportional(font_size);
@@ -321,11 +347,16 @@ fn sliding_tab(
         MOTION,
     );
     if selected {
-        slide_tab_indicator(ui, rect, palette);
+        slide_tab_indicator(ui, rect, underline, palette);
     }
 
     let rest_fg = lerp_color(palette.muted, palette.text, hover_t);
-    let fg = lerp_color(rest_fg, palette.accent, selected_t);
+    let active_fg = if underline {
+        palette.text
+    } else {
+        palette.accent
+    };
+    let fg = lerp_color(rest_fg, active_fg, selected_t);
 
     let painter = ui.painter_at(rect);
     if hover_t > 0.0 {
@@ -516,83 +547,43 @@ pub fn paint_cover_placeholder(
     painter: &egui::Painter,
     rect: egui::Rect,
     palette: &Palette,
-    text: &str,
+    title: &str,
 ) {
-    painter.rect_filled(rect, RADIUS_COVER, palette.chip_bg);
-    if rect.width() <= 8.0 || rect.height() <= 8.0 {
+    painter.rect_filled(rect, RADIUS_COVER, palette.elevated);
+    if rect.width() < 24.0 || rect.height() < 24.0 {
         return;
     }
-    let max_width = rect.width() - 10.0;
-    let max_height = rect.height() - 8.0;
-    let words: Vec<&str> = text.split_whitespace().collect();
-    if words.is_empty() {
-        return;
+    let mut job = egui::text::LayoutJob::simple(
+        title.to_owned(),
+        egui::FontId::proportional((rect.width() * 0.09).clamp(9.0, 12.5)),
+        palette.muted,
+        rect.width() - 12.0,
+    );
+    job.wrap.max_rows = 3;
+    job.halign = Align::Center;
+    let text = painter.layout_job(job);
+    // Un libro abierto, a escala de la portada; en miniaturas va solo.
+    let icon = (rect.width() * 0.22).clamp(10.0, 34.0);
+    let with_text = rect.height() >= icon + text.size().y + 20.0;
+    let block = icon + if with_text { 10.0 + text.size().y } else { 0.0 };
+    let top = rect.center().y - block * 0.5;
+    let center = egui::pos2(rect.center().x, top + icon * 0.5);
+    let stroke = Stroke::new(1.5, palette.muted.gamma_multiply(0.8));
+    for side in [-1.0, 1.0] {
+        let edge = center.x + side * icon * 0.6;
+        painter.add(Shape::closed_line(
+            vec![
+                egui::pos2(center.x, center.y - icon * 0.28),
+                egui::pos2(edge, center.y - icon * 0.42),
+                egui::pos2(edge, center.y + icon * 0.3),
+                egui::pos2(center.x, center.y + icon * 0.44),
+            ],
+            stroke,
+        ));
     }
-
-    // Ajusta el tamaño y envuelve SOLO entre palabras: «Sin portada» queda en
-    // dos líneas limpias («Sin» / «portada») sin partir «portada» a mitad.
-    let (size, lines, step, total_height) = {
-        let mut size = 12.0_f32;
-        loop {
-            let font = egui::FontId::proportional(size);
-            let measure = |s: &str| {
-                painter
-                    .layout_no_wrap(s.to_owned(), font.clone(), palette.muted)
-                    .size()
-            };
-            let space_w = measure(" ").x;
-            let line_height = measure("Ag").y;
-            let step = line_height + 2.0;
-
-            let mut lines: Vec<String> = Vec::new();
-            let mut current = String::new();
-            for word in &words {
-                let word_w = measure(word).x;
-                let cur_w = if current.is_empty() {
-                    0.0
-                } else {
-                    measure(&current).x
-                };
-                if current.is_empty() || cur_w + space_w + word_w <= max_width {
-                    if !current.is_empty() {
-                        current.push(' ');
-                    }
-                    current.push_str(word);
-                } else {
-                    lines.push(std::mem::take(&mut current));
-                    current.push_str(word);
-                }
-            }
-            if !current.is_empty() {
-                lines.push(current);
-            }
-
-            let longest_word = words.iter().map(|w| measure(w).x).fold(0.0_f32, f32::max);
-            let total_height = lines.len() as f32 * step - 2.0;
-            let fits = longest_word <= max_width + 0.5 && total_height <= max_height;
-            if fits || size <= 7.0 {
-                break (size, lines, step, total_height);
-            }
-            size = (size - 0.5).max(7.0);
-        }
-    };
-
-    {
-        let font = egui::FontId::proportional(size);
-        let top = rect.center().y - total_height * 0.5;
-        for (index, line) in lines.iter().enumerate() {
-            let pos = egui::pos2(
-                rect.center().x,
-                top + index as f32 * step + (step - 2.0) * 0.5,
-            );
-            painter.text(
-                pos,
-                Align2::CENTER_CENTER,
-                line,
-                font.clone(),
-                palette.muted,
-            );
-        }
+    if with_text {
+        let pos = egui::pos2(rect.center().x, top + icon + 10.0);
+        painter.galley(pos, text, palette.muted);
     }
 }
 
@@ -633,27 +624,18 @@ pub fn remote_cover(
     max_edge: u32,
     palette: &Palette,
     lang: Language,
+    title: &str,
     sense: Sense,
 ) -> (egui::Rect, Response) {
     let (rect, mut response) = ui.allocate_exact_size(size, sense);
 
     let Some(raw_url) = raw_url.filter(|value| !value.trim().is_empty()) else {
-        paint_cover_placeholder(
-            &ui.painter_at(rect),
-            rect,
-            palette,
-            lang.pick("Sin portada", "No cover"),
-        );
+        paint_cover_placeholder(&ui.painter_at(rect), rect, palette, title);
         paint_cover_edge(ui, rect, palette);
         return (rect, response);
     };
     let Some(url) = resolve_image_url(server_url, raw_url) else {
-        paint_cover_placeholder(
-            &ui.painter_at(rect),
-            rect,
-            palette,
-            lang.pick("Sin portada", "No cover"),
-        );
+        paint_cover_placeholder(&ui.painter_at(rect), rect, palette, title);
         paint_cover_edge(ui, rect, palette);
         return (rect, response);
     };
@@ -665,12 +647,7 @@ pub fn remote_cover(
     match state {
         Some(RemoteImageState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
         Some(RemoteImageState::Failed(error)) => {
-            paint_cover_placeholder(
-                &painter,
-                rect,
-                palette,
-                lang.pick("Sin portada", "No cover"),
-            );
+            paint_cover_placeholder(&painter, rect, palette, title);
             response = response.on_hover_text(format!(
                 "{}: {error}",
                 lang.pick("No se pudo cargar la portada", "Could not load cover")
@@ -696,6 +673,21 @@ fn paint_cover_edge(ui: &Ui, rect: egui::Rect, palette: &Palette) {
 // ---------------------------------------------------------------------------
 
 /// Etiqueta compacta para géneros, idiomas o estados.
+/// Caja de una sección de Ajustes.
+pub fn section_card(ui: &mut Ui, palette: &Palette, add: impl FnOnce(&mut Ui)) {
+    egui::Frame::new()
+        .fill(palette.card_bg)
+        .stroke(egui::Stroke::new(1.0, palette.border))
+        .corner_radius(crate::ui::theme::RADIUS_CARD)
+        .inner_margin(egui::Margin::same(20))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 10.0;
+            add(ui);
+        });
+    ui.add_space(12.0);
+}
+
 pub fn chip(ui: &mut Ui, text: &str, palette: &Palette) -> Response {
     chip_colored(ui, text, palette.chip_bg, palette.muted, palette)
 }

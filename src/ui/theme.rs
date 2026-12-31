@@ -9,13 +9,14 @@ use eframe::egui::{
 
 use crate::core::settings::{AccentColor, Background, ThemePreference};
 
-/// Radios concéntricos: el interior es el exterior menos la separación. Tarjeta
-/// 14 con margen 6 deja la portada en 8; pista 12 con margen 4 deja la pestaña en 8.
-pub const RADIUS_CARD: u8 = 14;
-pub const RADIUS_TRACK: u8 = 12;
+/// Radios entre 8 y 12: superficies 12, controles 8.
+pub const RADIUS_CARD: u8 = 12;
+pub const RADIUS_TRACK: u8 = 10;
 pub const RADIUS_CONTROL: u8 = 8;
 pub const RADIUS_CHIP: u8 = 6;
 pub const RADIUS_COVER: u8 = 8;
+/// Alto de botones, campos y pestañas.
+pub const CONTROL_HEIGHT: f32 = 32.0;
 
 /// Duración de las transiciones de estado (hover, selección, aparición).
 pub const MOTION: f32 = 0.16;
@@ -100,26 +101,27 @@ pub struct Palette {
 impl Palette {
     pub fn for_mode(dark: bool) -> Self {
         if dark {
+            // Superficies escalonadas: lienzo, superficie y elevada.
             Self {
                 dark: true,
-                panel_bg: Color32::from_rgb(15, 17, 23),
-                card_bg: Color32::from_rgb(24, 27, 36),
-                card_hover: Color32::from_rgb(38, 42, 58),
-                elevated: Color32::from_rgb(46, 51, 68),
-                border: Color32::from_rgb(45, 50, 66),
-                border_strong: Color32::from_rgb(66, 74, 100),
-                input_bg: Color32::from_rgb(13, 15, 21),
-                text: Color32::from_rgb(237, 239, 246),
-                muted: Color32::from_rgb(154, 161, 180),
-                accent: Color32::from_rgb(140, 158, 255),
-                on_accent: Color32::from_rgb(16, 18, 34),
+                panel_bg: Color32::from_rgb(11, 13, 16),
+                card_bg: Color32::from_rgb(18, 22, 28),
+                card_hover: Color32::from_rgb(29, 35, 45),
+                elevated: Color32::from_rgb(24, 29, 38),
+                border: Color32::from_rgba_unmultiplied(255, 255, 255, 20),
+                border_strong: Color32::from_rgba_unmultiplied(255, 255, 255, 46),
+                input_bg: Color32::from_rgb(18, 22, 28),
+                text: Color32::from_rgb(234, 237, 243),
+                muted: Color32::from_rgb(154, 163, 178),
+                accent: Color32::from_rgb(245, 158, 11),
+                on_accent: Color32::from_rgb(20, 14, 4),
                 error: Color32::from_rgb(244, 132, 132),
                 ok: Color32::from_rgb(124, 206, 160),
                 warn: Color32::from_rgb(234, 188, 108),
-                chip_bg: Color32::from_rgb(30, 33, 45),
-                glass: Color32::from_rgba_unmultiplied(40, 45, 60, 150),
-                glass_solid: Color32::from_rgba_unmultiplied(28, 31, 42, 236),
-                glass_edge: Color32::from_rgba_unmultiplied(255, 255, 255, 34),
+                chip_bg: Color32::from_rgb(24, 29, 38),
+                glass: Color32::from_rgba_unmultiplied(24, 29, 38, 150),
+                glass_solid: Color32::from_rgba_unmultiplied(24, 29, 38, 242),
+                glass_edge: Color32::from_rgba_unmultiplied(255, 255, 255, 12),
             }
         } else {
             Self {
@@ -133,7 +135,7 @@ impl Palette {
                 input_bg: Color32::from_rgb(248, 249, 252),
                 text: Color32::from_rgb(23, 26, 38),
                 muted: Color32::from_rgb(92, 99, 118),
-                accent: Color32::from_rgb(79, 70, 229),
+                accent: Color32::from_rgb(164, 70, 0),
                 on_accent: Color32::from_rgb(255, 255, 255),
                 error: Color32::from_rgb(196, 43, 56),
                 ok: Color32::from_rgb(25, 122, 76),
@@ -153,7 +155,7 @@ impl Palette {
             AccentColor::Blue => ((104, 178, 255), (0, 94, 196)),
             AccentColor::Teal => ((84, 206, 206), (0, 108, 114)),
             AccentColor::Green => ((120, 212, 144), (20, 112, 62)),
-            AccentColor::Orange => ((255, 178, 102), (164, 70, 0)),
+            AccentColor::Orange => ((245, 158, 11), (164, 70, 0)),
             AccentColor::Pink => ((255, 150, 188), (186, 24, 94)),
         };
         let (r, g, b) = if self.dark { dark } else { light };
@@ -326,7 +328,7 @@ fn build_visuals(palette: &Palette) -> Visuals {
     visuals.weak_text_color = Some(palette.muted);
     visuals.panel_fill = palette.panel_bg;
     // Menús y tooltips flotan sobre portadas y texto.
-    visuals.window_fill = palette.glass_solid;
+    visuals.window_fill = palette.elevated;
     visuals.menu_corner_radius = CornerRadius::same(RADIUS_TRACK);
     visuals.window_corner_radius = CornerRadius::same(RADIUS_CARD);
     visuals.popup_shadow = palette.shadows(1.0)[0];
@@ -360,7 +362,7 @@ fn build_visuals(palette: &Palette) -> Visuals {
 
     widgets.hovered.bg_fill = palette.card_hover;
     widgets.hovered.weak_bg_fill = palette.card_hover;
-    widgets.hovered.bg_stroke = Stroke::new(1.0, palette.accent.gamma_multiply(0.55));
+    widgets.hovered.bg_stroke = Stroke::new(1.0, palette.border_strong);
     widgets.hovered.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.hovered.corner_radius = radius;
     widgets.hovered.expansion = 0.0;
@@ -377,7 +379,7 @@ fn build_visuals(palette: &Palette) -> Visuals {
 
     widgets.open.bg_fill = palette.card_hover;
     widgets.open.weak_bg_fill = palette.card_hover;
-    widgets.open.bg_stroke = Stroke::new(1.0, palette.accent);
+    widgets.open.bg_stroke = Stroke::new(1.0, palette.border_strong);
     widgets.open.fg_stroke = Stroke::new(1.0, palette.text);
     widgets.open.corner_radius = radius;
     widgets.open.expansion = 0.0;
@@ -398,7 +400,8 @@ pub fn apply_theme(ctx: &Context, preference: ThemePreference, accent: AccentCol
     ctx.all_styles_mut(|style| {
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
         style.spacing.button_padding = egui::vec2(11.0, 5.0);
-        style.spacing.interact_size.y = 30.0;
+        style.spacing.interact_size.y = CONTROL_HEIGHT;
+        style.spacing.slider_rail_height = 4.0;
         style.spacing.window_margin = egui::Margin::same(14);
 
         // Scrollbar flotante y discreto: nunca empuja el contenido lateralmente.

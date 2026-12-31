@@ -273,22 +273,22 @@ pub enum AccentColor {
     Blue,
     Teal,
     Green,
+    #[default]
     Orange,
     Pink,
     /// También recibe los nombres desconocidos: un acento de otra versión no
     /// debe invalidar todo `settings.json`.
-    #[default]
     #[serde(other)]
     Indigo,
 }
 
 impl AccentColor {
     pub const ALL: [Self; 6] = [
+        Self::Orange,
         Self::Indigo,
         Self::Blue,
         Self::Teal,
         Self::Green,
-        Self::Orange,
         Self::Pink,
     ];
 
@@ -298,7 +298,7 @@ impl AccentColor {
             Self::Blue => lang.pick("Azul", "Blue"),
             Self::Teal => lang.pick("Turquesa", "Teal"),
             Self::Green => lang.pick("Verde", "Green"),
-            Self::Orange => lang.pick("Naranja", "Orange"),
+            Self::Orange => lang.pick("Ámbar", "Amber"),
             Self::Pink => lang.pick("Rosa", "Pink"),
         }
     }
@@ -416,7 +416,7 @@ impl Default for AppSettings {
         Self {
             language: Language::Es,
             theme: ThemePreference::System,
-            accent: AccentColor::Indigo,
+            accent: AccentColor::Orange,
             onboarding_done: false,
             preferred_languages: Vec::new(),
             show_adult: false,

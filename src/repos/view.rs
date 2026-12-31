@@ -14,8 +14,8 @@ use crate::ui::text::bold_font;
 use crate::ui::theme::{RADIUS_CARD, lerp_color};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
-    compact_button, paint_cover_fill, primary_button, quiet_button, secondary_button,
-    segmented_tab, segmented_track, status_dot,
+    chip, chip_accent, chip_colored, compact_button, paint_cover_fill, primary_button,
+    quiet_button, secondary_button, segmented_tab, segmented_track, status_dot, text_input,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,12 +132,14 @@ impl ExtensionsView {
             let search_width = (ui.available_width() * 0.42).clamp(220.0, 420.0);
             let filter_changed = ui
                 .add(
-                    egui::TextEdit::singleline(&mut self.extension_filter)
-                        .hint_text(lang.pick(
+                    text_input(
+                        &mut self.extension_filter,
+                        lang.pick(
                             "Buscar extensión o idioma…",
                             "Search extension or language…",
-                        ))
-                        .desired_width(search_width),
+                        ),
+                    )
+                    .desired_width(search_width),
                 )
                 .changed();
             if ui
@@ -537,45 +539,37 @@ impl ExtensionsView {
                                     .on_hover_text(&extension.pkg_name);
 
                                     ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
-                                        if extension.has_update && extension.is_installed {
-                                            ui.label(
-                                                RichText::new(lang.pick("Actualización", "Update"))
-                                                    .size(11.0)
-                                                    .color(palette.warn),
-                                            );
-                                        }
-                                        if extension.is_obsolete && extension.is_installed {
-                                            ui.label(
-                                                RichText::new(lang.pick("Obsoleta", "Obsolete"))
-                                                    .size(11.0)
-                                                    .color(palette.error),
-                                            );
-                                        }
-                                        if extension.is_adult() {
-                                            ui.label(
-                                                RichText::new("18+").size(11.0).color(palette.warn),
-                                            );
-                                        }
-                                        let mut meta = Vec::new();
+                                        ui.spacing_mut().item_spacing.x = 6.0;
                                         if !extension.lang.trim().is_empty() {
-                                            meta.push(if is_multi_language(&extension.lang) {
-                                                lang.pick("Multi", "Multi").to_owned()
+                                            let code = if is_multi_language(&extension.lang) {
+                                                "Multi".to_owned()
                                             } else {
-                                                extension.lang.to_lowercase()
-                                            });
+                                                extension.lang.to_uppercase()
+                                            };
+                                            chip(ui, &code, palette);
                                         }
                                         if !extension.version_name.trim().is_empty() {
-                                            meta.push(format!("v{}", extension.version_name));
+                                            let version = format!("v{}", extension.version_name);
+                                            chip(ui, &version, palette);
                                         }
-                                        ui.add(
-                                            egui::Label::new(
-                                                RichText::new(meta.join(" · "))
-                                                    .size(11.5)
-                                                    .color(palette.muted),
-                                            )
-                                            .truncate(),
-                                        );
+                                        if extension.has_update && extension.is_installed {
+                                            let text = lang.pick("Actualización", "Update");
+                                            chip_accent(ui, text, palette);
+                                        }
+                                        let warnings = [
+                                            (
+                                                extension.is_obsolete && extension.is_installed,
+                                                lang.pick("Obsoleta", "Obsolete"),
+                                                palette.error,
+                                            ),
+                                            (extension.is_adult(), "18+", palette.warn),
+                                        ];
+                                        for (shown, text, color) in warnings {
+                                            if shown {
+                                                let fill = lerp_color(palette.card_bg, color, 0.2);
+                                                chip_colored(ui, text, fill, color, palette);
+                                            }
+                                        }
                                     });
                                 },
                             );

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use eframe::egui::{Context, RichText, TextEdit, Ui};
+use eframe::egui::{Context, RichText, Ui};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use crate::core::storage::{load_json, save_json};
 use crate::core::workers::BgPool;
 use crate::ui::text::bold_font;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{quiet_button, secondary_button};
+use crate::ui::widgets::{quiet_button, secondary_button, text_input};
 
 const API: &str = "https://graphql.anilist.co";
 const DEVELOPER_PAGE: &str = "https://anilist.co/settings/developer";
@@ -292,11 +292,7 @@ impl AniList {
             "2. Paste the Client ID number and authorize Koma.",
         )));
         ui.horizontal(|ui| {
-            ui.add(
-                TextEdit::singleline(&mut self.store.client_id)
-                    .hint_text("Client ID")
-                    .desired_width(140.0),
-            );
+            ui.add(text_input(&mut self.store.client_id, "Client ID").desired_width(140.0));
             let id = self.store.client_id.trim().to_owned();
             let valid = !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit());
             let authorize = lang.pick("Autorizar en el navegador", "Authorize in the browser");
@@ -316,9 +312,8 @@ impl AniList {
         )));
         ui.horizontal(|ui| {
             ui.add(
-                TextEdit::singleline(&mut self.token_input)
+                text_input(&mut self.token_input, "Token")
                     .password(true)
-                    .hint_text("Token")
                     .desired_width(320.0),
             );
             let token = self.token_input.trim().to_owned();
@@ -421,7 +416,7 @@ impl AniList {
         let mut cancel = false;
         if let Some(search) = &mut self.search {
             ui.horizontal(|ui| {
-                ui.add(TextEdit::singleline(&mut search.query).desired_width(320.0));
+                ui.add(text_input(&mut search.query, "").desired_width(320.0));
                 let find = lang.pick("Buscar en AniList", "Search AniList");
                 search_again = ui.add(secondary_button(find, palette)).clicked();
                 let close = lang.pick("Cancelar", "Cancel");

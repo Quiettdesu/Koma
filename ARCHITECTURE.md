@@ -292,7 +292,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 {
   "language": "es",
   "theme": "system",
-  "accent": "indigo",
+  "accent": "orange",
   "onboarding_done": true,
   "preferred_languages": ["en"],
   "show_adult": false,
@@ -312,8 +312,8 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `theme`: `light`, `dark` o `system` (por defecto). En Windows se consulta
   `AppsUseLightTheme` en el registro; en Linux `gsettings`/`gtk-theme` y
   `settings.ini`; si no se puede detectar, se usa oscuro.
-- `accent`: `indigo` (por defecto), `blue`, `teal`, `green`, `orange` o `pink`.
-  Un nombre desconocido se lee como `indigo`.
+- `accent`: `orange` (Ámbar, por defecto), `indigo`, `blue`, `teal`, `green` o
+  `pink`. Un nombre desconocido se lee como `orange`.
 - `onboarding_done`: `false` muestra el asistente inicial de idioma, tema y acento.
 - `preferred_languages`: códigos cortos normalizados (sin duplicados ni el
   idioma de UI) usados para priorizar extensiones/fuentes disponibles.
@@ -419,8 +419,9 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   que los arranques siguientes la leen de disco sin recodificar la imagen. Solo
   se cargan portadas de tarjetas visibles. Las portadas remotas pasan por el
   mismo recorte `cover` (sin franjas ni deformación) en `RemoteImageCache` y en
-  el pintor `paint_cover_fill`. El placeholder «Sin portada»/«No cover» ajusta
-  tamaño y líneas al ancho disponible para no cortarse en miniaturas de 48×72.
+  el pintor `paint_cover_fill`. Sin imagen se dibuja un ícono con el título,
+  que ajusta tamaño y líneas al ancho disponible (en miniaturas de 48×72,
+  solo el ícono).
 - Las tarjetas locales muestran tipo, página actual/total y acción
   Leer/Continuar; abrir un ítem actualiza `opened_at` para el historial.
 - `ComicInfo.xml` (hasta 1 MiB) manda sobre lo inferido del nombre: `Series` +
@@ -772,7 +773,10 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   tarjeta o fila abre el detalle. Las series remotas usan el detalle de Explorar
   (con «Volver a Biblioteca»); los ítems locales, uno propio con portada,
   progreso y los demás de su carpeta.
-- **Biblioteca:** cabecera con «Elegir carpeta» y pestañas **Biblioteca**
+- **Biblioteca:** una barra con las pestañas, el filtro de formato, la
+  búsqueda, el orden y «Elegir carpeta» (dos filas si la ventana es angosta).
+  Las acciones de cada tarjeta aparecen sobre la portada al pasar el mouse o
+  con el foco del teclado, y con clic derecho. Pestañas **Biblioteca**
   (grilla virtualizada de portadas 2:3 locales), **Siguiendo** (series
   remotas en grilla con Abrir/Opciones, las que tienen novedades primero) e **Historial**. El historial agrupa los
   capítulos remotos por serie (una fila con el capítulo y página más recientes)
@@ -790,18 +794,19 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   de hasta 6 fuentes activas ordenadas por idioma (UI primero, luego preferidos,
   luego `multi`), balanceando resultados por fuente y deduplicando. Se muestran todos los
   resultados (la lista está virtualizada) y «Cargar más» pide la página
-  siguiente solo a las fuentes que anunciaron tenerla. Si una fuente tarda más
+  siguiente solo a las fuentes que anunciaron tenerla; mientras llega, la
+  grilla muestra tarjetas vacías al final. Si una fuente tarda más
   de 2 s se muestra lo que ya llegó, y si falla se la nombra con el motivo. La
   barra avisa cuántas fuentes oculta el filtro adulto o quedan fuera de las 6. Barra
-  compacta con selector de fuente, recarga de fuentes, búsqueda, Populares,
-  Recientes (si la fuente lo soporta) y checkbox de contenido adulto. La vista
+  compacta con un desplegable de fuente (búsqueda rápida, contenido adulto y
+  recarga adentro), búsqueda, Populares y Recientes (si la fuente lo soporta). La vista
   **Grilla** (por defecto) o **Lista** se persiste. La lista usa columnas
   acotadas (portada 48×72, información truncada y acciones apiladas dentro de
   una fila de 88 px) para evitar filas gigantes. El overlay de la grilla se
   pinta e interactúa con `Painter` + `Ui::interact` sin `Ui::put` ni
   asignaciones de layout, de modo que pulsar «Seguir» no cambia el tamaño de
   la tarjeta ni provoca saltos. El detalle
-  muestra portada vertical, título, autor/artista, estado, fuente, 18+,
+  va en dos columnas (portada y acciones a la izquierda) y muestra título, autor/artista, estado, fuente, 18+,
   descripción Markdown limpia, chips de géneros, «Seguir», selector de grupo (si hay más de uno), CTA principal, cantidad y último capítulo, y
   lista de capítulos con búsqueda, solo no leídos, orden recientes/antiguos,
   menú «Marcar» (leído, no leído, anteriores), indicadores Leído/Leyendo y barra de progreso. Si Suwayomi está desconectado
@@ -820,7 +825,7 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   popularidad, así que no se ordena por eso. Instalar, actualizar,
   desinstalar y actualizar todo se ejecutan en el servidor y su resultado llega
   como toast. Si no hay conexión, ofrece un botón directo a Ajustes.
-- **Ajustes:** idioma, tema, acento, filtro adulto, zoom guardado (restablecer a 80 %),
+- **Ajustes:** una columna centrada de tarjetas con idioma, tema, acento, filtro adulto, zoom guardado (restablecer a 80 %),
   botón para volver a mostrar el asistente y la sección **Repositorios y
   servidor**.
 - **Repositorios y servidor (dentro de Ajustes):** activar/desactivar Suwayomi,
