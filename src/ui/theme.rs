@@ -222,6 +222,40 @@ impl Palette {
     }
 }
 
+/// Si el escritorio pide menos movimiento: la primera apertura no anima.
+pub fn reduced_motion() -> bool {
+    #[cfg(target_os = "linux")]
+    let (program, args, off): (&str, &[&str], &str) = (
+        "gsettings",
+        &["get", "org.gnome.desktop.interface", "enable-animations"],
+        "false",
+    );
+    #[cfg(windows)]
+    let (program, args, off): (&str, &[&str], &str) = (
+        "reg",
+        &[
+            "query",
+            r"HKCU\Control Panel\Desktop\WindowMetrics",
+            "/v",
+            "MinAnimate",
+        ],
+        "REG_SZ    0",
+    );
+    #[cfg(any(target_os = "linux", windows))]
+    {
+        Command::new(program)
+            .args(args)
+            .output()
+            .is_ok_and(|output| {
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains(off)
+            })
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        false
+    }
+}
+
 /// Resuelve si el tema efectivo es oscuro.
 pub fn resolve_dark(preference: ThemePreference) -> bool {
     match preference {

@@ -27,9 +27,12 @@ funcionamiento local completo y una integración opcional con un servidor
    (con «Actualizar todo» y salto directo a Instaladas si no hay updates),
    instaladas con acciones rápidas y disponibles priorizadas por idioma de UI e
    idiomas preferidos (`multi`/`all` incluidos).
-5. **Primer arranque y Ajustes:** asistente de idioma (Español/English), tema
-   (Claro/Oscuro/Sistema con detección del SO y fallback oscuro) y acento, reabrible
-   desde **Ajustes**. En Ajustes viven también el filtro adulto, el zoom
+5. **Primer arranque y Ajustes:** bienvenida (`onboarding/`) de idioma
+   (Español/English), tema (Claro/Oscuro/Sistema con detección del SO y fallback
+   oscuro), acento, carpeta de lecturas y repositorio de extensiones, reabrible
+   desde **Ajustes**. El repositorio es obligatorio; sin conexión queda en
+   `pending_repository` y Koma lo agrega cuando puede. El fondo se queda quieto
+   si el sistema pide movimiento reducido. En Ajustes viven también el filtro adulto, el zoom
    guardado, el restablecimiento del asistente y toda la sección
    **Repositorios y servidor** (Suwayomi, iniciar/detener, JAR/ruta, tiendas
    `index.pb`, catálogos OPDS y URLs Koma v0.1).
@@ -389,7 +392,11 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 - `suwayomi.auto_start` (por defecto `true`) activa el arranque y la parada
   automáticos del proceso local. `suwayomi.executable` (vacío por defecto) es
   una ruta opcional a un `.jar` o ejecutable de Suwayomi; si está vacío se usa
-  el JAR oficial administrado por Koma. Los archivos de v0.2 sin estos campos
+  `suwayomi/Suwayomi-Server.jar` junto al ejecutable de Koma y, si no está, el
+  JAR oficial administrado por Koma. `suwayomi/jre/bin/java` (`java.exe` en
+  Windows), junto al ejecutable, tiene prioridad sobre el Java del sistema.
+  Armar ese paquete es tarea de quien distribuye Koma: todavía no hay
+  instaladores. Los archivos de v0.2 sin estos campos
   cargan con `auto_start = true` y `executable = ""`.
 - Los archivos de v0.1 (`{"repos":[...]}`) se migran al cargar con la
   configuración Suwayomi por defecto; la lista `repos` se conserva como

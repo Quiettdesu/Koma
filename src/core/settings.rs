@@ -308,7 +308,7 @@ impl AccentColor {
             Self::Blue => lang.pick("Azul", "Blue"),
             Self::Teal => lang.pick("Turquesa", "Teal"),
             Self::Green => lang.pick("Verde", "Green"),
-            Self::Orange => lang.pick("Ámbar", "Amber"),
+            Self::Orange => lang.pick("Naranja", "Orange"),
             Self::Pink => lang.pick("Rosa", "Pink"),
         }
     }
@@ -415,6 +415,8 @@ pub struct AppSettings {
     pub shortcuts: BTreeMap<String, String>,
     /// Carpeta compartida donde se sincronizan progreso y marcadores.
     pub sync_dir: Option<String>,
+    /// Repositorio de extensiones elegido que todavía no se pudo agregar.
+    pub pending_repository: Option<String>,
     /// Series en las que se eligió lectura continua a mano (mismas claves).
     pub continuous_series: BTreeSet<String>,
     /// Series que se leen con los bordes recortados (claves de `paged_series`).
@@ -442,6 +444,7 @@ impl Default for AppSettings {
             reader_view: ReaderView::default(),
             shortcuts: BTreeMap::new(),
             sync_dir: None,
+            pending_repository: None,
             continuous_series: BTreeSet::new(),
             cropped_series: BTreeSet::new(),
         }
@@ -699,6 +702,7 @@ mod tests {
             },
             shortcuts: BTreeMap::from([("down".into(), "S".into())]),
             sync_dir: Some("/nube/koma".into()),
+            pending_repository: Some("https://ejemplo.invalid/index.pb".into()),
             continuous_series: BTreeSet::from(["local:/y".into()]),
             cropped_series: BTreeSet::from(["local:/x".into()]),
         };

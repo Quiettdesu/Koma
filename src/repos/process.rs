@@ -174,8 +174,9 @@ fn is_jar_path(path: &Path) -> bool {
 
 /// Prepara el comando para lanzar Suwayomi según la configuración:
 ///
-/// 1. `executable` vacío: usa el JAR administrado (lo descarga si falta) con
-///    `java` y flags headless.
+/// 1. `executable` vacío: usa el JAR que viene con el programa o, si no hay,
+///    el administrado (lo descarga si falta), con flags headless. El Java que
+///    viene con el programa tiene prioridad sobre el del sistema.
 /// 2. `executable` apunta a un `.jar`: lo lanza con `java` y los mismos flags.
 /// 3. `executable` apunta a otro ejecutable: lo ejecuta tal cual.
 pub fn prepare_command(
@@ -207,11 +208,33 @@ pub fn prepare_command(
         return Ok(command);
     }
 
-    let (java, _) = detect_java()?;
-    let jar = ensure_managed_jar(suwayomi_dir, progress)?;
+    let (bundled_jar, bundled_java) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(bundled))
+        .unwrap_or_default();
+    let java = match bundled_java {
+        Some(java) => java,
+        None => detect_java()?.0,
+    };
+    let jar = match bundled_jar {
+        Some(jar) => jar,
+        None => ensure_managed_jar(suwayomi_dir, progress)?,
+    };
     let mut command = build_java_command(&java, &jar, suwayomi_dir, port);
     configure_stdio(&mut command, suwayomi_dir)?;
     Ok(command)
+}
+
+/// JAR y Java empaquetados junto a Koma:
+/// `<carpeta>/suwayomi/Suwayomi-Server.jar` y `<carpeta>/suwayomi/jre/bin/java`.
+fn bundled(exe_dir: &Path) -> (Option<PathBuf>, Option<PathBuf>) {
+    let dir = exe_dir.join("suwayomi");
+    let java = if cfg!(windows) { "java.exe" } else { "java" };
+    let existing = |path: PathBuf| path.is_file().then_some(path);
+    (
+        existing(dir.join("Suwayomi-Server.jar")),
+        existing(dir.join("jre").join("bin").join(java)),
+    )
 }
 
 fn build_java_command(java: &Path, jar: &Path, suwayomi_dir: &Path, port: u16) -> Command {
@@ -664,6 +687,17 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::Arc;
     use std::thread;
+
+    #[test]
+    fn bundled_files_are_used_only_when_present() {
+        let dir = std::env::temp_dir().join(format!("koma-bundled-{}", std::process::id()));
+        assert_eq!(bundled(&dir), (None, None));
+        let jar = dir.join("suwayomi").join("Suwayomi-Server.jar");
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::write(&jar, b"jar").unwrap();
+        assert_eq!(bundled(&dir), (Some(jar), None));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn only_local_root_http_urls_are_manageable() {

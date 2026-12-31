@@ -4,6 +4,7 @@
 mod app;
 mod core;
 mod explore;
+mod onboarding;
 mod reader;
 mod repos;
 mod ui;

@@ -34,6 +34,7 @@ use crate::core::sync::{device_id, sync};
 use crate::explore::downloads::Downloads;
 use crate::explore::updates::UpdateChecker;
 use crate::explore::view::{ExplorePlace, ExploreView, RemoteChapterOpen};
+use crate::onboarding::{self, Onboarding};
 use crate::reader::book::BookReader;
 use crate::reader::cache::{
     COVER_DISK_CACHE_BYTES, COVER_DISK_ENTRY_BYTES, CoverCache, CoverState, DEFAULT_COVER_CAPACITY,
@@ -54,7 +55,9 @@ use crate::repos::view::ExtensionsView;
 use crate::ui::Palette;
 use crate::ui::shell;
 use crate::ui::text::{bold_font, configure_fonts, serif_font};
-use crate::ui::theme::{MOTION, RADIUS_CARD, RADIUS_COVER, apply_theme, lerp_color};
+use crate::ui::theme::{
+    MOTION, RADIUS_CARD, RADIUS_COVER, apply_theme, lerp_color, reduced_motion,
+};
 use crate::ui::toast::Toasts;
 use crate::ui::widgets::{
     CARD_FIXED_EXTRA, accent_picker, compact_button, cover_card, cover_painter, cover_size,
@@ -287,7 +290,9 @@ pub struct KomaApp {
     toasts: Toasts,
     /// Ítem local cuyo detalle se muestra en Biblioteca.
     local_detail: Option<String>,
-    wizard_can_cancel: bool,
+    onboarding: Onboarding,
+    /// Último intento de agregar el repositorio pendiente.
+    repo_attempt: Option<Instant>,
     confirm_clear_history: bool,
     library_query: String,
     /// Todos, solo cómics o solo libros en la pestaña Biblioteca.
@@ -342,6 +347,16 @@ impl KomaApp {
 
         let dark_mode = apply_theme(ctx, settings.theme, settings.accent);
         let palette = Palette::for_mode(dark_mode).with_accent(settings.accent);
+
+        let mut onboarding = Onboarding::new(reduced_motion());
+        // Si se cerró antes de terminar, el repositorio ya elegido sigue pedido.
+        onboarding.asked = settings.pending_repository.is_some();
+        if let Some(url) = &settings.pending_repository {
+            onboarding.repo = onboarding::REPOS
+                .iter()
+                .position(|(_, _, repo)| repo == url)
+                .unwrap_or(0);
+        }
 
         let suwayomi_config = repos_store.suwayomi_config();
         let repo_settings = RepoSettings::new(&suwayomi_config);
@@ -401,7 +416,8 @@ impl KomaApp {
             palette,
             toasts,
             local_detail: None,
-            wizard_can_cancel: false,
+            onboarding,
+            repo_attempt: None,
             confirm_clear_history: false,
             library_query: String::new(),
             library_kind: Kind::All,
@@ -727,121 +743,171 @@ impl KomaApp {
     }
 
     fn show_wizard(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        let added = self.settings.pending_repository.as_ref().is_none_or(|url| {
+            self.suwayomi
+                .stores
+                .iter()
+                .any(|store| &store.index_url == url)
+        });
+        let cover_cache = &mut self.cover_cache;
         let palette = self.palette;
-        let lang = self.settings.language;
-        egui::Panel::top("koma_wizard_bar")
-            .frame(
-                egui::Frame::new()
-                    .fill(palette.panel_bg)
-                    .inner_margin(Margin::same(8)),
-            )
-            .show(ui, |ui| {
-                drag_area(
-                    ui,
-                    ui.available_rect_before_wrap()
-                        .with_max_y(ui.max_rect().top() + 30.0),
+        let mut cover = |ui: &mut Ui, rect: egui::Rect, item: &LibraryItem| {
+            if !cover_cache.contains(&item.id) {
+                cover_cache.load(&ctx, item);
+            }
+            let state = cover_cache.get(&item.id);
+            let painter = cover_painter(ui, rect, &item.id, state.is_none(), &palette);
+            match state {
+                Some(CoverState::Ready(texture)) => paint_cover_fill(&painter, texture, rect),
+                Some(CoverState::Failed(_)) => {
+                    paint_cover_placeholder(&painter, rect, &palette, &item.title)
+                }
+                None => {}
+            }
+        };
+        let action = self.onboarding.show(
+            ui,
+            onboarding::View {
+                settings: &mut self.settings,
+                palette,
+                status: &self.suwayomi.status,
+                startup_detail: self.suwayomi.startup_detail.as_deref(),
+                added,
+                busy: self.suwayomi.store_busy,
+                items: &self.library.items,
+                cover: &mut cover,
+            },
+        );
+        let ctx = ui.ctx().clone();
+        match action {
+            onboarding::Action::None => {}
+            onboarding::Action::PickFolder => {
+                let lang = self.settings.language;
+                if let Some(folder) = rfd::FileDialog::new()
+                    .set_title(
+                        lang.pick("Elegir carpeta de la biblioteca", "Choose library folder"),
+                    )
+                    .pick_folder()
+                {
+                    self.onboard_paths(&ctx, vec![folder]);
+                }
+            }
+            onboarding::Action::PickFile => {
+                let lang = self.settings.language;
+                if let Some(files) = rfd::FileDialog::new()
+                    .set_title(lang.pick("Abrir archivos", "Open files"))
+                    .add_filter("Koma", &["cbz", "cbr", "pdf", "epub"])
+                    .pick_files()
+                {
+                    self.onboard_paths(&ctx, files);
+                }
+            }
+            onboarding::Action::Open(id) => {
+                self.finish_onboarding();
+                self.open_reader(&ctx, &id);
+            }
+            onboarding::Action::Finish => self.finish_onboarding(),
+            onboarding::Action::Retry => {
+                self.repo_attempt = None;
+                // Si Suwayomi no arrancó, «Reintentar» también lo vuelve a probar.
+                if matches!(
+                    self.suwayomi.status,
+                    ConnectionStatus::Error(_) | ConnectionStatus::Disconnected(_)
+                ) {
+                    self.suwayomi.probe(&ctx);
+                }
+            }
+        }
+    }
+
+    fn finish_onboarding(&mut self) {
+        self.settings.onboarding_done = true;
+        self.switch_view(View::Library);
+    }
+
+    /// Archivos y carpetas elegidos o soltados durante la primera apertura: se
+    /// suman sin abrir el lector y la pantalla muestra qué se encontró.
+    fn onboard_paths(&mut self, ctx: &Context, paths: Vec<PathBuf>) {
+        let mut found = onboarding::Found::default();
+        let mut name = String::new();
+        let mut outcome = ScanOutcome::default();
+        for path in paths {
+            let path = std::path::absolute(&path).unwrap_or(path);
+            if name.is_empty() {
+                name = path.file_name().map_or_else(
+                    || path.display().to_string(),
+                    |n| n.to_string_lossy().into(),
                 );
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    window_buttons(ui, &palette, lang);
-                });
-            });
-        egui::CentralPanel::default()
-            .frame(egui::Frame::new().fill(palette.panel_bg))
-            .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_space(64.0);
-                    page_title(ui, lang.pick("Configurá Koma", "Set up Koma"), &palette);
-                    ui.add_space(16.0);
+            }
+            if path.is_dir() {
+                let scan = scan_root(&path);
+                sync_root(&mut self.library, &path, &scan);
+                outcome.items.extend(scan.items);
+                outcome.warnings.extend(scan.warnings);
+            } else if is_cbz_path(&path) || is_book_path(&path) {
+                match scan_archive(&path) {
+                    Ok(item) => outcome.items.push(item),
+                    Err(error) => outcome
+                        .warnings
+                        .push(format!("{}: {error}", path.display())),
+                }
+            }
+        }
+        found.warning = outcome.warnings.first().cloned();
+        if outcome.items.is_empty() {
+            self.onboarding.nothing = Some(name);
+            self.onboarding.found = None;
+        } else {
+            merge_scan(&mut self.library, &outcome);
+            self.library_dirty = true;
+            self.save_due = None;
+            self.sync_folder(ctx, false);
+            found.ids = outcome.items.into_iter().map(|item| item.id).collect();
+            self.onboarding.nothing = None;
+            self.onboarding.found = Some(found);
+        }
+        self.onboarding.step = onboarding::Step::Folder;
+        ctx.request_repaint();
+    }
 
-                    egui::Frame::new()
-                        .fill(palette.card_bg)
-                        .corner_radius(RADIUS_CARD)
-                        .inner_margin(Margin::same(24))
-                        .show(ui, |ui| {
-                            ui.set_width(432.0);
-                            ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-
-                            ui.label(
-                                RichText::new(lang.pick(
-                                    "Idioma de la interfaz",
-                                    "Interface language",
-                                ))
-                                .strong(),
-                            );
-                            ui.add_space(4.0);
-                            segmented(
-                                ui,
-                                [Language::Es, Language::En]
-                                    .map(|language| (language, language.native_name())),
-                                &mut self.settings.language,
-                                &palette,
-                            );
-
-                            ui.add_space(16.0);
-                            ui.label(RichText::new(lang.pick("Tema", "Theme")).strong());
-                            ui.add_space(4.0);
-                            segmented(
-                                ui,
-                                [
-                                    ThemePreference::Light,
-                                    ThemePreference::Dark,
-                                    ThemePreference::System,
-                                ]
-                                .map(|theme| (theme, theme.label(lang))),
-                                &mut self.settings.theme,
-                                &palette,
-                            );
-                            ui.label(
-                                RichText::new(lang.pick(
-                                    "«Sistema» detecta el tema del escritorio; si no puede, usa oscuro.",
-                                    "“System” follows your desktop theme and falls back to dark.",
-                                ))
-                                .small()
-                                .color(palette.muted),
-                            );
-
-                            ui.add_space(16.0);
-                            ui.label(
-                                RichText::new(lang.pick("Color de acento", "Accent color"))
-                                    .strong(),
-                            );
-                            ui.add_space(4.0);
-                            if let Some(accent) =
-                                accent_picker(ui, self.settings.accent, &palette, lang)
-                            {
-                                self.settings.accent = accent;
-                            }
-
-                            ui.add_space(24.0);
-                            ui.horizontal(|ui| {
-                                if primary_button_sized(
-                                    ui,
-                                    lang.pick("Empezar", "Get started"),
-                                    Some(140.0),
-                                    &palette,
-                                )
-                                .clicked()
-                                {
-                                    self.settings.onboarding_done = true;
-                                    self.wizard_can_cancel = false;
-                                }
-                                if self.wizard_can_cancel
-                                    && ui
-                                        .add(secondary_button(
-                                            lang.pick("Cancelar", "Cancel"),
-                                            &palette,
-                                        ))
-                                        .clicked()
-                                {
-                                    self.settings.onboarding_done = true;
-                                    self.wizard_can_cancel = false;
-                                }
-                            });
-                            });
-                        });
-                });
-            });
+    /// Agrega el repositorio elegido apenas Suwayomi responde; si falla (sin
+    /// internet), vuelve a probar cada tanto.
+    fn add_pending_repository(&mut self, ctx: &Context) {
+        const RETRY: Duration = Duration::from_secs(30);
+        let Some(url) = self.settings.pending_repository.clone() else {
+            return;
+        };
+        if self
+            .suwayomi
+            .stores
+            .iter()
+            .any(|store| store.index_url == url)
+        {
+            // La primera apertura todavía tiene que mostrar que quedó agregado.
+            if self.settings.onboarding_done {
+                self.settings.pending_repository = None;
+            }
+            return;
+        }
+        if !self.suwayomi.status.is_connected()
+            || self.suwayomi.store_busy
+            || self.suwayomi.catalog_loading
+        {
+            return;
+        }
+        if let Some(at) = self.repo_attempt
+            && at.elapsed() < RETRY
+        {
+            ctx.request_repaint_after(RETRY - at.elapsed());
+            return;
+        }
+        self.repo_attempt = Some(Instant::now());
+        self.onboarding.tried = true;
+        if let Err(error) = self.suwayomi.add_store_quietly(&url, ctx) {
+            self.toasts.warn(error);
+            self.settings.pending_repository = None;
+        }
     }
 
     fn show_settings(&mut self, ui: &mut Ui) {
@@ -1057,7 +1123,7 @@ impl KomaApp {
                                     .clicked()
                                 {
                                     self.settings.onboarding_done = false;
-                                    self.wizard_can_cancel = true;
+                                    self.onboarding.restart();
                                 }
                             });
                         });
@@ -2440,6 +2506,7 @@ impl eframe::App for KomaApp {
             None => self.help.take_keys(&ctx, reading),
         };
         self.suwayomi.poll(&ctx);
+        self.add_pending_repository(&ctx);
         self.image_cache.poll(&ctx);
         // Con un lector abierto no se cambia de libro por soltar algo encima.
         if self.reader.is_none() && self.book.is_none() {
@@ -2454,7 +2521,11 @@ impl eframe::App for KomaApp {
                 );
             });
             if !paths.is_empty() {
-                self.import_paths(&ctx, paths);
+                if self.settings.onboarding_done {
+                    self.import_paths(&ctx, paths);
+                } else {
+                    self.onboard_paths(&ctx, paths);
+                }
             }
         }
         self.poll_opening(&ctx);

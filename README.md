@@ -74,7 +74,9 @@ En Linux, además: un compilador de C, `pkg-config`, los archivos de desarrollo 
 cargo run --release
 ```
 
-Para la parte en línea hace falta Java 21 o superior. La primera vez, Koma descarga Suwayomi-Server (unos 175 MiB). Las extensiones se agregan desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
+La primera vez, Koma muestra una bienvenida para elegir idioma, tema, acento, carpeta y repositorio de extensiones (ejemplo o ejemplo, que mantienen terceros).
+
+Suwayomi arranca con la app. Si junto al ejecutable hay una carpeta `suwayomi/` con `Suwayomi-Server.jar` y, opcionalmente, un Java en `jre/`, Koma usa esos; si no, hace falta Java 21 o superior y la primera vez descarga Suwayomi-Server (unos 175 MiB). Los repositorios también se cambian desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
 
 Koma no incluye ni aloja contenido.
 
@@ -183,7 +185,9 @@ On Linux you also need a C compiler, `pkg-config`, the OpenSSL development files
 cargo run --release
 ```
 
-Online features need Java 21 or newer. On first use Koma downloads Suwayomi-Server (about 175 MiB). Extension repositories are added in Settings; see [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi) (in Spanish).
+On first launch Koma walks you through language, theme, accent, reading folder and extension repository (ejemplo or ejemplo, both maintained by third parties).
+
+Suwayomi starts with the app. If a `suwayomi/` folder next to the executable holds `Suwayomi-Server.jar` and, optionally, a Java runtime in `jre/`, Koma uses those; otherwise you need Java 21 or newer and Koma downloads Suwayomi-Server on first use (about 175 MiB). Repositories can also be changed in Settings; see [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi) (in Spanish).
 
 Koma does not include or host any content.
 

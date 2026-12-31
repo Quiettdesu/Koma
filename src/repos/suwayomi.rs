@@ -1131,6 +1131,7 @@ pub struct SuwayomiController {
     pub sources_loading: bool,
     pub sources_error: Option<String>,
     pub store_busy: bool,
+    quiet_store: bool,
     pub busy_extensions: HashSet<String>,
     pub notices: Vec<Notice>,
 
@@ -1171,6 +1172,7 @@ impl SuwayomiController {
             sources_loading: false,
             sources_error: None,
             store_busy: false,
+            quiet_store: false,
             busy_extensions: HashSet::new(),
             notices: Vec::new(),
             suwayomi_dir,
@@ -1510,6 +1512,16 @@ impl SuwayomiController {
     }
 
     /// Agrega una URL de repositorio directamente al servidor Suwayomi.
+    /// Como [`Self::add_store`] pero sin avisos: la primera apertura muestra
+    /// el estado en pantalla y, sin conexión, reintenta sola.
+    pub fn add_store_quietly(&mut self, raw_url: &str, ctx: &Context) -> Result<(), String> {
+        let notices = self.notices.len();
+        self.add_store(raw_url, ctx)?;
+        self.notices.truncate(notices);
+        self.quiet_store = true;
+        Ok(())
+    }
+
     pub fn add_store(&mut self, raw_url: &str, ctx: &Context) -> Result<(), String> {
         self.ensure_connected()?;
         if self.store_busy {
@@ -1520,6 +1532,7 @@ impl SuwayomiController {
             SuwayomiClient::for_api(&self.config.url).map_err(|error| error.to_string())?;
 
         self.store_busy = true;
+        self.quiet_store = false;
         self.notices.push(Notice {
             text: "Agregando repositorio al servidor...".to_owned(),
             error: false,
@@ -1812,16 +1825,20 @@ impl SuwayomiController {
                         continue;
                     }
                     self.store_busy = false;
+                    let quiet = std::mem::take(&mut self.quiet_store);
                     match result {
                         Ok(snapshot) => {
                             // Una carga anterior en vuelo traería la lista vieja.
                             self.catalog_stale = self.catalog_loading;
                             self.set_catalog(snapshot);
-                            self.notices.push(Notice {
-                                text: success_message.to_owned(),
-                                error: false,
-                            });
+                            if !quiet {
+                                self.notices.push(Notice {
+                                    text: success_message.to_owned(),
+                                    error: false,
+                                });
+                            }
                         }
+                        Err(_) if quiet => self.reload_lists(ctx),
                         Err(error) => self.handle_action_error("Repositorios", error, ctx),
                     }
                 }
