@@ -452,9 +452,11 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
 
 - Un PDF es siempre de tipo libro y no se encadena con los demás archivos de su
   carpeta.
-- Cada página se dibuja a 2000 px de ancho (8000 px de alto como máximo) en los
-  hilos del lector y pasa por el mismo `PageCache` que las imágenes. El archivo
-  entero queda en memoria mientras el libro está abierto (límite 1 GiB).
+- Cada página se dibuja al ancho con que se ve (en pasos de 256 px, hasta 2000,
+  y 8000 px de alto como máximo) en un hilo propio del documento, dueño de la
+  `RenderCache` de hayro, que se renueva cada 50 páginas. Pasa por el mismo
+  `PageCache` que las imágenes. El archivo entero queda en memoria mientras el
+  libro está abierto (límite 1 GiB).
 - El lector suma el campo «Página» y, si el PDF trae índice, el menú «Índice».
 - Un PDF dañado o protegido con contraseña se omite al escanear, con aviso; los
   fallos internos de la biblioteca de PDF se capturan para no cerrar la app.
@@ -534,11 +536,14 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   descarga separa páginas visibles (prioridad alta) de prefetch (prioridad
   baja): una página prefetcheada se promueve si pasa a visible, el prefetch
   pendiente se descarta al saltar de capítulo y los resultados viejos se
-  ignoran por id. Se cargan las páginas visibles más 2 anteriores y 3
-  posteriores. Límite blando: 28 páginas y 512 MiB. La evicción nunca toca la
-  ventana `[primera_visible - 7, última_visible + 7]`, es decir, al menos
-  **15 páginas** alrededor de lo visible; si hace falta expulsa primero la más
-  lejana y, en empate, la menos usada recientemente.
+  ignoran por id. Se cargan las páginas visibles, un pliego atrás y dos adelante
+  (en continuo, 1 y 2 páginas). Límite blando: 28 páginas y 160 MiB, mipmaps
+  incluidos. La evicción nunca toca la visible ni la de cada lado; expulsa
+  primero la más lejana y, en empate, la menos usada recientemente. Lo expulsado
+  no se vuelve a precargar hasta cambiar de página.
+- Las imágenes más de 1,5 veces más anchas que lo que se ve se reducen en el
+  hilo de trabajo. Al cambiar el zoom se vuelve a pedir la página y se muestra
+  la anterior mientras tanto.
 - Las imágenes más anchas que `max_texture_side` se reducen; las tiras más altas
   se dividen en tiles verticales de hasta 4096 px para no exceder el límite de
   textura de la GPU. Tanto páginas locales como remotas usan la misma

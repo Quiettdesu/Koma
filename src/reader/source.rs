@@ -10,9 +10,10 @@ use zip::ZipArchive;
 
 use crate::core::library::{is_cbz_path, is_pdf_path, is_supported_image_path, zip_entry_is_page};
 use crate::core::models::LibraryItem;
-use crate::core::pdf::{PAGE_WIDTH, PdfDoc};
+use crate::core::pdf::PdfDoc;
 use crate::core::rar;
 use crate::core::storage::path_from_storage;
+use crate::reader::page_image::fit_to_width;
 
 /// Límite de seguridad para una página ya descomprimida (256 MiB).
 pub(crate) const MAX_PAGE_BYTES: u64 = 256 * 1024 * 1024;
@@ -281,11 +282,15 @@ impl PageSource {
         }
     }
 
-    /// Píxeles de una página.
-    pub fn rgba(&self, page: usize) -> Result<RgbaImage, String> {
+    /// Píxeles de una página para mostrarla a `width` píxeles de ancho, y el
+    /// ancho pedido si no son los originales.
+    pub fn rgba(&self, page: usize, width: u32) -> Result<(RgbaImage, Option<u32>), String> {
         match self {
-            Self::Pdf(doc) => doc.render(page, PAGE_WIDTH),
-            _ => self.read_bytes(page).and_then(|bytes| decode_rgba(&bytes)),
+            Self::Pdf(doc) => Ok((doc.render(page, width)?, Some(width))),
+            _ => {
+                let image = decode_rgba(&self.read_bytes(page)?)?;
+                Ok(fit_to_width(image, width))
+            }
         }
     }
 
@@ -294,7 +299,7 @@ impl PageSource {
         match self {
             // El doble del ancho de una miniatura alcanza.
             Self::Pdf(doc) => doc.render(0, 640),
-            _ => self.rgba(0),
+            _ => decode_rgba(&self.read_bytes(0)?),
         }
     }
 }

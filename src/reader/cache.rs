@@ -23,14 +23,13 @@ const PAGE_TILE_HEIGHT: usize = 4096;
 /// las páginas más lejanas a la ventana visible.
 const DEFAULT_SOFT_LIMIT_PAGES: usize = 28;
 
-/// Límite blando de memoria de texturas (512 MiB).
-const DEFAULT_SOFT_LIMIT_BYTES: usize = 512 * 1024 * 1024;
+/// Límite blando de memoria de texturas, mipmaps incluidos (160 MiB).
+const DEFAULT_SOFT_LIMIT_BYTES: usize = 160 * 1024 * 1024;
 
 /// Radio (en páginas) alrededor de la ventana visible que nunca se expulsa.
 ///
-/// Con una página visible, `2 * 7 + 1 = 15` páginas quedan protegidas. Esto
-/// evita parpadeos y recargas al hacer scroll rápido hacia arriba y abajo.
-pub const PROTECTED_RADIUS: usize = 7;
+/// La visible y una a cada lado: más, con páginas grandes, no entra en el límite.
+pub const PROTECTED_RADIUS: usize = 1;
 
 /// Altura máxima de una miniatura de portada (relación 2:3).
 const COVER_MAX_EDGE: u32 = 480;
@@ -62,6 +61,8 @@ struct CachedPage {
     tile_heights: Vec<usize>,
     image_height: usize,
     bytes: usize,
+    /// Como en [`crate::reader::page_image::PageImage::target`].
+    target: Option<u32>,
     last_used: u64,
 }
 
@@ -129,6 +130,15 @@ impl PageCache {
         self.entries.contains_key(&page)
     }
 
+    /// Falta la página, o se hizo para otro ancho. Mientras llega la nueva
+    /// se sigue mostrando la anterior.
+    pub fn needs(&self, page: usize, width: u32) -> bool {
+        match self.entries.get(&page) {
+            Some(entry) => entry.target.is_some_and(|target| target != width),
+            None => true,
+        }
+    }
+
     fn bytes_used(&self) -> usize {
         self.entries.values().map(|entry| entry.bytes).sum()
     }
@@ -137,7 +147,13 @@ impl PageCache {
     ///
     /// Si la imagen es más ancha que `max_texture_side`, se reduce de forma
     /// uniforme (conservando aspecto) antes de subirla.
-    pub fn insert_page(&mut self, ctx: &Context, page: usize, image: RgbaImage) {
+    pub fn insert_page(
+        &mut self,
+        ctx: &Context,
+        page: usize,
+        image: RgbaImage,
+        target: Option<u32>,
+    ) {
         let max_side = ctx.input(|input| input.max_texture_side).max(1);
         let image = fit_within_texture_side(image, max_side);
         let width = image.width() as usize;
@@ -177,7 +193,8 @@ impl PageCache {
         }
 
         self.clock += 1;
-        let bytes = width.saturating_mul(height).saturating_mul(4);
+        // Los mipmaps suman un tercio.
+        let bytes = width.saturating_mul(height).saturating_mul(4) / 3 * 4;
         self.entries.insert(
             page,
             CachedPage {
@@ -185,6 +202,7 @@ impl PageCache {
                 tile_heights,
                 image_height: height,
                 bytes,
+                target,
                 last_used: self.clock,
             },
         );
@@ -221,13 +239,13 @@ impl PageCache {
     ///
     /// Nunca expulsa páginas dentro de `[visible_first - radio, visible_last + radio]`,
     /// aunque eso implique superar temporalmente el límite blando.
-    pub fn evict(&mut self, visible_first: usize, visible_last: usize) -> usize {
+    pub fn evict(&mut self, visible_first: usize, visible_last: usize) -> Vec<usize> {
         let visible_first = visible_first.min(visible_last);
         let visible_last = visible_last.max(visible_first);
         let protected_start = visible_first.saturating_sub(self.policy.protected_radius);
         let protected_end = visible_last.saturating_add(self.policy.protected_radius);
         let center_twice = visible_first.saturating_add(visible_last);
-        let mut removed = 0;
+        let mut removed = Vec::new();
 
         loop {
             let total_pages = self.entries.len();
@@ -254,7 +272,7 @@ impl PageCache {
             };
 
             if self.entries.remove(&victim).is_some() {
-                removed += 1;
+                removed.push(victim);
             }
         }
 
@@ -524,10 +542,10 @@ mod tests {
     #[test]
     fn victim_is_never_inside_protected_window() {
         let candidates: Vec<_> = (0..40).map(|page| candidate(page, page as u64)).collect();
-        // Visible = 20, radio = 7 → protegidas [13, 27] (15 páginas).
+        // Visible = 20 → protegidas [19, 21].
         let protected_start = 20 - PROTECTED_RADIUS;
         let protected_end = 20 + PROTECTED_RADIUS;
-        assert_eq!(protected_end - protected_start + 1, 15);
+        assert_eq!(protected_end - protected_start + 1, 3);
 
         let victim = pick_victim(&candidates, protected_start, protected_end, 40).unwrap();
         assert_eq!(victim, 0, "debe expulsar la página más lejana");
@@ -640,11 +658,36 @@ mod tests {
     }
 
     #[test]
-    fn default_policy_protects_at_least_fifteen_pages() {
-        let policy = CachePolicy::default();
-        assert!(policy.soft_limit_pages > policy.protected_radius * 2 + 1);
-        assert_eq!(policy.protected_radius * 2 + 1, 15);
-        assert_eq!(policy.soft_limit_pages, 28);
+    fn thirty_long_strips_stay_within_the_limit() {
+        let ctx = Context::default();
+        let mut cache = PageCache::default();
+        let strip = RgbaImage::new(800, 10_000);
+        let one = 800 * 10_000 * 4 / 3 * 4;
+        for page in 0..30 {
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                cache.insert_page(ui.ctx(), page, strip.clone(), None);
+            });
+            output.textures_delta.clear();
+            cache.evict(page, page);
+            assert!(cache.bytes_used() <= DEFAULT_SOFT_LIMIT_BYTES + 3 * one);
+            assert!(cache.contains(page));
+        }
+        assert!(cache.bytes_used() <= DEFAULT_SOFT_LIMIT_BYTES);
+    }
+
+    #[test]
+    fn a_page_made_for_another_width_is_needed_again() {
+        let ctx = Context::default();
+        let mut cache = PageCache::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            cache.insert_page(ui.ctx(), 0, RgbaImage::new(8, 8), Some(768));
+            cache.insert_page(ui.ctx(), 1, RgbaImage::new(8, 8), None);
+        });
+        output.textures_delta.clear();
+        assert!(!cache.needs(0, 768));
+        assert!(cache.needs(0, 1024));
+        assert!(!cache.needs(1, 1024), "la original no tiene más detalle");
+        assert!(cache.needs(2, 768));
     }
 
     #[test]
@@ -660,11 +703,11 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| {
             // Tira alta: 600x3000 → tiles de 1024, 1024 y 952 px de alto.
             let tall = RgbaImage::from_pixel(600, 3000, image::Rgba([10, 20, 30, 255]));
-            cache.insert_page(ui.ctx(), 0, tall);
+            cache.insert_page(ui.ctx(), 0, tall, None);
 
             // Imagen más ancha que el límite: 2048x512 → 1024x256.
             let wide = RgbaImage::from_pixel(2048, 512, image::Rgba([40, 50, 60, 255]));
-            cache.insert_page(ui.ctx(), 1, wide);
+            cache.insert_page(ui.ctx(), 1, wide, None);
         });
         output.textures_delta.clear();
 
@@ -692,7 +735,7 @@ mod tests {
         assert_eq!(wide.tiles[0].resolution(), [1024, 256]);
 
         // Con solo dos páginas no se supera ningún límite blando.
-        assert_eq!(cache.evict(0, 0), 0);
+        assert!(cache.evict(0, 0).is_empty());
         assert_eq!(cache.entries.len(), 2);
     }
 }

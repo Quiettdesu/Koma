@@ -4,6 +4,7 @@ use std::ops::Range;
 
 use eframe::egui::{Pos2, Rect, pos2};
 use image::RgbaImage;
+use image::imageops::FilterType;
 
 /// Página entera en coordenadas de textura.
 pub const FULL_PAGE: Rect = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
@@ -22,10 +23,12 @@ pub struct PageImage {
     /// Zona con contenido, sin los bordes lisos (0..1).
     pub content: Rect,
     pub inverted: bool,
+    /// Ancho pedido si se redujo o se dibujó a medida; `None` si es el original.
+    pub target: Option<u32>,
 }
 
 impl PageImage {
-    pub fn new(mut image: RgbaImage, inverted: bool) -> Self {
+    pub fn new(mut image: RgbaImage, inverted: bool, target: Option<u32>) -> Self {
         let content = content_rect(&image);
         if inverted {
             invert_lightness(&mut image);
@@ -34,8 +37,20 @@ impl PageImage {
             image,
             content,
             inverted,
+            target,
         }
     }
+}
+
+/// Reduce una imagen que sea más de 1,5 veces más ancha que lo que se ve.
+pub fn fit_to_width(image: RgbaImage, width: u32) -> (RgbaImage, Option<u32>) {
+    let (w, h) = image.dimensions();
+    if u64::from(w) * 2 <= u64::from(width) * 3 {
+        return (image, None);
+    }
+    let height = (u64::from(h) * u64::from(width) / u64::from(w)).max(1) as u32;
+    let small = image::imageops::resize(&image, width, height, FilterType::Triangle);
+    (small, Some(width))
 }
 
 /// Invierte claros y oscuros conservando el tono: el papel queda negro y un

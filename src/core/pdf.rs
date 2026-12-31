@@ -5,7 +5,9 @@ use std::fmt;
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+use std::thread;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
@@ -16,12 +18,14 @@ use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use image::RgbaImage;
 
-/// Ancho en píxeles de una página dibujada para leer.
+/// Ancho máximo en píxeles de una página dibujada para leer.
 pub const PAGE_WIDTH: u32 = 2000;
 /// Tope de alto, para páginas muy alargadas.
 const MAX_HEIGHT: f32 = 8000.0;
 /// El archivo entero se carga en memoria.
 const MAX_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// Cada cuántas páginas se tira la caché de dibujo, para que no crezca sin fin.
+const RENDERS_PER_CACHE: usize = 50;
 /// Topes del índice, contra PDF mal formados.
 const MAX_OUTLINE_ENTRIES: usize = 2000;
 const MAX_DEPTH: usize = 8;
@@ -37,7 +41,15 @@ pub struct OutlineEntry {
 /// Un PDF que se lee del disco la primera vez que hace falta.
 pub struct PdfDoc {
     pub path: PathBuf,
-    pdf: OnceLock<Result<Pdf, std::string::String>>,
+    pdf: OnceLock<Result<Arc<Pdf>, std::string::String>>,
+    /// Hilo que dibuja, con su caché; termina al soltar el documento.
+    renderer: OnceLock<Sender<RenderJob>>,
+}
+
+struct RenderJob {
+    page: usize,
+    target_width: u32,
+    reply: Sender<Result<RgbaImage, std::string::String>>,
 }
 
 impl fmt::Debug for PdfDoc {
@@ -51,10 +63,11 @@ impl PdfDoc {
         Self {
             path,
             pdf: OnceLock::new(),
+            renderer: OnceLock::new(),
         }
     }
 
-    fn pdf(&self) -> Result<&Pdf, std::string::String> {
+    fn pdf(&self) -> Result<&Arc<Pdf>, std::string::String> {
         self.pdf
             .get_or_init(|| {
                 let size = fs::metadata(&self.path)
@@ -70,7 +83,7 @@ impl PdfDoc {
                 if pdf.pages().is_empty() {
                     return Err("el PDF no tiene páginas".to_owned());
                 }
-                Ok(pdf)
+                Ok(Arc::new(pdf))
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -101,31 +114,26 @@ impl PdfDoc {
         }
     }
 
+    /// Dibuja la página en el hilo del documento; espera el resultado.
     pub fn render(&self, page: usize, target_width: u32) -> Result<RgbaImage, std::string::String> {
-        let (width, height) = self.page_size(page)?;
-        let scale = scale_for(width, height, target_width);
-        let pages = self.pdf()?.pages();
-        let page = pages.get(page).ok_or("página fuera de rango")?;
-        guard(|| {
-            let pixmap = render(
+        let pdf = Arc::clone(self.pdf()?);
+        let renderer = self.renderer.get_or_init(|| {
+            let (tx, rx) = mpsc::channel();
+            let _ = thread::Builder::new()
+                .name("koma-pdf".into())
+                .spawn(move || render_jobs(&pdf, &rx));
+            tx
+        });
+        let stopped = || "no se pudo dibujar la página".to_owned();
+        let (reply, result) = mpsc::channel();
+        renderer
+            .send(RenderJob {
                 page,
-                &RenderCache::new(),
-                &InterpreterSettings::default(),
-                &RenderSettings::default(),
-                &PixmapSettings {
-                    x_scale: scale,
-                    y_scale: scale,
-                    bg_color: WHITE,
-                },
-            );
-            // Fondo opaco: el alfa premultiplicado coincide con el normal.
-            RgbaImage::from_raw(
-                u32::from(pixmap.width()),
-                u32::from(pixmap.height()),
-                pixmap.data_as_u8_slice().to_vec(),
-            )
-        })?
-        .ok_or_else(|| "no se pudo dibujar la página".to_owned())
+                target_width,
+                reply,
+            })
+            .map_err(|_| stopped())?;
+        result.recv().map_err(|_| stopped())?
     }
 
     /// Índice del libro; vacío si no trae o no se entiende.
@@ -135,6 +143,58 @@ impl PdfDoc {
         };
         guard(|| read_outline(pdf)).unwrap_or_default()
     }
+}
+
+/// `RenderCache` no se puede mandar entre hilos: vive y muere en este.
+fn render_jobs(pdf: &Pdf, jobs: &Receiver<RenderJob>) {
+    loop {
+        let cache = RenderCache::new();
+        for _ in 0..RENDERS_PER_CACHE {
+            let Ok(job) = jobs.recv() else {
+                return;
+            };
+            let result = render_page(pdf, &cache, job.page, job.target_width);
+            let failed = result.is_err();
+            let _ = job.reply.send(result);
+            if failed {
+                break; // Tras un fallo la caché puede haber quedado a medias.
+            }
+        }
+    }
+}
+
+fn render_page<'a>(
+    pdf: &'a Pdf,
+    cache: &RenderCache<'a>,
+    page: usize,
+    target_width: u32,
+) -> Result<RgbaImage, std::string::String> {
+    let page = pdf.pages().get(page).ok_or("página fuera de rango")?;
+    let (width, height) = page.render_dimensions();
+    if width < 1.0 || height < 1.0 {
+        return Err("página sin tamaño".to_owned());
+    }
+    let scale = scale_for(width, height, target_width);
+    guard(|| {
+        let pixmap = render(
+            page,
+            cache,
+            &InterpreterSettings::default(),
+            &RenderSettings::default(),
+            &PixmapSettings {
+                x_scale: scale,
+                y_scale: scale,
+                bg_color: WHITE,
+            },
+        );
+        // Fondo opaco: el alfa premultiplicado coincide con el normal.
+        RgbaImage::from_raw(
+            u32::from(pixmap.width()),
+            u32::from(pixmap.height()),
+            pixmap.data_as_u8_slice().to_vec(),
+        )
+    })?
+    .ok_or_else(|| "no se pudo dibujar la página".to_owned())
 }
 
 /// Un PDF malformado no debe tirar el hilo que lo está leyendo.

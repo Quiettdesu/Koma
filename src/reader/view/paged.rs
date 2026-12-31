@@ -322,6 +322,7 @@ impl ReaderState {
             .collect();
         let (height, mut widths) = spread_size(viewport, &shown, prefs.fit);
         let max_offset = (height - viewport.y).max(0.0);
+        self.shown_width = widths.iter().copied().fold(0.0, f32::max);
         let mut key_step = self.take_key_scroll(ctx);
         let offset = self.paged.as_ref().map_or(0.0, |state| state.offset);
         let mut turn = false;
@@ -387,7 +388,9 @@ impl ReaderState {
         }
 
         self.ensure_pages_loaded(ctx, first_item, last_item);
-        if first + count + PREFETCH_AFTER >= aspects.len() && chapter + 1 < self.chapter_count() {
+        if first + count + PREFETCH_AFTER * count >= aspects.len()
+            && chapter + 1 < self.chapter_count()
+        {
             self.prefetch_chapter(chapter + 1, ctx);
         }
         // Paginado no guarda altura dentro de la página.

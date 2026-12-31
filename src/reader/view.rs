@@ -2,6 +2,7 @@
 //! puntos al 100 %, sin pasar el ancho de la ventana), scroll vertical continuo entre capítulos remotos, navegación
 //! anterior/siguiente y progreso exacto por capítulo.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -14,7 +15,7 @@ use image::RgbaImage;
 
 use crate::core::cache::{DiskCache, cleanup_stale_temp_files};
 use crate::core::models::LibraryItem;
-use crate::core::pdf::OutlineEntry;
+use crate::core::pdf::{OutlineEntry, PAGE_WIDTH};
 use crate::core::settings::{
     DEFAULT_READER_ZOOM, DEFAULT_SCROLL_STEP, DEFAULT_WHEEL_STEP, Language, MAX_READER_ZOOM,
     MAX_SCROLL_STEP, MAX_WHEEL_STEP, MIN_READER_ZOOM, MIN_SCROLL_STEP, MIN_WHEEL_STEP,
@@ -26,7 +27,7 @@ use crate::reader::chrome::{self, ChapterNav, Tools, TopBar};
 use crate::reader::highlight::{Clear, Highlighter, Highlights, Placement, Tool};
 use crate::reader::keys::{Action, Keys};
 use crate::reader::options::{AutoScroll, Controls, ViewExtras};
-use crate::reader::page_image::{FULL_PAGE, PageImage};
+use crate::reader::page_image::{FULL_PAGE, PageImage, fit_to_width};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
 use crate::repos::suwayomi::{SuwayomiClient, get_absolute_bytes, image_client};
 use crate::ui::Palette;
@@ -42,12 +43,9 @@ mod paged;
 /// Relación de aspecto usada cuando una página aún no tiene dimensiones reales.
 const FALLBACK_ASPECT: f32 = 1.4;
 
-/// Páginas que se precargan antes y después de la ventana visible.
-const PREFETCH_BEFORE: usize = 2;
-const PREFETCH_AFTER: usize = 3;
-/// Cuántos ítems (páginas/separadores) se inspeccionan alrededor de lo visible
-/// para precargar páginas.
-const PREFETCH_ITEM_WINDOW: usize = 6;
+/// Pliegos que se precargan atrás y adelante de lo visible.
+const PREFETCH_BEFORE: usize = 1;
+const PREFETCH_AFTER: usize = 2;
 
 /// Distancia (px de contenido) antes del final cargado en la que se empieza a
 /// pedir el capítulo siguiente.
@@ -401,6 +399,7 @@ enum PagePriority {
 struct RemotePageRequest {
     id: u64,
     key: usize,
+    width: u32,
     url: String,
 }
 
@@ -557,7 +556,9 @@ impl RemotePageLoader {
                             .map(|client| fetch_remote_page(client, &request.url, disk.as_deref()))
                             .unwrap_or_else(|| Err("cliente HTTP no disponible".to_owned()))
                             .map(|(image, size)| {
-                                (PageImage::new(image, invert.load(Ordering::Relaxed)), size)
+                                let (image, target) = fit_to_width(image, request.width);
+                                let inverted = invert.load(Ordering::Relaxed);
+                                (PageImage::new(image, inverted, target), size)
                             });
                         queue.finish(request.key, request.id);
                         let _ = result_tx.send(RemotePageMsg {
@@ -577,13 +578,18 @@ impl RemotePageLoader {
         }
     }
 
-    fn request(&mut self, key: usize, url: String, priority: PagePriority) {
+    fn request(&mut self, key: usize, url: String, width: u32, priority: PagePriority) {
         if let Some(&(_, existing_priority)) = self.pending.get(&key)
             && existing_priority >= priority
         {
             return;
         }
-        let request = RemotePageRequest { id: 0, key, url };
+        let request = RemotePageRequest {
+            id: 0,
+            key,
+            width,
+            url,
+        };
         if let Some(id) = self.queue.enqueue(request, priority) {
             self.pending.insert(key, (id, priority));
         }
@@ -708,6 +714,11 @@ pub struct ReaderState {
     invert: Arc<AtomicBool>,
     /// Presente solo en capítulos remotos: descarga páginas en segundo plano.
     remote_loader: Option<RemotePageLoader>,
+    /// Ancho en puntos con que se muestra una página entera.
+    shown_width: f32,
+    /// Primera y última página visibles, y las que no entraron desde entonces.
+    shown_keys: Option<(usize, usize)>,
+    dropped: HashSet<usize>,
     zoom: f32,
     zoom_wheel_accum: f32,
     zoom_anchor: Option<ZoomAnchor>,
@@ -807,6 +818,9 @@ impl ReaderState {
             crops: HashMap::new(),
             invert: Arc::default(),
             remote_loader: None,
+            shown_width: PAGE_BASE_WIDTH,
+            shown_keys: None,
+            dropped: HashSet::new(),
             zoom: normalize_zoom(zoom),
             zoom_wheel_accum: 0.0,
             zoom_anchor: None,
@@ -968,6 +982,9 @@ impl ReaderState {
                 &invert,
             )),
             invert,
+            shown_width: PAGE_BASE_WIDTH,
+            shown_keys: None,
+            dropped: HashSet::new(),
             zoom: normalize_zoom(zoom),
             zoom_wheel_accum: 0.0,
             zoom_anchor: None,
@@ -1453,6 +1470,7 @@ impl ReaderState {
         if self.invert.swap(invert, Ordering::Relaxed) != invert {
             // Hay que volver a decodificar las páginas en el otro sentido.
             self.cache.clear();
+            self.dropped.clear();
         }
         if let Some(target) = requested_zoom {
             self.set_zoom_from_button(target, &mut outcome);
@@ -1876,9 +1894,14 @@ impl ReaderState {
                         }
                     }
                     if image.inverted == self.invert.load(Ordering::Relaxed) {
-                        let found = self.crops.insert(message.key, image.content);
-                        aspects_changed |= self.crop && found != Some(image.content);
-                        self.cache.insert_page(ctx, message.key, image.image);
+                        // El recorte se fija con la primera medida: si cambiara con
+                        // cada ancho, el ancho a pedir podría no estabilizarse.
+                        if let Entry::Vacant(slot) = self.crops.entry(message.key) {
+                            slot.insert(image.content);
+                            aspects_changed |= self.crop;
+                        }
+                        self.cache
+                            .insert_page(ctx, message.key, image.image, image.target);
                     }
                     self.failed_pages.remove(&message.key);
                 }
@@ -1907,9 +1930,11 @@ impl ReaderState {
                         // Si el filtro cambió mientras se decodificaba, se
                         // descarta y se vuelve a pedir.
                         Ok(image) if image.inverted == self.invert.load(Ordering::Relaxed) => {
-                            let found = self.crops.insert(key, image.content);
-                            changed |= self.crop && found != Some(image.content);
-                            self.cache.insert_page(ctx, key, image.image);
+                            if let Entry::Vacant(slot) = self.crops.entry(key) {
+                                slot.insert(image.content);
+                                changed |= self.crop;
+                            }
+                            self.cache.insert_page(ctx, key, image.image, image.target);
                         }
                         Ok(_) => {}
                         Err(error) => {
@@ -2179,6 +2204,7 @@ impl ReaderState {
             let column_width = column_width_for(viewport_width, self.zoom);
             let specs = self.layout_specs();
             let relaid_out = self.layout.recompute(&specs, column_width);
+            self.shown_width = column_width;
             let (first, last) = self.layout.visible_range(viewport.min.y, viewport.max.y);
 
             self.ensure_pages_loaded(ctx, first, last);
@@ -2341,9 +2367,9 @@ impl ReaderState {
     fn report_page(&mut self, item_index: usize, outcome: &mut ReaderOutcome) {
         self.current_item = Some(item_index);
         let ReaderItem::Page {
-            key,
             chapter_pos,
             page_index,
+            ..
         } = self.items[item_index].clone()
         else {
             return;
@@ -2371,11 +2397,6 @@ impl ReaderState {
                 permille: self.permille,
             });
         }
-
-        // La ventana protegida de la caché (±7 páginas) garantiza al menos 15
-        // páginas alrededor de la activa.
-        self.cache
-            .evict(key.saturating_sub(1), key.saturating_add(1));
     }
 
     /// Colores alrededor de las páginas.
@@ -2500,31 +2521,57 @@ impl ReaderState {
         }
     }
 
+    /// Ancho en píxeles con que conviene dibujar una página: lo que se ve por
+    /// la escala de la pantalla, en pasos de 256 para no redibujar de a poco.
+    fn render_width(&self, ctx: &Context, key: usize) -> u32 {
+        let pixels = self.shown_width * ctx.pixels_per_point() / self.page_uv(key).width();
+        ((pixels / 256.0).ceil() as u32)
+            .saturating_mul(256)
+            .clamp(256, PAGE_WIDTH)
+    }
+
     /// Carga páginas visibles y precarga las cercanas.
     fn ensure_pages_loaded(&mut self, ctx: &Context, visible_first: usize, visible_last: usize) {
         if self.items.is_empty() {
             return;
         }
-        let start = visible_first.saturating_sub(PREFETCH_ITEM_WINDOW.min(PREFETCH_BEFORE + 4));
-        let end = visible_last
-            .saturating_add(PREFETCH_ITEM_WINDOW.min(PREFETCH_AFTER + 3))
-            .min(self.items.len().saturating_sub(1));
-
-        let mut visible_keys = Vec::new();
-        let mut prefetch_keys = Vec::new();
+        // En paginado se precarga por pliegos; en continuo, por páginas.
         let last_visible = visible_last.min(self.items.len() - 1);
-        for item in self.items.iter().take(last_visible + 1).skip(visible_first) {
-            if let ReaderItem::Page { key, .. } = item {
-                visible_keys.push(*key);
+        let visible_first = visible_first.min(last_visible);
+        let spread = if self.paged.is_some() {
+            last_visible - visible_first + 1
+        } else {
+            1
+        };
+        let start = visible_first.saturating_sub(PREFETCH_BEFORE * spread);
+        let end = last_visible
+            .saturating_add(PREFETCH_AFTER * spread)
+            .min(self.items.len() - 1);
+
+        let page_key = |index: usize| match self.items[index] {
+            ReaderItem::Page { key, .. } => Some(key),
+            _ => None,
+        };
+        let visible_keys: Vec<usize> = (visible_first..=last_visible)
+            .filter_map(page_key)
+            .collect();
+        // Primero lo que viene, después lo que quedó atrás.
+        let prefetch_keys: Vec<usize> = (last_visible + 1..=end)
+            .chain((start..visible_first).rev())
+            .filter_map(page_key)
+            .collect();
+
+        let shown = visible_keys
+            .first()
+            .copied()
+            .zip(visible_keys.last().copied());
+        if let Some((first, last)) = shown {
+            if self.shown_keys != shown {
+                self.shown_keys = shown;
+                self.dropped.clear();
             }
-        }
-        for (index, item) in self.items.iter().enumerate().take(end + 1).skip(start) {
-            if index >= visible_first && index <= visible_last {
-                continue;
-            }
-            if let ReaderItem::Page { key, .. } = item {
-                prefetch_keys.push(*key);
-            }
+            // Lo que no entra no se vuelve a precargar hasta cambiar de página.
+            self.dropped.extend(self.cache.evict(first, last));
         }
 
         let mut visible_remote = Vec::new();
@@ -2532,20 +2579,24 @@ impl ReaderState {
         let mut local_keys = Vec::new();
         for (keys, is_prefetch) in [(visible_keys, false), (prefetch_keys, true)] {
             for key in keys {
-                if self.cache.contains(key) || self.failed_pages.contains_key(&key) {
+                let width = self.render_width(ctx, key);
+                if !self.cache.needs(key, width)
+                    || self.failed_pages.contains_key(&key)
+                    || (is_prefetch && self.dropped.contains(&key))
+                {
                     continue;
                 }
                 match &self.session {
                     ReaderSession::Remote(remote) => {
                         if let Some(url) = remote.urls.get(&key) {
                             if is_prefetch {
-                                prefetch_remote.push((key, url.clone()));
+                                prefetch_remote.push((key, url.clone(), width));
                             } else {
-                                visible_remote.push((key, url.clone()));
+                                visible_remote.push((key, url.clone(), width));
                             }
                         }
                     }
-                    ReaderSession::Local(_) => local_keys.push(key),
+                    ReaderSession::Local(_) => local_keys.push((key, width)),
                 }
             }
         }
@@ -2554,17 +2605,17 @@ impl ReaderState {
             // Descarta prefetch viejo; lo visible entra con prioridad alta y
             // puede promover una página que ya estuviera en prefetch.
             loader.cancel_prefetch();
-            for (key, url) in visible_remote {
-                loader.request(key, url, PagePriority::Visible);
+            for (key, url, width) in visible_remote {
+                loader.request(key, url, width, PagePriority::Visible);
             }
-            for (key, url) in prefetch_remote {
-                loader.request(key, url, PagePriority::Prefetch);
+            for (key, url, width) in prefetch_remote {
+                loader.request(key, url, width, PagePriority::Prefetch);
             }
         }
 
         if let ReaderSession::Local(local) = &mut self.session {
             // `local_keys` trae primero las visibles.
-            for key in local_keys {
+            for (key, width) in local_keys {
                 if local.in_flight.len() >= LOCAL_IN_FLIGHT {
                     break;
                 }
@@ -2583,9 +2634,9 @@ impl ReaderState {
                 let ctx = ctx.clone();
                 let invert = Arc::clone(&self.invert);
                 local.pool.spawn(move || {
-                    let result = source
-                        .rgba(page)
-                        .map(|image| PageImage::new(image, invert.load(Ordering::Relaxed)));
+                    let result = source.rgba(page, width).map(|(image, target)| {
+                        PageImage::new(image, invert.load(Ordering::Relaxed), target)
+                    });
                     let _ = tx.send(LocalMsg::Page { key, result });
                     ctx.request_repaint();
                 });
@@ -3882,6 +3933,7 @@ mod tests {
         let request = |key: usize| RemotePageRequest {
             id: 0,
             key,
+            width: 1024,
             url: format!("http://server/page/{key}.png"),
         };
         assert!(queue.enqueue(request(1), PagePriority::Prefetch).is_some());
