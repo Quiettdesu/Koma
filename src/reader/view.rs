@@ -65,10 +65,12 @@ pub const PAGE_DISK_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
 const REMOTE_PAGE_WORKERS: usize = 3;
 
 /// Capítulo remoto tal como lo conoce Explorar/el lector.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RemoteChapterInfo {
     pub id: i64,
     pub name: String,
+    /// Número de capítulo de la fuente, si lo informa.
+    pub number: Option<f32>,
 }
 
 /// Petición para abrir un capítulo remoto en el lector continuo.
@@ -887,6 +889,7 @@ impl ReaderState {
         let mut chapters = open.chapters;
         if chapters.is_empty() {
             chapters.push(RemoteChapterInfo {
+                number: None,
                 id: open.start_chapter_id,
                 name: if open.start_chapter_name.trim().is_empty() {
                     "Capítulo".to_owned()
@@ -905,6 +908,7 @@ impl ReaderState {
                     open.start_chapter_name.clone()
                 };
                 chapters.push(RemoteChapterInfo {
+                    number: None,
                     id: open.start_chapter_id,
                     name: fallback_name,
                 });
@@ -3350,6 +3354,7 @@ mod tests {
             manga_id: 10,
             manga_title: "Serie".into(),
             chapters: vec![RemoteChapterInfo {
+                number: None,
                 id: 55,
                 name: "Capítulo 1".into(),
             }],
@@ -3575,10 +3580,12 @@ mod tests {
             manga_title: "Serie".into(),
             chapters: vec![
                 RemoteChapterInfo {
+                    number: None,
                     id: 55,
                     name: "Capítulo 1".into(),
                 },
                 RemoteChapterInfo {
+                    number: None,
                     id: 56,
                     name: "Capítulo 2".into(),
                 },
@@ -3860,6 +3867,7 @@ mod tests {
             manga_id: 1,
             manga_title: "Serie offline".into(),
             chapters: vec![RemoteChapterInfo {
+                number: None,
                 id: 10,
                 name: "Capítulo 1".into(),
             }],

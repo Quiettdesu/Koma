@@ -1,5 +1,6 @@
 //! Repositorios y conexión opcional con Suwayomi.
 
+pub mod anilist;
 pub mod images;
 pub mod opds;
 pub mod process;

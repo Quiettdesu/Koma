@@ -19,6 +19,7 @@ use crate::core::models::{LibraryData, RemoteBookmark, RemoteProgress};
 use crate::core::settings::{AppSettings, Language};
 use crate::core::workers::BgPool;
 pub use crate::reader::view::{RemoteChapterInfo, RemoteChapterOpen};
+use crate::repos::anilist::AniList;
 use crate::repos::images::{RemoteImageCache, remote_cover_key};
 use crate::repos::store::ReposStore;
 use crate::repos::suwayomi::{
@@ -274,6 +275,7 @@ impl ExploreView {
         go_extensions: &mut bool,
         go_settings: &mut bool,
         downloads: &mut Downloads,
+        anilist: &mut AniList,
         store: &mut ReposStore,
         books_dir: &Path,
     ) -> ExploreOutcome {
@@ -422,6 +424,7 @@ impl ExploreView {
                 toasts,
                 &mut outcome,
                 downloads,
+                anilist,
             );
             return outcome;
         }
@@ -1607,6 +1610,7 @@ impl ExploreView {
                     manga_title,
                     chapters: if ordered.is_empty() {
                         vec![RemoteChapterInfo {
+                            number: None,
                             id: pending.chapter_id,
                             name: chapter_name.clone(),
                         }]
@@ -1662,6 +1666,7 @@ impl ExploreView {
         toasts: &mut Toasts,
         outcome: &mut ExploreOutcome,
         downloads: &mut Downloads,
+        anilist: &mut AniList,
     ) {
         let mut mark: Option<(Vec<i64>, bool)> = None;
         let mut download: Option<DownloadAction> = None;
@@ -1884,8 +1889,18 @@ impl ExploreView {
                         info.push_str(&format!(" · {}: {last}", lang.pick("Último", "Latest")));
                     }
                     ui.label(RichText::new(info).size(11.5).color(palette.muted));
+                    anilist.show_link(ui, server_url, summary.id, &summary.title, palette, lang);
                 });
             });
+            // También cuenta lo marcado a mano y lo leído antes de vincular.
+            if let Some(number) = chapters_snapshot
+                .iter()
+                .filter(|chapter| read.contains(&chapter_key(chapter)))
+                .filter_map(|chapter| chapter.chapter_number)
+                .reduce(f32::max)
+            {
+                anilist.reached(server_url, summary.id, number);
+            }
 
             ui.add_space(14.0);
             ui.separator();
@@ -2552,6 +2567,7 @@ fn chapter_infos(chapters: &[Chapter]) -> Vec<RemoteChapterInfo> {
         .map(|chapter| RemoteChapterInfo {
             id: chapter.id,
             name: chapter_display_name(chapter),
+            number: chapter.chapter_number,
         })
         .collect()
 }
@@ -2570,6 +2586,7 @@ fn build_chapter_request(
         infos.push(RemoteChapterInfo {
             id: chapter.id,
             name: chapter_name.clone(),
+            number: chapter.chapter_number,
         });
     }
     RemoteChapterOpen {

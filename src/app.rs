@@ -42,6 +42,7 @@ use crate::reader::marks;
 use crate::reader::view::{
     LocalOpening, PAGE_DISK_CACHE_BYTES, PAGE_DISK_ENTRY_BYTES, ReaderProgress, ReaderState,
 };
+use crate::repos::anilist::AniList;
 use crate::repos::images::RemoteImageCache;
 use crate::repos::settings::RepoSettings;
 use crate::repos::store::ReposStore;
@@ -93,6 +94,8 @@ struct RemoteSession {
     server: String,
     manga_id: i64,
     manga_title: String,
+    /// Número de cada capítulo, para anotarlo en AniList al terminarlo.
+    numbers: Vec<(i64, f32)>,
 }
 
 /// Cambio de categorías pedido desde el menú de una tarjeta.
@@ -218,6 +221,7 @@ pub struct KomaApp {
     explore_view: ExploreView,
     updates: UpdateChecker,
     downloads: Downloads,
+    anilist: AniList,
     /// La búsqueda automática de novedades ya se hizo.
     updates_started: bool,
     settings: AppSettings,
@@ -248,6 +252,7 @@ impl KomaApp {
         configure_fonts(ctx);
 
         let paths = AppPaths::discover();
+        let anilist = AniList::new(&paths.data_dir);
         let mut toasts = Toasts::new();
 
         let mut library = match load_json::<LibraryData>(&paths.library_file) {
@@ -330,6 +335,7 @@ impl KomaApp {
             explore_view,
             updates: UpdateChecker::new(),
             downloads: Downloads::new(),
+            anilist,
             updates_started: false,
             settings_saved: settings.clone(),
             settings_unsaved: false,
@@ -871,6 +877,10 @@ impl KomaApp {
 
                     settings_card(ui, &palette, |ui| self.show_backup(ui));
                     settings_card(ui, &palette, |ui| self.show_sync(ui));
+                    let lang = self.settings.language;
+                    settings_card(ui, &palette, |ui| {
+                        self.anilist.show_settings(ui, &palette, lang)
+                    });
 
                     // Toda la gestión de Repositorios y servidor vive en Ajustes.
                     self.repo_settings.show(
@@ -1609,6 +1619,7 @@ impl KomaApp {
             &mut go_extensions,
             &mut go_settings,
             &mut self.downloads,
+            &mut self.anilist,
             &mut self.repos_store,
             &self.paths.books_dir(),
         );
@@ -1851,6 +1862,11 @@ impl KomaApp {
             server: open.server.clone(),
             manga_id: open.manga_id,
             manga_title: open.manga_title.clone(),
+            numbers: open
+                .chapters
+                .iter()
+                .filter_map(|chapter| Some((chapter.id, chapter.number?)))
+                .collect(),
         };
         match ReaderState::open_remote_with_options(
             ctx,
@@ -1894,6 +1910,12 @@ impl KomaApp {
             let Some(chapter_id) = progress.chapter_id else {
                 return false;
             };
+            if progress.page.saturating_add(1) >= progress.total_pages
+                && let Some((_, number)) = remote.numbers.iter().find(|(id, _)| *id == chapter_id)
+            {
+                self.anilist
+                    .reached(&remote.server, remote.manga_id, *number);
+            }
             let title = format!("{} — {}", remote.manga_title, progress.chapter_name);
             let turned = self.library.set_remote_progress(
                 &remote.server,
@@ -2177,6 +2199,9 @@ impl eframe::App for KomaApp {
         self.poll_opening(&ctx);
         self.poll_updates(&ctx);
         self.poll_downloads(&ctx);
+        for error in self.anilist.tick(&ctx) {
+            self.toasts.warn(error);
+        }
         self.poll_books(&ctx);
 
         if self.book.is_some() {

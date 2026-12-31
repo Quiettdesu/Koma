@@ -29,6 +29,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
 - Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
 - Zoom, pantalla completa y velocidad de scroll configurable.
+- AniList: se conecta en **Ajustes**, se vincula cada serie de Suwayomi desde su detalle y Koma anota en tu lista el último capítulo leído. Nunca baja lo que ya figura allí.
 - Sincronización del progreso y los marcadores entre computadoras con una carpeta compartida (Syncthing, Dropbox…): se elige en **Ajustes**. Cada cómic se reconoce por su nombre y el de su carpeta contenedora; los PDF y EPUB, con el nombre alcanza.
 - Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
 - Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
@@ -132,6 +133,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Night filters: dim, warm or inverted (artwork keeps its hues).
 - Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
 - Zoom, fullscreen and configurable scroll speed.
+- AniList: connect it in **Settings**, link each Suwayomi series from its details page, and Koma records the last chapter you read on your list. It never lowers what is already there.
 - Progress and bookmarks sync between computers through a shared folder (Syncthing, Dropbox…), chosen in **Settings**. Each comic is matched by its name and its parent folder's name; PDFs and EPUBs by file name alone.
 - Bookmarks with notes in your library's books and comics (`D` bookmarks, `L` opens the list).
 - Keyboard shortcuts for all of the above: `?` opens the help, where you can change them (also from Settings).
