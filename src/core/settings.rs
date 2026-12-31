@@ -69,6 +69,16 @@ impl Default for PagedPrefs {
     }
 }
 
+impl PagedPrefs {
+    /// Como abre un PDF: dos páginas, la portada sola y de izquierda a derecha.
+    pub const PDF: Self = Self {
+        rtl: false,
+        double: true,
+        shift: false,
+        fit: PageFit::Height,
+    };
+}
+
 /// Filtro de las páginas para leer de noche.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -430,6 +440,15 @@ impl AppSettings {
         }
     }
 
+    /// Como `reading_mode`, para un PDF: sin elección a mano, doble página.
+    pub fn pdf_reading_mode(&self, key: &str) -> Option<PagedPrefs> {
+        if self.paged_series.contains_key(key) || self.continuous_series.contains(key) {
+            self.reading_mode(key, false)
+        } else {
+            Some(PagedPrefs::PDF)
+        }
+    }
+
     pub fn choose_reading_mode(&mut self, key: String, mode: Option<PagedPrefs>) {
         match mode {
             Some(prefs) => {
@@ -712,5 +731,12 @@ mod tests {
         };
         settings.choose_reading_mode("a".into(), Some(double));
         assert_eq!(settings.reading_mode("a", false), Some(double));
+        // Un PDF abre en doble página, salvo que se haya elegido otra cosa.
+        assert_eq!(
+            settings.pdf_reading_mode("nuevo.pdf"),
+            Some(PagedPrefs::PDF)
+        );
+        settings.choose_reading_mode("nuevo.pdf".into(), None);
+        assert_eq!(settings.pdf_reading_mode("nuevo.pdf"), None);
     }
 }

@@ -6,6 +6,7 @@ use super::{FALLBACK_ASPECT, PREFETCH_AFTER, ReaderItem, ReaderOutcome, ReaderSt
 use crate::core::settings::{Language, PageFit, PagedPrefs};
 use crate::ui::Palette;
 use crate::ui::widgets::compact_button;
+use eframe::egui::containers::menu::MenuButton;
 
 /// Puntos de un panel táctil que equivalen a una muesca de la rueda.
 const WHEEL_NOTCH_POINTS: f32 = 50.0;
@@ -445,44 +446,44 @@ impl ReaderState {
                 ..prefs
             }));
         }
-        let pages = if prefs.double {
-            lang.pick("Doble página", "Double page")
-        } else {
-            lang.pick("Una página", "Single page")
-        };
-        if button(
-            ui,
-            pages,
+        // (etiqueta, doble, portada en pareja)
+        let layouts = [
+            (lang.pick("Una página", "Single page"), false, false),
+            (lang.pick("Dos páginas", "Two pages"), true, true),
+            (
+                lang.pick("Dos páginas, portada sola", "Two pages, cover alone"),
+                true,
+                false,
+            ),
+        ];
+        let current = layouts
+            .iter()
+            .find(|(_, double, shift)| {
+                *double == prefs.double && (!prefs.double || *shift == prefs.shift)
+            })
+            .map_or("", |layout| layout.0);
+        let hint = format!(
+            "{} ({}: {})",
             lang.pick("Páginas por pantalla", "Pages per screen"),
-        ) {
-            request = Some(Some(PagedPrefs {
-                double: !prefs.double,
-                ..prefs
-            }));
-        }
-        if prefs.double {
-            let cover = if prefs.shift {
-                lang.pick("Portada en pareja", "Cover paired")
-            } else {
-                lang.pick("Portada sola", "Cover alone")
-            };
-            if button(
-                ui,
-                cover,
-                &format!(
-                    "{} ({})",
-                    lang.pick("Correr las parejas", "Shift the page pairs"),
-                    self.keys
-                        .get(crate::reader::keys::Action::Shift)
-                        .symbol_or_name()
-                ),
-            ) {
-                request = Some(Some(PagedPrefs {
-                    shift: !prefs.shift,
-                    ..prefs
-                }));
-            }
-        }
+            lang.pick("correr las parejas", "shift the page pairs"),
+            self.keys
+                .get(crate::reader::keys::Action::Shift)
+                .symbol_or_name()
+        );
+        MenuButton::from_button(compact_button(current, palette))
+            .ui(ui, |ui| {
+                for (label, double, shift) in layouts {
+                    if ui.selectable_label(label == current, label).clicked() {
+                        request = Some(Some(PagedPrefs {
+                            double,
+                            shift,
+                            ..prefs
+                        }));
+                    }
+                }
+            })
+            .0
+            .on_hover_text(hint);
         let (fit, other) = match prefs.fit {
             PageFit::Height => (lang.pick("Ajustar: alto", "Fit: height"), PageFit::Width),
             PageFit::Width => (lang.pick("Ajustar: ancho", "Fit: width"), PageFit::Height),

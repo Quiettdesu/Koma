@@ -20,7 +20,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 **Lector**
 - Lectura continua (webtoon) que encadena el capítulo siguiente.
-- Modo paginado para manga: derecha a izquierda, doble página (con `O` se corre el emparejado), ajuste a lo alto o a lo ancho.
+- Modo paginado para manga: derecha a izquierda, una página, dos páginas o dos páginas con la portada sola (con `O` se alterna entre estas dos), ajuste a lo alto o a lo ancho. Los PDF abren en dos páginas con la portada sola, de izquierda a derecha.
 - Cada serie local abre sola en su modo (un manga, paginado; las tiras largas, continuo) y recuerda el que elijas.
 - Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
 - Controles ocultos mientras leés: aparecen al llevar el mouse arriba o abajo (`H` los deja fijos), con barra para saltar de página.
@@ -124,7 +124,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 **Reader**
 - Continuous (webtoon) reading that chains the next chapter.
-- Paged mode for manga: right to left, double page (`O` shifts the pairing), fit height or width.
+- Paged mode for manga: right to left, one page, two pages, or two pages with the cover alone (`O` switches between those two), fit height or width. PDFs open in two pages with the cover alone, left to right.
 - Each local series opens in its own mode (manga paged, long strips continuous) and remembers the one you pick.
 - Reopening in continuous mode returns to the same height inside the page.
 - Controls stay out of the way while you read: move the mouse to the top or bottom (`H` pins them), with a bar to jump between pages.

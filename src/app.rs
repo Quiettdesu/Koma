@@ -15,8 +15,8 @@ use eframe::egui::{
 use crate::core::backup::{Backup, read_backup, write_backup};
 use crate::core::cache::DiskCache;
 use crate::core::library::{
-    ScanOutcome, is_book_path, is_cbz_path, merge_scan, normalize_loaded_library, scan_archive,
-    scan_root, series_siblings, sync_root,
+    ScanOutcome, is_book_path, is_cbz_path, is_pdf_path, merge_scan, normalize_loaded_library,
+    scan_archive, scan_root, series_siblings, sync_root,
 };
 use crate::core::models::{
     ItemType, LibraryData, LibraryItem, RemoteBookmark, RemoteProgress, local_key, remote_key,
@@ -1811,7 +1811,11 @@ impl KomaApp {
                 let key = local_mode_key(&item);
                 // Las tiras largas se leen de corrido aunque sean manga.
                 let manga = item.item_type == ItemType::Manga && !reader.is_strip();
-                reader.set_paged(self.settings.reading_mode(&key, manga));
+                reader.set_paged(if is_pdf_path(Path::new(&item.path)) {
+                    self.settings.pdf_reading_mode(&key)
+                } else {
+                    self.settings.reading_mode(&key, manga)
+                });
                 reader.set_crop(self.settings.cropped_series.contains(&key));
                 if let Some(stored) = self
                     .library

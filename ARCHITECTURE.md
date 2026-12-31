@@ -571,9 +571,11 @@ de dos veces más alta que ancha (tiras).
   mitad de la pantalla siguen la dirección. `J`/`↓`/`Espacio`/`AvPág` siempre
   avanzan y `K`/`↑`/`RePág` siempre retroceden. `Inicio`/`Fin` van a la primera
   y última página del capítulo.
-- **Doble página:** la portada y las páginas apaisadas van solas. `O` (o el
-  botón «Portada sola») pone la portada en pareja para corregir el emparejado;
-  se recuerda por serie.
+- **Páginas por pantalla:** un menú con «Una página», «Dos páginas» y «Dos
+  páginas, portada sola»; las apaisadas van siempre solas. `O` alterna entre las
+  dos vistas dobles; se recuerda por serie.
+- **PDF:** si nunca se eligió otra cosa, abre en dos páginas con la portada sola
+  y de izquierda a derecha (`AppSettings::pdf_reading_mode`).
 - **Ajuste:** a lo alto (nunca desborda a lo ancho) o a lo ancho; en este caso
   la rueda y las teclas de avance desplazan la página y pasan al llegar al borde.
 - Al pasar el final del capítulo se abre el siguiente; al retroceder desde la
