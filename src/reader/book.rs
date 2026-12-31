@@ -14,14 +14,15 @@ use eframe::egui::{
 use image::RgbaImage;
 
 use crate::core::models::LibraryItem;
-use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Language};
+use crate::core::settings::{BOOK_FONT_SIZES, BOOK_LINE_SPACINGS, BookStyle, Language, ReaderView};
 use crate::core::storage::path_from_storage;
 use crate::core::workers::BgPool;
 use crate::reader::epub::{Block, Chapter, EpubDoc, TextKind};
+use crate::reader::options::{AutoScroll, view_menu};
 use crate::reader::view::{truncate_chars, wheel_multiplier};
 use crate::ui::text::bold_font;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{compact_button, paint_bar_edges, secondary_button};
+use crate::ui::widgets::{compact_button, paint_bar_edges, secondary_button, stepper};
 
 /// Ancho de la columna en letras «m»: unos 65–70 caracteres por renglón.
 const COLUMN_EMS: f32 = 34.0;
@@ -110,6 +111,9 @@ pub struct BookReader {
     key_scroll: f32,
     wheel_in_lines: bool,
     zoom_accum: f32,
+    auto: AutoScroll,
+    /// Segundos por pantalla del avance automático; la app los guarda.
+    pub auto_seconds: f32,
     /// Frames que lleva abierto el índice: al abrirse muestra el capítulo actual.
     toc_frames: u8,
     /// Descarta capítulos pedidos antes que el actual.
@@ -144,6 +148,8 @@ impl BookReader {
             key_scroll: 0.0,
             wheel_in_lines: false,
             zoom_accum: 0.0,
+            auto: AutoScroll::default(),
+            auto_seconds: ReaderView::default().auto_seconds,
             toc_frames: 0,
             generation: 0,
             pool,
@@ -330,11 +336,15 @@ impl BookReader {
         let end = pressed(Modifiers::NONE, &[Key::End]);
         let left = pressed(Modifiers::NONE, &[Key::ArrowLeft]);
         let right = pressed(Modifiers::NONE, &[Key::ArrowRight]);
+        let next = pressed(Modifiers::NONE, &[Key::N]);
+        let previous = pressed(Modifiers::NONE, &[Key::P]);
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
         if pressed(Modifiers::NONE, &[Key::F]) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!fullscreen));
         }
-        if pressed(Modifiers::NONE, &[Key::Escape]) {
+        self.auto.handle_keys(ctx, &mut self.auto_seconds);
+        // Con el menú abierto, Escape solo lo cierra.
+        if !egui::Popup::is_any_open(ctx) && pressed(Modifiers::NONE, &[Key::Escape]) {
             if fullscreen {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             } else {
@@ -353,8 +363,8 @@ impl BookReader {
         }
         if home || end {
             self.target = Some(Target::Fraction(if end { 1.0 } else { 0.0 }));
-        } else if left || right {
-            self.step_chapter(ctx, right, 0.0);
+        } else if left || right || next || previous {
+            self.step_chapter(ctx, right || next, 0.0);
         } else if down && self.offset >= self.max_offset - 1.0 {
             self.step_chapter(ctx, true, 0.0);
         } else if up && self.offset <= 1.0 {
@@ -392,23 +402,8 @@ impl BookReader {
                         outcome.back = true;
                     }
                     ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(truncate_chars(&self.item.title, 42))
-                            .font(bold_font(13.0))
-                            .color(palette.text),
-                    )
-                    .on_hover_text(&self.item.title);
-                    if let (Some(doc), Some(index)) = (&self.doc, toc_index) {
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new(truncate_chars(&doc.toc[index].title, 40))
-                                .size(12.0)
-                                .color(palette.muted),
-                        )
-                        .on_hover_text(&doc.toc[index].title);
-                    }
-                    if total > 0 {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if total > 0 {
                             ui.label(
                                 RichText::new(format!("{} / {total}", self.chapter + 1))
                                     .monospace()
@@ -416,8 +411,41 @@ impl BookReader {
                                     .color(palette.text),
                             )
                             .on_hover_text(lang.pick("Capítulo del libro", "Chapter of the book"));
+                        }
+                        ui.add_space(6.0);
+                        view_menu(
+                            ui,
+                            lang,
+                            palette,
+                            &mut self.auto,
+                            &mut self.auto_seconds,
+                            None,
+                        );
+                        // El título se queda con lo que sobra.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(truncate_chars(&self.item.title, 42))
+                                        .font(bold_font(13.0))
+                                        .color(palette.text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&self.item.title);
+                            if let (Some(doc), Some(index)) = (&self.doc, toc_index) {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(truncate_chars(&doc.toc[index].title, 40))
+                                            .size(12.0)
+                                            .color(palette.muted),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&doc.toc[index].title);
+                            }
                         });
-                    }
+                    });
                 });
                 ui.horizontal(|ui| {
                     let size = vec2(86.0, 28.0);
@@ -597,6 +625,19 @@ impl BookReader {
             ctx.request_repaint();
         }
 
+        let last = self.chapter + 1 >= self.doc.as_ref().map_or(0, |doc| doc.chapters.len());
+        let mut turn = false;
+        if self.auto.on {
+            let offset = jump.unwrap_or(self.offset);
+            if offset < self.max_offset - 1.0 {
+                jump = Some(offset + self.auto.glide(&ctx, available.y, self.auto_seconds));
+            } else if last {
+                self.auto.on = false;
+            } else {
+                turn = self.auto.rest(&ctx, (self.chapter, 0), self.auto_seconds);
+            }
+        }
+
         let multiplier = wheel_multiplier(&ctx, &mut self.wheel_in_lines, available.y, wheel_step);
         let mut scroll = egui::ScrollArea::vertical()
             // Otro capítulo no hereda la posición ni la inercia del anterior.
@@ -611,9 +652,6 @@ impl BookReader {
 
         let (layout, pictures) = (&self.layout, &mut self.pictures);
         let (doc, pool, tx) = (&self.doc, &self.pool, &self.tx);
-        let has_next = doc
-            .as_ref()
-            .is_some_and(|doc| self.chapter + 1 < doc.chapters.len());
         let output = scroll.show_viewport(ui, |ui, viewport| {
             let (_, area) = ui.allocate_space(vec2(available.x, height));
             let left = area.left() + ((available.x - column) / 2.0).round();
@@ -720,7 +758,7 @@ impl BookReader {
                 pos2(area.center().x, area.bottom() - BOTTOM_MARGIN / 2.0),
                 vec2(180.0, 32.0),
             );
-            has_next
+            !last
                 && ui.is_rect_visible(button)
                 && ui
                     .put(
@@ -730,43 +768,10 @@ impl BookReader {
                     .clicked()
         });
         self.offset = output.state.clamped_offset().y;
-        if output.inner {
+        if output.inner || turn {
             self.step_chapter(&ctx, true, 0.0);
         }
     }
-}
-
-/// Valor con botones para bajarlo y subirlo. Se dibuja de derecha a izquierda.
-fn stepper(
-    ui: &mut Ui,
-    value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-    step: f32,
-    text: impl Fn(f32) -> String,
-    [label, less, more]: [&str; 3],
-    palette: &Palette,
-) {
-    let button = |ui: &mut Ui, symbol: &str, hint: &str, enabled: bool| {
-        let button = compact_button(symbol, palette).min_size(vec2(32.0, 28.0));
-        ui.add_enabled(enabled, button)
-            .on_hover_text(hint)
-            .clicked()
-    };
-    if button(ui, "+", more, *value < *range.end() - 0.01) {
-        *value += step;
-    }
-    if button(ui, "−", less, *value > *range.start() + 0.01) {
-        *value -= step;
-    }
-    let (rect, _) = ui.allocate_exact_size(vec2(28.0, 20.0), egui::Sense::hover());
-    ui.painter().text(
-        rect.center(),
-        egui::Align2::CENTER_CENTER,
-        text(*value),
-        FontId::monospace(12.5),
-        palette.text,
-    );
-    ui.label(RichText::new(label).size(11.5).color(palette.muted));
 }
 
 fn shrink(image: RgbaImage) -> RgbaImage {
@@ -972,6 +977,21 @@ mod tests {
         let (chapter, _, permille) = settle(&ctx, &mut reader);
         assert_eq!(chapter, 0);
         assert!((490..=510).contains(&permille), "{permille}");
+
+        // El avance automático baja, pasa de capítulo y se detiene al final.
+        frame(&ctx, &mut reader, key(egui::Key::P));
+        frame(&ctx, &mut reader, key(egui::Key::Home));
+        settle(&ctx, &mut reader);
+        reader.auto_seconds = 2.0;
+        frame(&ctx, &mut reader, key(egui::Key::A));
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while reader.auto.on {
+            assert!(Instant::now() < deadline, "no se detuvo");
+            frame(&ctx, &mut reader, Vec::new());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(reader.chapter, 1);
+        assert!(reader.offset >= reader.max_offset - 1.0);
         std::fs::remove_file(path).unwrap();
     }
 }

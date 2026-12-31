@@ -19,7 +19,11 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 **Lector**
 - Lectura continua (webtoon) que encadena el capítulo siguiente.
 - Modo paginado para manga: derecha a izquierda, doble página, ajuste a lo alto o a lo ancho.
-- Zoom, pantalla completa, atajos de teclado y velocidad de scroll configurable.
+- Recorte de bordes lisos, por serie.
+- Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
+- Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
+- Zoom, pantalla completa y velocidad de scroll configurable.
+- Atajos de teclado para todo lo anterior, listados en el menú **Vista**.
 
 **Libros en línea (catálogos OPDS, sin Suwayomi)**
 - Recorrer y buscar en catálogos como Project Gutenberg, textos.info, Internet Archive o el de tu propio Calibre.
@@ -110,7 +114,11 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 **Reader**
 - Continuous (webtoon) reading that chains the next chapter.
 - Paged mode for manga: right to left, double page, fit height or width.
-- Zoom, fullscreen, keyboard shortcuts and configurable scroll speed.
+- Crops blank page borders, per series.
+- Night filters: dim, warm or inverted (artwork keeps its hues).
+- Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
+- Zoom, fullscreen and configurable scroll speed.
+- Keyboard shortcuts for all of the above, listed in the **View** menu.
 
 **Books online (OPDS catalogs, no Suwayomi needed)**
 - Browse and search catalogs such as Project Gutenberg, textos.info, the Internet Archive or your own Calibre.

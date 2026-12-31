@@ -3,12 +3,13 @@
 //! anterior/siguiente y progreso exacto por capítulo.
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
 
-use eframe::egui::{self, Context, Rect, Ui};
+use eframe::egui::{self, Color32, Context, Rect, Ui};
 use image::RgbaImage;
 
 use crate::core::cache::{DiskCache, cleanup_stale_temp_files};
@@ -17,10 +18,12 @@ use crate::core::pdf::OutlineEntry;
 use crate::core::settings::{
     DEFAULT_READER_ZOOM, DEFAULT_SCROLL_STEP, DEFAULT_WHEEL_STEP, Language, MAX_READER_ZOOM,
     MAX_SCROLL_STEP, MAX_WHEEL_STEP, MIN_READER_ZOOM, MIN_SCROLL_STEP, MIN_WHEEL_STEP,
-    PAGE_BASE_WIDTH, PagedPrefs, READER_ZOOM_STEP, normalize_reader_zoom,
+    PAGE_BASE_WIDTH, PageFilter, PagedPrefs, READER_ZOOM_STEP, ReaderView, normalize_reader_zoom,
 };
 use crate::core::workers::BgPool;
 use crate::reader::cache::PageCache;
+use crate::reader::options::{AutoScroll, view_menu};
+use crate::reader::page_image::{FULL_PAGE, PageImage};
 use crate::reader::source::{MAX_PAGE_BYTES, PageSource, decode_rgba};
 use crate::repos::suwayomi::{SuwayomiClient, get_absolute_bytes, image_client};
 use crate::ui::Palette;
@@ -98,6 +101,8 @@ pub struct ReaderProgress {
 pub struct ReaderOutcome {
     /// Nuevo modo de lectura elegido en la barra (`Some(None)`: continuo).
     pub paged_changed: Option<Option<PagedPrefs>>,
+    /// Recorte de bordes de la serie abierta, si cambió.
+    pub crop_changed: Option<bool>,
     /// Progreso cuando cambia la página/capítulo activo. La primera lectura
     /// también se reporta para registrar el capítulo en el historial.
     pub progress: Option<ReaderProgress>,
@@ -298,7 +303,7 @@ struct LoadedChapter {
 enum LocalMsg {
     Page {
         key: usize,
-        result: Result<RgbaImage, String>,
+        result: Result<PageImage, String>,
     },
     Chapter {
         chapter_pos: usize,
@@ -391,7 +396,7 @@ struct RemotePageRequest {
 struct RemotePageMsg {
     id: u64,
     key: usize,
-    result: Result<(RgbaImage, (u32, u32)), String>,
+    result: Result<(PageImage, (u32, u32)), String>,
 }
 
 #[derive(Default)]
@@ -497,7 +502,12 @@ struct RemotePageLoader {
 }
 
 impl RemotePageLoader {
-    fn new(ctx: &Context, workers: usize, disk: Option<Arc<DiskCache>>) -> Self {
+    fn new(
+        ctx: &Context,
+        workers: usize,
+        disk: Option<Arc<DiskCache>>,
+        invert: &Arc<AtomicBool>,
+    ) -> Self {
         if let Some(disk) = &disk {
             cleanup_stale_temp_files(disk.dir());
         }
@@ -508,6 +518,7 @@ impl RemotePageLoader {
             let queue = Arc::clone(&queue);
             let result_tx = result_tx.clone();
             let disk = disk.clone();
+            let invert = Arc::clone(invert);
             let ctx = ctx.clone();
             let _ = thread::Builder::new()
                 .name(format!("koma-remote-page-{index}"))
@@ -533,7 +544,10 @@ impl RemotePageLoader {
                         let result = http
                             .as_ref()
                             .map(|client| fetch_remote_page(client, &request.url, disk.as_deref()))
-                            .unwrap_or_else(|| Err("cliente HTTP no disponible".to_owned()));
+                            .unwrap_or_else(|| Err("cliente HTTP no disponible".to_owned()))
+                            .map(|(image, size)| {
+                                (PageImage::new(image, invert.load(Ordering::Relaxed)), size)
+                            });
                         queue.finish(request.key, request.id);
                         let _ = result_tx.send(RemotePageMsg {
                             id: request.id,
@@ -642,6 +656,16 @@ pub struct ReaderState {
     layout: ReaderLayout,
     cache: PageCache,
     failed_pages: HashMap<usize, String>,
+    /// Filtro nocturno y ritmo del avance automático; la app los guarda.
+    pub view: ReaderView,
+    auto: AutoScroll,
+    /// Muestra las páginas sin sus bordes lisos.
+    crop: bool,
+    /// Zona con contenido de cada página ya vista. Sobrevive a la caché para
+    /// que el alto de una página no cambie al volver a ella.
+    crops: HashMap<usize, Rect>,
+    /// Los hilos que decodifican páginas tienen que entregarlas invertidas.
+    invert: Arc<AtomicBool>,
     /// Presente solo en capítulos remotos: descarga páginas en segundo plano.
     remote_loader: Option<RemotePageLoader>,
     zoom: f32,
@@ -728,6 +752,11 @@ impl ReaderState {
             layout: ReaderLayout::default(),
             cache: PageCache::default(),
             failed_pages,
+            view: ReaderView::default(),
+            auto: AutoScroll::default(),
+            crop: false,
+            crops: HashMap::new(),
+            invert: Arc::default(),
             remote_loader: None,
             zoom: normalize_zoom(zoom),
             zoom_wheel_accum: 0.0,
@@ -850,6 +879,7 @@ impl ReaderState {
         };
 
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(false));
+        let invert = Arc::default();
         let mut reader = Self {
             returns_to_library: false,
             book: None,
@@ -862,11 +892,17 @@ impl ReaderState {
             layout: ReaderLayout::default(),
             cache: PageCache::default(),
             failed_pages: HashMap::new(),
+            view: ReaderView::default(),
+            auto: AutoScroll::default(),
+            crop: false,
+            crops: HashMap::new(),
             remote_loader: Some(RemotePageLoader::new(
                 ctx,
                 REMOTE_PAGE_WORKERS,
                 page_disk_cache,
+                &invert,
             )),
+            invert,
             zoom: normalize_zoom(zoom),
             zoom_wheel_accum: 0.0,
             zoom_anchor: None,
@@ -1027,13 +1063,85 @@ impl ReaderState {
         self.current_item = None;
     }
 
+    /// Parte de la página que se muestra, en coordenadas de textura.
+    fn page_uv(&self, key: usize) -> Rect {
+        match self.crops.get(&key) {
+            Some(content) if self.crop => *content,
+            _ => FULL_PAGE,
+        }
+    }
+
+    /// Alto sobre ancho de la parte de la página que se muestra.
+    fn page_aspect(&self, key: usize) -> f32 {
+        let uv = self.page_uv(key);
+        self.aspects.get(&key).copied().unwrap_or(FALLBACK_ASPECT) * uv.height() / uv.width()
+    }
+
+    /// Las páginas de esos ítems ya se ven, o fallaron y no van a llegar.
+    fn pages_ready(&self, items: std::ops::RangeInclusive<usize>) -> bool {
+        items.filter_map(|item| self.items.get(item)).all(|item| {
+            !matches!(item, ReaderItem::Page { key, .. }
+                if !self.cache.contains(*key) && !self.failed_pages.contains_key(key))
+        })
+    }
+
+    pub fn set_crop(&mut self, crop: bool) {
+        if self.crop != crop {
+            // Cambia el alto de todas las páginas: conservar lo que se leía.
+            self.zoom_anchor = self.top_anchor();
+            self.key_scroll = 0.0;
+            self.crop = crop;
+        }
+    }
+
+    /// Ancla de lo que está en el borde de arriba, en lectura continua.
+    fn top_anchor(&self) -> Option<ZoomAnchor> {
+        if self.paged.is_some() || !self.initialized || self.layout.is_empty() {
+            return None;
+        }
+        let content = self
+            .layout
+            .anchor_at(self.pending_scroll.unwrap_or(self.last_offset));
+        Some(ZoomAnchor {
+            item: content.item,
+            fraction: content.fraction,
+            viewport_y: 0.0,
+        })
+    }
+
+    /// Avance automático en lectura continua: espera a las páginas que faltan
+    /// y se detiene al final de lo último que hay para leer.
+    fn auto_step(&mut self, ctx: &Context) -> f32 {
+        let height = self.last_viewport_height;
+        if !self.auto.on || height <= 0.0 || self.pending_jump_chapter.is_some() {
+            return 0.0;
+        }
+        let offset = self.last_offset;
+        let (first, last) = self.layout.visible_range(offset, offset + height);
+        if !self.pages_ready(first..=last) {
+            return 0.0;
+        }
+        if offset < self.max_offset_for(height) - 1.0 {
+            return self.auto.glide(ctx, height, self.view.auto_seconds);
+        }
+        let loading_next = matches!(self.items.last(),
+            Some(ReaderItem::NextChapter { chapter_pos }) if !self.chapter_failed(*chapter_pos));
+        self.auto.on = loading_next;
+        0.0
+    }
+
+    fn chapter_failed(&self, chapter_pos: usize) -> bool {
+        match &self.session {
+            ReaderSession::Remote(remote) => remote.errors.contains_key(&chapter_pos),
+            ReaderSession::Local(local) => local.errors.contains_key(&chapter_pos),
+        }
+    }
+
     fn layout_specs(&self) -> Vec<ItemSpec> {
         self.items
             .iter()
             .map(|item| match item {
-                ReaderItem::Page { key, .. } => {
-                    ItemSpec::Page(self.aspects.get(key).copied().unwrap_or(FALLBACK_ASPECT))
-                }
+                ReaderItem::Page { key, .. } => ItemSpec::Page(self.page_aspect(*key)),
                 ReaderItem::Between { .. } | ReaderItem::NextChapter { .. } => ItemSpec::Separator,
             })
             .collect()
@@ -1130,6 +1238,7 @@ impl ReaderState {
         let mut jump_request: Option<usize> = None;
         let mut mode_request = None;
         let mut page_request: Option<usize> = None;
+        let mut crop = self.crop;
 
         let progress = self.current_progress();
         let chapter_total = self.chapter_count();
@@ -1156,20 +1265,6 @@ impl ReaderState {
                     }
                     ui.add_space(6.0);
                     let title = truncate_chars(&self.title, 42);
-                    ui.label(
-                        egui::RichText::new(title)
-                            .font(crate::ui::text::bold_font(13.0))
-                            .color(palette.text),
-                    )
-                    .on_hover_text(&self.title);
-                    if progress.chapter_name != self.title {
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new(truncate_chars(&progress.chapter_name, 34))
-                                .size(12.0)
-                                .color(palette.muted),
-                        );
-                    }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
                             egui::RichText::new(format!(
@@ -1181,6 +1276,41 @@ impl ReaderState {
                             .size(12.5)
                             .color(palette.text),
                         );
+                        ui.add_space(6.0);
+                        view_menu(
+                            ui,
+                            lang,
+                            palette,
+                            &mut self.auto,
+                            &mut self.view.auto_seconds,
+                            Some((&mut crop, &mut self.view.filter)),
+                        );
+                        // El título se queda con lo que sobra.
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(title)
+                                        .font(crate::ui::text::bold_font(13.0))
+                                        .color(palette.text),
+                                )
+                                .truncate(),
+                            )
+                            .on_hover_text(&self.title);
+                            if progress.chapter_name != self.title {
+                                ui.add_space(4.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(truncate_chars(
+                                            &progress.chapter_name,
+                                            34,
+                                        ))
+                                        .size(12.0)
+                                        .color(palette.muted),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                        });
                     });
                 });
 
@@ -1323,6 +1453,15 @@ impl ReaderState {
             });
         paint_bar_edges(ui.painter(), bar.response.rect, palette);
 
+        if crop != self.crop {
+            self.set_crop(crop);
+            outcome.crop_changed = Some(crop);
+        }
+        let invert = self.view.filter == PageFilter::Invert;
+        if self.invert.swap(invert, Ordering::Relaxed) != invert {
+            // Hay que volver a decodificar las páginas en el otro sentido.
+            self.cache.clear();
+        }
         if let Some(target) = requested_zoom {
             self.set_zoom_from_button(target, &mut outcome);
         }
@@ -1374,17 +1513,7 @@ impl ReaderState {
     fn set_zoom_from_button(&mut self, new_zoom: f32, outcome: &mut ReaderOutcome) {
         let before = self.zoom;
         self.key_scroll = 0.0;
-        let anchor = if self.initialized && !self.layout.is_empty() {
-            let offset = self.pending_scroll.unwrap_or(self.last_offset);
-            let content = self.layout.anchor_at(offset);
-            Some(ZoomAnchor {
-                item: content.item,
-                fraction: content.fraction,
-                viewport_y: 0.0,
-            })
-        } else {
-            None
-        };
+        let anchor = self.top_anchor();
         let clamped = normalize_zoom(new_zoom);
         if (clamped - before).abs() < 0.0005 {
             return;
@@ -1552,6 +1681,7 @@ impl ReaderState {
             self.set_zoom_from_button(self.zoom - READER_ZOOM_STEP, outcome);
         }
 
+        let menu_open = egui::Popup::is_any_open(ctx);
         let (scroll_down, scroll_up, home, end, left, right, toggle_fullscreen, escape) = ctx
             .input_mut(|input| {
                 let mut pressed = |modifiers, keys: &[egui::Key]| {
@@ -1578,9 +1708,27 @@ impl ReaderState {
                     pressed(none, &[egui::Key::ArrowLeft]),
                     pressed(none, &[egui::Key::ArrowRight]),
                     pressed(none, &[egui::Key::F]),
-                    pressed(none, &[egui::Key::Escape]),
+                    // Con un menú abierto, Escape solo lo cierra.
+                    !menu_open && pressed(none, &[egui::Key::Escape]),
                 )
             });
+
+        self.auto.handle_keys(ctx, &mut self.view.auto_seconds);
+        let pressed = |key| ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+        if pressed(egui::Key::C) {
+            self.set_crop(!self.crop);
+            outcome.crop_changed = Some(self.crop);
+        }
+        if pressed(egui::Key::B) {
+            self.view.filter = self.view.filter.next();
+        }
+        if pressed(egui::Key::M) {
+            let mode = self.paged.is_none().then(PagedPrefs::default);
+            self.set_paged(mode);
+            outcome.paged_changed = Some(mode);
+        }
+        let next_chapter = pressed(egui::Key::N);
+        let previous_chapter = pressed(egui::Key::P);
 
         let fullscreen = ctx.input(|input| input.viewport().fullscreen.unwrap_or(self.fullscreen));
         if toggle_fullscreen {
@@ -1600,7 +1748,11 @@ impl ReaderState {
         if self.pending_jump_chapter.is_some() {
             return;
         }
-        if self.paged.is_some() {
+        if next_chapter {
+            self.request_jump(self.current_chapter_pos + 1, ctx);
+        } else if previous_chapter && self.current_chapter_pos > 0 {
+            self.request_jump(self.current_chapter_pos - 1, ctx);
+        } else if self.paged.is_some() {
             let keys = paged::PagedKeys {
                 forward: scroll_down,
                 back: scroll_up,
@@ -1694,7 +1846,11 @@ impl ReaderState {
                             aspects_changed = true;
                         }
                     }
-                    self.cache.insert_page(ctx, message.key, image);
+                    if image.inverted == self.invert.load(Ordering::Relaxed) {
+                        let found = self.crops.insert(message.key, image.content);
+                        aspects_changed |= self.crop && found != Some(image.content);
+                        self.cache.insert_page(ctx, message.key, image.image);
+                    }
                     self.failed_pages.remove(&message.key);
                 }
                 Err(error) => {
@@ -1706,18 +1862,27 @@ impl ReaderState {
     }
 
     /// Recoge páginas y capítulos locales terminados y envía el capítulo
-    /// pendiente. Devuelve `true` si se añadió un capítulo.
+    /// pendiente. Devuelve `true` si cambió el alto de algo ya dibujado o si se
+    /// añadió un capítulo.
     fn poll_local(&mut self, ctx: &Context, lang: Language, outcome: &mut ReaderOutcome) -> bool {
         let ReaderSession::Local(local) = &mut self.session else {
             return false;
         };
         let mut added = false;
+        let mut changed = false;
         while let Ok(message) = local.rx.try_recv() {
             match message {
                 LocalMsg::Page { key, result } => {
                     local.in_flight.remove(&key);
                     match result {
-                        Ok(image) => self.cache.insert_page(ctx, key, image),
+                        // Si el filtro cambió mientras se decodificaba, se
+                        // descarta y se vuelve a pedir.
+                        Ok(image) if image.inverted == self.invert.load(Ordering::Relaxed) => {
+                            let found = self.crops.insert(key, image.content);
+                            changed |= self.crop && found != Some(image.content);
+                            self.cache.insert_page(ctx, key, image.image);
+                        }
+                        Ok(_) => {}
                         Err(error) => {
                             self.failed_pages.insert(key, error);
                         }
@@ -1783,7 +1948,7 @@ impl ReaderState {
         if added {
             self.rebuild_items();
         }
-        added
+        added || changed
     }
 
     /// Procesa capítulos siguientes/anterior pedidos en segundo plano.
@@ -1946,11 +2111,17 @@ impl ReaderState {
             // Sin animación propia de egui: el teclado ya reparte su avance.
             .animated(false)
             .wheel_scroll_multiplier(egui::Vec2::splat(self.wheel_multiplier(ctx)));
-        if let Some(offset) = self.pending_scroll.take() {
+        let requested = self.pending_scroll.take();
+        if let Some(offset) = requested {
             scroll = scroll.vertical_scroll_offset(offset);
         }
+        // egui limita el salto con el alto que tenía la tira en el frame
+        // anterior: si acaba de crecer, hay que repetirlo. Con el efecto
+        // elástico, además, lo arrastraría hacia atrás.
+        ui.spacing_mut().scroll.kinetic.rubber_band = false;
+        let cut_short = requested.filter(|offset| *offset > self.last_max_offset + 0.5);
 
-        let key_step = self.take_key_scroll(ctx);
+        let key_step = self.take_key_scroll(ctx) + self.auto_step(ctx);
         let mut frame_info = FrameInfo::default();
         let mut retry_chapter: Option<usize> = None;
 
@@ -2085,6 +2256,14 @@ impl ReaderState {
             return;
         }
 
+        if let Some(target) = cut_short.map(|target| target.min(max_offset))
+            && target > offset + 0.5
+        {
+            self.pending_scroll = Some(target);
+            ctx.request_repaint();
+            return;
+        }
+
         // El layout quedó estable: el ancla de zoom y la restauración inicial ya
         // se aplicaron con el ancho real.
         self.zoom_anchor = None;
@@ -2144,7 +2323,16 @@ impl ReaderState {
         else {
             return;
         };
-        if self.cache.draw_page(painter, *key, rect) {
+        let tint = match self.view.filter {
+            PageFilter::Off => Color32::WHITE,
+            PageFilter::Dim => Color32::from_gray(150),
+            PageFilter::Warm => Color32::from_rgb(235, 200, 150),
+            PageFilter::Invert => Color32::from_gray(220),
+        };
+        if self
+            .cache
+            .draw_page(painter, *key, rect, self.page_uv(*key), tint)
+        {
             return;
         }
         let page_number = page_index + 1;
@@ -2261,8 +2449,11 @@ impl ReaderState {
                 local.in_flight.insert(key);
                 let tx = local.tx.clone();
                 let ctx = ctx.clone();
+                let invert = Arc::clone(&self.invert);
                 local.pool.spawn(move || {
-                    let result = source.rgba(page);
+                    let result = source
+                        .rgba(page)
+                        .map(|image| PageImage::new(image, invert.load(Ordering::Relaxed)));
                     let _ = tx.send(LocalMsg::Page { key, result });
                     ctx.request_repaint();
                 });
@@ -3646,5 +3837,154 @@ mod tests {
         reader.jump_to_page(99);
         assert_eq!(reader.current_page(), 5);
         let _ = fs::remove_dir_all(dir);
+    }
+
+    /// Deja correr hasta `frames` frames de 1/60 s mientras se cumpla `going`.
+    fn run_while(
+        ctx: &Context,
+        reader: &mut ReaderState,
+        frames: usize,
+        going: impl Fn(&ReaderState) -> bool,
+    ) -> usize {
+        for count in 0..frames {
+            if !going(reader) {
+                return count;
+            }
+            frame(ctx, reader, Vec::new());
+        }
+        frames
+    }
+
+    #[test]
+    fn crop_shortens_pages_and_keeps_the_reading_position() {
+        let dir = temp_dir("crop");
+        // Franja oscura con márgenes blancos arriba y abajo.
+        let image = RgbaImage::from_fn(200, 400, |x, y| {
+            let inside = (80..320).contains(&y);
+            let level = if inside { (x * 7 + y * 13) as u8 } else { 255 };
+            Rgba([level, level, level, 255])
+        });
+        for page in 1..=6 {
+            image.save(dir.join(format!("{page}.png"))).unwrap();
+        }
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 3, 6)).unwrap();
+        settle(&ctx, &mut reader);
+        let page = reader.current_page();
+        assert_eq!(page, 3);
+        let full = reader.layout.total_height();
+
+        let (outcome, _) = frame(&ctx, &mut reader, vec![key_event(Key::C)]);
+        assert_eq!(outcome.crop_changed, Some(true));
+        settle(&ctx, &mut reader);
+        assert!(reader.layout.total_height() < full * 0.85);
+        assert_eq!(reader.current_page(), page);
+
+        let (outcome, _) = frame(&ctx, &mut reader, vec![key_event(Key::C)]);
+        assert_eq!(outcome.crop_changed, Some(false));
+        settle(&ctx, &mut reader);
+        assert!((reader.layout.total_height() - full).abs() < 1.0);
+        assert_eq!(reader.current_page(), page);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn invert_filter_reloads_the_visible_pages() {
+        let dir = temp_dir("invert");
+        write_pages(&dir, 3, 60, 90);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 0, 3)).unwrap();
+        settle(&ctx, &mut reader);
+        assert!(reader.pages_ready(0..=0));
+        reader.view.filter = PageFilter::Warm;
+        frame(&ctx, &mut reader, vec![key_event(Key::B)]);
+        assert_eq!(reader.view.filter, PageFilter::Invert);
+        assert!(!reader.pages_ready(0..=0), "hay que decodificar de nuevo");
+        settle(&ctx, &mut reader);
+        assert!(reader.pages_ready(0..=0));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn auto_scroll_advances_at_its_pace_and_stops_at_the_end() {
+        let dir = temp_dir("auto");
+        write_pages(&dir, 4, 60, 90);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 0, 4)).unwrap();
+        settle(&ctx, &mut reader);
+        reader.view.auto_seconds = 10.0;
+        frame(&ctx, &mut reader, vec![key_event(Key::A)]);
+        assert!(reader.auto.on);
+        let (start, height) = (reader.last_offset, reader.last_viewport_height);
+        run_while(&ctx, &mut reader, 60, |_| true);
+        let moved = reader.last_offset - start;
+        assert!((moved - height / 10.0).abs() < height * 0.01, "{moved}");
+
+        // A la velocidad más lenta cada paso es menor que un punto.
+        reader.view.auto_seconds = 60.0;
+        let start = reader.last_offset;
+        run_while(&ctx, &mut reader, 60, |_| true);
+        let moved = reader.last_offset - start;
+        assert!((moved - height / 60.0).abs() < height * 0.005, "{moved}");
+
+        reader.view.auto_seconds = 2.0;
+        run_while(&ctx, &mut reader, 3000, |reader| reader.auto.on);
+        assert!(!reader.auto.on);
+        assert!(reader.last_offset >= reader.last_max_offset - 1.0);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn auto_scroll_turns_paged_spreads_and_stops_on_the_last() {
+        let dir = temp_dir("auto-paged");
+        write_pages(&dir, 3, 60, 90);
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &item_for(&dir, 0, 3)).unwrap();
+        let (outcome, _) = frame(&ctx, &mut reader, vec![key_event(Key::M)]);
+        assert_eq!(outcome.paged_changed, Some(Some(PagedPrefs::default())));
+        settle(&ctx, &mut reader);
+        reader.view.auto_seconds = 2.0;
+        frame(&ctx, &mut reader, vec![key_event(Key::A)]);
+        let frames = run_while(&ctx, &mut reader, 400, |reader| reader.current_page() == 0);
+        assert!((115..=125).contains(&frames), "{frames} frames");
+        run_while(&ctx, &mut reader, 1000, |reader| reader.auto.on);
+        assert!(!reader.auto.on);
+        assert_eq!(reader.current_page(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn chapter_and_speed_shortcuts() {
+        let root = temp_dir("chapter-keys");
+        let series: Vec<LibraryItem> = ["1", "2"]
+            .iter()
+            .map(|name| {
+                let dir = root.join(name);
+                fs::create_dir_all(&dir).unwrap();
+                write_pages(&dir, 4, 60, 90);
+                LibraryItem {
+                    id: format!("chapter-{name}"),
+                    ..item_for(&dir, 0, 4)
+                }
+            })
+            .collect();
+        let ctx = Context::default();
+        let mut reader = ReaderState::open(&ctx, &series[0]).unwrap();
+        reader.set_series(series);
+        settle(&ctx, &mut reader);
+        press(&ctx, &mut reader, key_event(Key::N));
+        settle(&ctx, &mut reader);
+        assert_eq!(reader.item_id(), "chapter-2");
+        press(&ctx, &mut reader, key_event(Key::P));
+        settle(&ctx, &mut reader);
+        assert_eq!(reader.item_id(), "chapter-1");
+
+        let seconds = reader.view.auto_seconds;
+        frame(&ctx, &mut reader, vec![key_event(Key::Comma)]);
+        assert_eq!(reader.view.auto_seconds, seconds + 1.0);
+        reader.view.auto_seconds = 2.0;
+        frame(&ctx, &mut reader, vec![key_event(Key::Period)]);
+        assert_eq!(reader.view.auto_seconds, 2.0);
+        let _ = fs::remove_dir_all(root);
     }
 }

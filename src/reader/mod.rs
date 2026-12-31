@@ -3,5 +3,7 @@
 pub mod book;
 pub mod cache;
 pub mod epub;
+pub mod options;
+pub mod page_image;
 pub mod source;
 pub mod view;

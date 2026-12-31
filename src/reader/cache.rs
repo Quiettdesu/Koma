@@ -65,6 +65,36 @@ struct CachedPage {
     last_used: u64,
 }
 
+impl CachedPage {
+    /// Tiles que cubren la parte `uv` de la página: dónde se pinta cada uno
+    /// dentro de `rect` y qué trozo de su textura usa.
+    fn slices(&self, rect: Rect, uv: Rect) -> impl Iterator<Item = (&TextureHandle, Rect, Rect)> {
+        let total = self.image_height.max(1) as f32;
+        let mut end = 0;
+        self.tiles
+            .iter()
+            .zip(&self.tile_heights)
+            .filter_map(move |(tile, &height)| {
+                let (first, last) = (end as f32 / total, (end + height) as f32 / total);
+                end += height;
+                let (top, bottom) = (first.max(uv.min.y), last.min(uv.max.y));
+                if bottom <= top {
+                    return None;
+                }
+                let y = |at: f32| rect.min.y + (at - uv.min.y) / uv.height() * rect.height();
+                let v = |at: f32| (at - first) / (last - first);
+                Some((
+                    tile,
+                    Rect::from_min_max(
+                        Pos2::new(rect.min.x, y(top)),
+                        Pos2::new(rect.max.x, y(bottom)),
+                    ),
+                    Rect::from_min_max(Pos2::new(uv.min.x, v(top)), Pos2::new(uv.max.x, v(bottom))),
+                ))
+            })
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct EvictionCandidate {
     page: usize,
@@ -160,45 +190,30 @@ impl PageCache {
         );
     }
 
-    /// Pinta una página cacheada ajustándola al rectángulo indicado.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Pinta en `rect` la parte `uv` (0..1) de una página, teñida con `tint`.
     ///
     /// Devuelve `false` si la página no está en caché.
-    pub fn draw_page(&self, painter: &Painter, page: usize, rect: Rect) -> bool {
+    pub fn draw_page(
+        &self,
+        painter: &Painter,
+        page: usize,
+        rect: Rect,
+        uv: Rect,
+        tint: Color32,
+    ) -> bool {
         let Some(entry) = self.entries.get(&page) else {
             return false;
         };
         if entry.tiles.is_empty() || rect.height() <= 0.0 {
             return false;
         }
-
-        let total_height = entry.image_height.max(1) as f32;
-        let tile_count = entry.tiles.len();
-        let mut y = rect.min.y;
-
-        for (index, (tile, &tile_height)) in entry
-            .tiles
-            .iter()
-            .zip(entry.tile_heights.iter())
-            .enumerate()
-        {
-            let bottom = if index + 1 == tile_count {
-                rect.max.y
-            } else {
-                y + rect.height() * (tile_height as f32 / total_height)
-            };
-            let tile_rect =
-                Rect::from_min_max(Pos2::new(rect.min.x, y), Pos2::new(rect.max.x, bottom));
-            if tile_rect.height() > 0.0 {
-                painter.image(
-                    tile.id(),
-                    tile_rect,
-                    Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
-                    Color32::WHITE,
-                );
-            }
-            y = bottom;
+        for (tile, rect, uv) in entry.slices(rect, uv) {
+            painter.image(tile.id(), rect, uv, tint);
         }
-
         true
     }
 
@@ -657,6 +672,20 @@ mod tests {
         assert_eq!(tall.tiles.len(), 3);
         assert_eq!(tall.tile_heights, vec![1024, 1024, 952]);
         assert_eq!(tall.image_height, 3000);
+
+        // Recortar un 10 % arriba y abajo no deja huecos entre tiles.
+        let rect = Rect::from_min_max(Pos2::ZERO, Pos2::new(300.0, 1200.0));
+        let uv = Rect::from_min_max(Pos2::new(0.0, 0.1), Pos2::new(1.0, 0.9));
+        let slices: Vec<_> = tall.slices(rect, uv).collect();
+        assert_eq!(slices.len(), 3);
+        assert_eq!(slices[0].1.top(), 0.0);
+        assert!((slices[0].2.top() - 300.0 / 1024.0).abs() < 1e-4);
+        assert_eq!(slices[0].1.bottom(), slices[1].1.top());
+        assert!((slices[2].1.bottom() - 1200.0).abs() < 1e-2);
+        assert!((slices[2].2.bottom() - (2700.0 - 2048.0) / 952.0).abs() < 1e-4);
+        // Lo que queda fuera del recorte no se pinta.
+        let head = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 0.2));
+        assert_eq!(tall.slices(rect, head).count(), 1);
 
         let wide = &cache.entries[&1];
         assert_eq!(wide.tiles.len(), 1);

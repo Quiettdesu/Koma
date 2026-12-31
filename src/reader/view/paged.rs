@@ -2,7 +2,7 @@
 
 use eframe::egui::{self, Context, Rect, Ui};
 
-use super::{FALLBACK_ASPECT, PREFETCH_AFTER, ReaderOutcome, ReaderState};
+use super::{FALLBACK_ASPECT, PREFETCH_AFTER, ReaderItem, ReaderOutcome, ReaderState};
 use crate::core::settings::{Language, PageFit, PagedPrefs};
 use crate::ui::Palette;
 use crate::ui::widgets::compact_button;
@@ -288,10 +288,35 @@ impl ReaderState {
             viewport.x -= ui.spacing().scroll.allocated_width();
         }
         let viewport = viewport.max(egui::vec2(64.0, 64.0));
-        let (height, mut widths) = spread_size(viewport, &aspects[first..first + count], prefs.fit);
+        // El pliego se arma con las páginas enteras y se mide ya recortado.
+        let shown: Vec<f32> = self.items[first_item..first_item + count]
+            .iter()
+            .map(|item| match item {
+                ReaderItem::Page { key, .. } => self.page_aspect(*key),
+                _ => FALLBACK_ASPECT,
+            })
+            .collect();
+        let (height, mut widths) = spread_size(viewport, &shown, prefs.fit);
         let max_offset = (height - viewport.y).max(0.0);
-        let key_step = self.take_key_scroll(ctx);
+        let mut key_step = self.take_key_scroll(ctx);
         let offset = self.paged.as_ref().map_or(0.0, |state| state.offset);
+        let mut turn = false;
+        let last_item = first_item + count - 1;
+        if self.auto.on
+            && self.pending_jump_chapter.is_none()
+            && self.pages_ready(first_item..=last_item)
+        {
+            let seconds = self.view.auto_seconds;
+            if offset < max_offset - 1.0 {
+                key_step += self.auto.glide(ctx, viewport.y, seconds);
+            } else if first + count >= aspects.len()
+                && (chapter + 1 >= self.chapter_count() || self.chapter_failed(chapter + 1))
+            {
+                self.auto.on = false;
+            } else {
+                turn = self.auto.rest(ctx, (chapter, first), seconds);
+            }
+        }
         let offset = (offset.min(max_offset) + key_step).clamp(0.0, max_offset);
 
         let mut order: Vec<usize> = (0..count).collect();
@@ -333,7 +358,6 @@ impl ReaderState {
             state.max_offset = max_offset;
         }
 
-        let last_item = first_item + count - 1;
         self.ensure_pages_loaded(ctx, first_item, last_item);
         if first + count + PREFETCH_AFTER >= aspects.len() && chapter + 1 < self.chapter_count() {
             self.prefetch_chapter(chapter + 1, ctx);
@@ -345,6 +369,8 @@ impl ReaderState {
 
         if let Some(clicked_left) = output.inner {
             self.turn(ctx, clicked_left == prefs.rtl);
+        } else if turn {
+            self.turn(ctx, true);
         }
     }
 

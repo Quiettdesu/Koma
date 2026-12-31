@@ -99,6 +99,8 @@ src/
 │   │                    de portada y decodificación
 │   ├── epub.rs          EpubDoc: OPF, índice y XHTML reducido a bloques de texto
 │   ├── book.rs          BookReader: lectura de EPUB en una columna, por capítulos
+│   ├── options.rs       Avance automático y menú «Vista»
+│   ├── page_image.rs    Página decodificada: bordes lisos e inversión
 │   ├── cache.rs         PageCache (tiles + evicción), CoverCache (LRU 2:3 con
 │   │                    respaldo opcional en disco)
 │   ├── view/paged.rs    modo paginado: pliegos, ajuste, teclas, rueda y clic
@@ -319,6 +321,10 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   continua). La clave es `local:<carpeta contenedora>` o
   `remote:<servidor>:<manga_id>`; el valor guarda dirección (`rtl`), doble
   página (`double`) y ajuste (`fit`: `height` | `width`).
+- `cropped_series`: series que se muestran sin sus bordes lisos, con las mismas
+  claves que `paged_series`.
+- `reader_view`: `filter` (`off` | `dim` | `warm` | `invert`; un nombre
+  desconocido se lee como `off`) y `auto_seconds` (`2..=60`, por defecto 12).
 - `chapter_groups`: grupo de traducción elegido por serie (`<servidor>|<manga_id>`).
   Sin elección se usa el grupo con más capítulos; donde el elegido no tiene un
   capítulo se usa otro. Se lista una sola versión por número y la lectura
@@ -492,6 +498,23 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
   y se programa el guardado a 600 ms; al volver o cerrar la aplicación se guarda
   de inmediato. La primera lectura también reporta progreso para registrar el
   historial.
+
+### Recorte, filtros y avance automático
+
+- `page_image.rs` busca los bordes lisos al decodificar, siempre: así `C` los
+  recorta al instante. Recorta hasta un 25 % por lado y solo si el borde es casi
+  blanco o casi negro. El recorte es una zona de textura (`uv`), no otra imagen,
+  y `crops` lo recuerda aunque la página salga de la caché.
+- Atenuado y cálido son un tinte al dibujar. Invertido cambia la luminosidad de
+  los píxeles en el hilo que decodifica, así que cambiarlo recarga las páginas.
+- `options.rs` tiene el avance automático y el menú «Vista», comunes a páginas y
+  EPUB. En lectura continua baja `alto / auto_seconds` por segundo; en modo
+  paginado espera `auto_seconds` y pasa. No avanza mientras falten páginas en
+  pantalla y se detiene al final de la serie.
+- Atajos: `A` avance automático, `,` y `.` más lento o más rápido, `C` recorte,
+  `B` filtro, `M` continuo o paginado, `N` y `P` capítulo siguiente o anterior.
+- egui limita un salto con el alto del frame anterior: si la tira acaba de
+  crecer, `show_pages` lo repite en el frame siguiente.
 
 ### Modo paginado (manga)
 
@@ -812,7 +835,7 @@ visible/prefetch, promoción y cancelación por época); Markdown/limpieza de
 emojis; lector local y remoto (zoom de ancho fijo, rueda, una sola aplicación del zoom
 en HiDPI, anclaje de `Ctrl + rueda`, prioridad/cancelación de páginas, lectura
 de páginas desde disco sin red, capítulo siguiente con separador y progreso
-exacto por capítulo); Explorar (numeración de páginas, resultados parciales,
+exacto por capítulo, recorte, filtro invertido, avance automático y atajos); Explorar (numeración de páginas, resultados parciales,
 pedidos viejos en cola, agregación balanceada, layout compacto de lista y clic del overlay sin alterar el layout); secciones e idiomas
 preferidos de Extensiones; ciclo de instalación con un repositorio caído o un
 timeout; copia del JSON dañado; normalización/migración de `repos.json`;

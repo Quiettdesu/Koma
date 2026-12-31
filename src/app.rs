@@ -1640,7 +1640,9 @@ impl KomaApp {
         match result {
             Ok(mut reader) => {
                 reader.set_series(series_siblings(&self.library.items, &item));
-                reader.set_paged(self.paged_prefs(&local_mode_key(&item)));
+                let key = local_mode_key(&item);
+                reader.set_paged(self.paged_prefs(&key));
+                reader.set_crop(self.settings.cropped_series.contains(&key));
                 if let Some(stored) = self
                     .library
                     .items
@@ -1699,7 +1701,9 @@ impl KomaApp {
             Some(Arc::clone(&self.page_disk_cache)),
         ) {
             Ok(mut reader) => {
-                reader.set_paged(self.paged_prefs(&remote_mode_key(&session)));
+                let key = remote_mode_key(&session);
+                reader.set_paged(self.paged_prefs(&key));
+                reader.set_crop(self.settings.cropped_series.contains(&key));
                 self.image_cache.cancel_pending();
                 self.reader = Some(reader);
                 self.reader_remote = Some(session);
@@ -1776,7 +1780,9 @@ impl KomaApp {
             self.settings.reader_scroll_step,
             self.settings.reader_wheel_step,
         );
+        reader.view = self.settings.reader_view;
         let outcome = reader.show(ui, lang, &palette);
+        self.settings.reader_view = reader.view;
         if let Some(zoom) = outcome.zoom_changed {
             self.settings.reader_page_zoom = zoom;
         }
@@ -1790,6 +1796,15 @@ impl KomaApp {
                 Some(prefs) => self.settings.paged_series.insert(key, prefs),
                 None => self.settings.paged_series.remove(&key),
             };
+        }
+        if let Some(crop) = outcome.crop_changed
+            && let Some(key) = self.reading_mode_key()
+        {
+            if crop {
+                self.settings.cropped_series.insert(key);
+            } else {
+                self.settings.cropped_series.remove(&key);
+            }
         }
         let mut progress_changed = false;
         if let Some(progress) = &outcome.progress {
@@ -1831,7 +1846,9 @@ impl KomaApp {
             self.settings.reader_wheel_step,
         );
         let style = &mut self.settings.book_style;
+        book.auto_seconds = self.settings.reader_view.auto_seconds;
         let outcome = book.show(ui, style, steps, back_label, lang, &self.palette);
+        self.settings.reader_view.auto_seconds = book.auto_seconds;
         let mut items = self.library.items.iter_mut();
         if let Some((chapter, total, permille)) = outcome.progress
             && let Some(item) = items.find(|item| item.id == book.item_id())

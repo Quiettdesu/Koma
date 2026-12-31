@@ -1,6 +1,6 @@
 //! Preferencias de la aplicación persistidas en `settings.json`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -63,6 +63,73 @@ impl Default for PagedPrefs {
             double: false,
             fit: PageFit::Height,
         }
+    }
+}
+
+/// Filtro de las páginas para leer de noche.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum PageFilter {
+    Dim,
+    Warm,
+    Invert,
+    /// También recibe valores de otra versión sin invalidar `settings.json`.
+    #[default]
+    #[serde(other)]
+    Off,
+}
+
+impl PageFilter {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Dim, Self::Warm, Self::Invert];
+
+    pub fn label(self, lang: Language) -> &'static str {
+        match self {
+            Self::Off => lang.pick("Sin filtro", "No filter"),
+            Self::Dim => lang.pick("Atenuado", "Dimmed"),
+            Self::Warm => lang.pick("Cálido", "Warm"),
+            Self::Invert => lang.pick("Invertido", "Inverted"),
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::Dim,
+            Self::Dim => Self::Warm,
+            Self::Warm => Self::Invert,
+            Self::Invert => Self::Off,
+        }
+    }
+}
+
+/// Segundos que tarda el avance automático en recorrer una pantalla.
+pub const AUTO_SECONDS: std::ops::RangeInclusive<f32> = 2.0..=60.0;
+
+/// Opciones de vista del lector, comunes a todas las series.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReaderView {
+    pub filter: PageFilter,
+    pub auto_seconds: f32,
+}
+
+impl Default for ReaderView {
+    fn default() -> Self {
+        Self {
+            filter: PageFilter::Off,
+            auto_seconds: 12.0,
+        }
+    }
+}
+
+impl ReaderView {
+    pub fn normalize(&mut self) {
+        self.auto_seconds = if self.auto_seconds.is_finite() {
+            self.auto_seconds
+                .round()
+                .clamp(*AUTO_SECONDS.start(), *AUTO_SECONDS.end())
+        } else {
+            Self::default().auto_seconds
+        };
     }
 }
 
@@ -249,6 +316,9 @@ pub struct AppSettings {
     pub library_sort: LibrarySort,
     /// Letra e interlineado de los libros EPUB.
     pub book_style: BookStyle,
+    pub reader_view: ReaderView,
+    /// Series que se leen con los bordes recortados (claves de `paged_series`).
+    pub cropped_series: BTreeSet<String>,
 }
 
 impl Default for AppSettings {
@@ -269,6 +339,8 @@ impl Default for AppSettings {
             chapter_groups: BTreeMap::new(),
             library_sort: LibrarySort::Default,
             book_style: BookStyle::default(),
+            reader_view: ReaderView::default(),
+            cropped_series: BTreeSet::new(),
         }
     }
 }
@@ -293,6 +365,7 @@ impl AppSettings {
         }
         self.preferred_languages = languages;
         self.book_style.normalize();
+        self.reader_view.normalize();
         self.reader_page_zoom = normalize_reader_zoom(self.reader_page_zoom);
         self.reader_wheel_step = if self.reader_wheel_step.is_finite() {
             self.reader_wheel_step.clamp(MIN_WHEEL_STEP, MAX_WHEEL_STEP)
@@ -429,6 +502,10 @@ mod tests {
                 font_size: 99.0,
                 line_spacing: f32::NAN,
             },
+            reader_view: ReaderView {
+                auto_seconds: f32::NAN,
+                ..Default::default()
+            },
             ..Default::default()
         };
         settings.normalize();
@@ -437,6 +514,7 @@ mod tests {
         assert_eq!(settings.reader_page_zoom, 2.0);
         assert_eq!(settings.book_style.font_size, 34.0);
         assert_eq!(settings.book_style.line_spacing, 1.6);
+        assert_eq!(settings.reader_view, ReaderView::default());
         assert!(!settings.add_preferred_language("en"));
         assert!(settings.add_preferred_language("PT"));
         assert!(settings.remove_preferred_language("pt"));
@@ -475,6 +553,11 @@ mod tests {
                 font_size: 24.0,
                 line_spacing: 1.8,
             },
+            reader_view: ReaderView {
+                filter: PageFilter::Invert,
+                auto_seconds: 20.0,
+            },
+            cropped_series: BTreeSet::from(["local:/x".into()]),
         };
         settings.normalize();
         save_settings(&path, &settings).unwrap();
@@ -483,11 +566,16 @@ mod tests {
         assert!(error.is_none());
         assert_eq!(loaded, settings);
 
-        fs::write(&path, r#"{"language":"en","accent":"ultravioleta"}"#).unwrap();
+        fs::write(
+            &path,
+            r#"{"language":"en","accent":"ultravioleta","reader_view":{"filter":"sepia"}}"#,
+        )
+        .unwrap();
         let (unknown_accent, error) = load_settings(&path);
         assert!(error.is_none());
         assert_eq!(unknown_accent.language, Language::En);
         assert_eq!(unknown_accent.accent, AccentColor::Indigo);
+        assert_eq!(unknown_accent.reader_view, ReaderView::default());
 
         fs::write(&path, r#"{"language":"en","reader_zoom":0.5}"#).unwrap();
         let (legacy, error) = load_settings(&path);

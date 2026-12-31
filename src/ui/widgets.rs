@@ -182,6 +182,39 @@ pub fn quiet_button(label: &str, palette: &Palette) -> egui::Button<'static> {
     compact_button(label, palette).frame_when_inactive(false)
 }
 
+/// Valor con botones para bajarlo y subirlo. Se dibuja de derecha a izquierda.
+pub fn stepper(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    step: f32,
+    text: impl Fn(f32) -> String,
+    [label, less, more]: [&str; 3],
+    palette: &Palette,
+) {
+    let button = |ui: &mut Ui, symbol: &str, hint: &str, enabled: bool| {
+        let button = compact_button(symbol, palette).min_size(egui::vec2(32.0, 28.0));
+        ui.add_enabled(enabled, button)
+            .on_hover_text(hint)
+            .clicked()
+    };
+    if button(ui, "+", more, *value < *range.end() - 0.01) {
+        *value += step;
+    }
+    if button(ui, "−", less, *value > *range.start() + 0.01) {
+        *value -= step;
+    }
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(28.0, 20.0), egui::Sense::hover());
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        text(*value),
+        egui::FontId::monospace(12.5),
+        palette.text,
+    );
+    ui.label(RichText::new(label).size(11.5).color(palette.muted));
+}
+
 // ---------------------------------------------------------------------------
 // Control segmentado (pestañas internas, Grilla/Lista)
 // ---------------------------------------------------------------------------
