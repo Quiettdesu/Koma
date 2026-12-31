@@ -835,7 +835,10 @@ Todos los valores visuales salen de `src/ui/theme.rs`:
   Biblioteca.
 - **Explorar:** al entrar sin fuente seleccionada carga **Populares** agregados
   de hasta 6 fuentes activas ordenadas por idioma (UI primero, luego preferidos,
-  luego `multi`), balanceando resultados por fuente y deduplicando. Se muestran todos los
+  luego `multi` e inglés), balanceando resultados por fuente y deduplicando.
+  Suwayomi da una fuente por idioma: Koma muestra y consulta una sola por
+  extensión y nombre, la del mejor idioma, así que lo que esa variante no
+  tiene traducido no aparece; se cambia con los idiomas preferidos. Se muestran todos los
   resultados (la lista está virtualizada) y «Cargar más» pide la página
   siguiente solo a las fuentes que anunciaron tenerla; mientras llega, la
   grilla muestra tarjetas vacías al final. Si una fuente tarda más

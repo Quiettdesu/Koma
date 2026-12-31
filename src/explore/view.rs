@@ -1083,7 +1083,8 @@ impl ExploreView {
                     start_kind = Some(SourceMangaKind::Popular);
                 }
             }
-            let hidden = suwayomi.sources.len().saturating_sub(sources.len());
+            let total: HashSet<_> = suwayomi.sources.iter().map(Source::variant_key).collect();
+            let hidden = total.len().saturating_sub(sources.len());
             let active = active_source_ids(sources).len();
             let note = if hidden > 0 && !settings.show_adult {
                 Some(match (lang, hidden) {
@@ -2661,6 +2662,8 @@ fn source_label(source: &Source) -> String {
     }
 }
 
+/// Una fuente por extensión: entre sus variantes queda la del mejor idioma
+/// (preferidos, multi, inglés y después cualquiera).
 fn prioritized_sources(sources: &[Source], settings: &AppSettings) -> Vec<Source> {
     let mut filtered: Vec<Source> = sources
         .iter()
@@ -2673,11 +2676,15 @@ fn prioritized_sources(sources: &[Source], settings: &AppSettings) -> Vec<Source
             (0_u8, position)
         } else if is_multi_language(&lang) {
             (1_u8, 0)
-        } else {
+        } else if lang == "en" {
             (2_u8, 0)
+        } else {
+            (3_u8, 0)
         };
         (rank, lang, source_label(source).to_lowercase())
     });
+    let mut seen = HashSet::new();
+    filtered.retain(|source| seen.insert(source.variant_key()));
     filtered
 }
 
@@ -3337,7 +3344,37 @@ mod tests {
             icon_url: String::new(),
             supports_latest: true,
             content_warning: warning.into(),
+            extension: None,
         }
+    }
+
+    #[test]
+    fn language_variants_of_an_extension_collapse_into_one() {
+        let variant = |id, lang: &str| Source {
+            name: "MangaDex".into(),
+            ..source(id, lang, "")
+        };
+        let sources = [
+            variant(1, "da"),
+            variant(2, "en"),
+            variant(3, "es"),
+            source(4, "ko", ""),
+        ];
+        let mut settings = AppSettings {
+            language: Language::Es,
+            ..AppSettings::default()
+        };
+        let ids = |settings: &AppSettings| -> Vec<i64> {
+            prioritized_sources(&sources, settings)
+                .iter()
+                .map(|source| source.id)
+                .collect()
+        };
+        assert_eq!(ids(&settings), [3, 4]);
+        // Sin ningún idioma preferido disponible queda el inglés, no el primero.
+        let only_others = [variant(1, "da"), variant(2, "en")];
+        settings.preferred_languages = vec![];
+        assert_eq!(prioritized_sources(&only_others, &settings)[0].id, 2);
     }
 
     fn manga(id: i64, source_id: Option<i64>) -> MangaSummary {

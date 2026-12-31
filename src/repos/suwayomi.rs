@@ -231,9 +231,30 @@ pub struct Source {
     pub supports_latest: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub content_warning: String,
+    #[serde(default)]
+    pub extension: Option<SourceExtension>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceExtension {
+    pub pkg_name: String,
 }
 
 impl Source {
+    /// Las variantes por idioma de una fuente comparten extensión y nombre.
+    pub fn variant_key(&self) -> (String, String) {
+        let package = self
+            .extension
+            .as_ref()
+            .map_or_else(String::new, |extension| extension.pkg_name.clone());
+        let name = match self.name.trim() {
+            "" => self.id.to_string(),
+            name => name.to_owned(),
+        };
+        (package, name)
+    }
+
     #[cfg(test)]
     pub fn display_label(&self) -> String {
         let name = if self.display_name.trim().is_empty() {
@@ -655,7 +676,7 @@ struct FetchChapterPagesResponse {
 
 const Q_ABOUT: &str = "query KomaAbout { aboutServer { name version } }";
 
-const Q_SOURCES: &str = "query KomaSources { sources { nodes { id name displayName lang iconUrl supportsLatest contentWarning } } }";
+const Q_SOURCES: &str = "query KomaSources { sources { nodes { id name displayName lang iconUrl supportsLatest contentWarning extension { pkgName } } } }";
 
 const Q_EXTENSION_STORES: &str =
     "query KomaExtensionStores { extensionStores { nodes { name badgeLabel indexUrl isLegacy } } }";
