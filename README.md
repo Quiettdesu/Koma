@@ -105,7 +105,9 @@ El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ## Licencia
 
-[MIT con Commons Clause](LICENSE): podés usarlo, copiarlo y modificarlo, pero no venderlo. No es «open source» en sentido estricto.
+Koma es software libre bajo [GPL-3.0](LICENSE) (solo la versión 3): podés usarlo, modificarlo y repartirlo, y quien reparta una versión modificada tiene que mostrar su código. Copyright © 2026 Quiettdesu.
+
+Las fuentes de letra de `assets/fonts/` tienen su propia licencia (SIL OFL), incluida en esa carpeta.
 
 ---
 
@@ -202,4 +204,6 @@ The code map above applies: `app.rs` (navigation, library), `settings_view.rs`, 
 
 ## License
 
-[MIT with Commons Clause](LICENSE): you may use, copy and modify it, but not sell it. It is not "open source" in the strict sense.
+Koma is free software under the [GPL-3.0](LICENSE) (version 3 only): you may use, modify and share it, and whoever distributes a modified version has to share its source. Copyright © 2026 Quiettdesu.
+
+The fonts in `assets/fonts/` have their own license (SIL OFL), included in that folder.

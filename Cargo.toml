@@ -4,7 +4,7 @@ version = "0.2.0"
 edition = "2024"
 description = "Lector nativo y liviano de manhwas, mangas y libros con soporte opcional para Suwayomi"
 publish = false
-license-file = "LICENSE"
+license = "GPL-3.0-only"
 
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = [
