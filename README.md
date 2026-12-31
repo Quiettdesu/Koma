@@ -29,7 +29,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 - Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
 - Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
 - Zoom, pantalla completa y velocidad de scroll configurable.
-- AniList: se conecta en **Ajustes** (creás un cliente con la Redirect URL `http://127.0.0.1:7823/callback`, ponés su Client ID y autorizás en el navegador; el Client Secret no se usa), las series de Suwayomi con el mismo título se vinculan solas (el resto, desde su detalle) y Koma anota en tu lista el último capítulo leído. Nunca baja lo que ya figura allí.
+- AniList: se conecta en **Ajustes** (creás un cliente con la Redirect URL `http://127.0.0.1:7823/callback`, ponés su Client ID y autorizás en el navegador; el Client Secret no se usa), las series de Suwayomi se vinculan solas cuando no hay duda de qué obra es (si la hay, Koma pregunta con portadas; también se puede pegar el enlace de AniList) y Koma anota en tu lista el último capítulo leído; sin conexión, lo manda al volver. Nunca baja lo que ya figura allí.
 - Sincronización del progreso y los marcadores entre computadoras con una carpeta compartida (Syncthing, Dropbox…): se elige en **Ajustes**. Cada cómic se reconoce por su nombre y el de su carpeta contenedora; los PDF y EPUB, con el nombre alcanza.
 - Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
 - Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
@@ -140,7 +140,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 - Night filters: dim, warm or inverted (artwork keeps its hues).
 - Automatic scrolling, 2 to 60 seconds per screen; also for EPUB.
 - Zoom, fullscreen and configurable scroll speed.
-- AniList: connect it in **Settings** (create a client with the Redirect URL `http://127.0.0.1:7823/callback`, enter its Client ID and authorize in the browser; the Client Secret is not used), Suwayomi series with a matching title link by themselves (link the rest from their details page), and Koma records the last chapter you read on your list. It never lowers what is already there.
+- AniList: connect it in **Settings** (create a client with the Redirect URL `http://127.0.0.1:7823/callback`, enter its Client ID and authorize in the browser; the Client Secret is not used), Suwayomi series link by themselves when there is no doubt which work it is (otherwise Koma asks, with covers; you can also paste the AniList link), and Koma records the last chapter you read on your list, sending it later if you are offline. It never lowers what is already there.
 - Progress and bookmarks sync between computers through a shared folder (Syncthing, Dropbox…), chosen in **Settings**. Each comic is matched by its name and its parent folder's name; PDFs and EPUBs by file name alone.
 - Bookmarks with notes in your library's books and comics (`D` bookmarks, `L` opens the list).
 - Highlighter for comics and PDFs: the **Highlight** button in the reader, four colors, three widths, opacity, eraser, and clear by page or chapter. A nearly horizontal stroke is straightened. Saved in your library.

@@ -1610,6 +1610,7 @@ impl ExploreView {
                             server,
                             manga_id: 0,
                             manga_title: String::new(),
+                            author: None,
                             chapters: Vec::new(),
                             start_chapter_id: 0,
                             start_chapter_name: String::new(),
@@ -1679,6 +1680,9 @@ impl ExploreView {
                     server,
                     manga_id: pending.manga_id,
                     manga_title,
+                    author: detail
+                        .as_ref()
+                        .and_then(|detail| detail.manga.author.clone()),
                     chapters: if ordered.is_empty() {
                         vec![RemoteChapterInfo {
                             number: None,
@@ -1709,6 +1713,7 @@ impl ExploreView {
                             server: String::new(),
                             manga_id: 0,
                             manga_title: String::new(),
+                            author: None,
                             chapters: Vec::new(),
                             start_chapter_id: 0,
                             start_chapter_name: String::new(),
@@ -2113,7 +2118,8 @@ impl ExploreView {
                 .filter_map(|chapter| chapter.chapter_number)
                 .reduce(f32::max)
             {
-                anilist.reached(server_url, summary.id, &summary.title, number);
+                let author = summary.author.as_deref();
+                anilist.reached(server_url, summary.id, &summary.title, author, number);
             }
         }
 
@@ -2798,6 +2804,7 @@ fn build_chapter_request(
         server: server_url.to_owned(),
         manga_id: manga.id,
         manga_title: manga.title.clone(),
+        author: manga.author.clone(),
         chapters: infos,
         start_chapter_id: chapter.id,
         start_chapter_name: chapter_name,

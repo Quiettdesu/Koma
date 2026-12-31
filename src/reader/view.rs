@@ -82,6 +82,7 @@ pub struct RemoteChapterOpen {
     pub server: String,
     pub manga_id: i64,
     pub manga_title: String,
+    pub author: Option<String>,
     /// Capítulos en orden de lectura (ascendente).
     pub chapters: Vec<RemoteChapterInfo>,
     pub start_chapter_id: i64,
@@ -3328,6 +3329,7 @@ mod tests {
             server: base.clone(),
             manga_id: 10,
             manga_title: "Serie".into(),
+            author: None,
             chapters: vec![RemoteChapterInfo {
                 number: None,
                 id: 55,
@@ -3553,6 +3555,7 @@ mod tests {
             server: base.clone(),
             manga_id: 10,
             manga_title: "Serie".into(),
+            author: None,
             chapters: vec![
                 RemoteChapterInfo {
                     number: None,
@@ -3841,6 +3844,7 @@ mod tests {
             server: "http://offline.invalid".into(),
             manga_id: 1,
             manga_title: "Serie offline".into(),
+            author: None,
             chapters: vec![RemoteChapterInfo {
                 number: None,
                 id: 10,

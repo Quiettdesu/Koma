@@ -6,7 +6,7 @@ use eframe::egui::{self, Align2, Color32, Context, Role, Sense, Stroke, WidgetIn
 
 use crate::core::settings::Language;
 use crate::ui::theme::{MOTION, Palette, RADIUS_CARD, RADIUS_CONTROL};
-use crate::ui::widgets::{paint_glass, paint_shadow};
+use crate::ui::widgets::{paint_glass, paint_shadow, secondary_button};
 
 const TOAST_WIDTH: f32 = 336.0;
 const TOAST_GAP: f32 = 8.0;
@@ -55,6 +55,8 @@ struct Toast {
     id: u64,
     kind: ToastKind,
     text: String,
+    /// Rótulo del botón que acompaña al texto.
+    action: Option<&'static str>,
     created: Instant,
     duration: Duration,
 }
@@ -108,6 +110,7 @@ impl Toasts {
             id: self.next_id,
             kind,
             text,
+            action: None,
             created: Instant::now(),
             duration: kind.duration(),
         });
@@ -133,12 +136,21 @@ impl Toasts {
         self.push(ToastKind::Error, text);
     }
 
-    pub fn show(&mut self, ctx: &Context, palette: &Palette, lang: Language) {
+    /// Aviso con un botón; `show` devuelve `true` cuando se toca.
+    pub fn offer(&mut self, text: &str, action: &'static str) {
+        self.info(text);
+        if let Some(toast) = self.entries.last_mut() {
+            toast.action = Some(action);
+            toast.duration = Duration::from_secs(20);
+        }
+    }
+
+    pub fn show(&mut self, ctx: &Context, palette: &Palette, lang: Language) -> bool {
         let now = Instant::now();
         self.entries
             .retain(|toast| now.duration_since(toast.created) < toast.duration);
         if self.entries.is_empty() {
-            return;
+            return false;
         }
         // Solo se repinta mientras algo entra o sale; quieto, espera al próximo.
         let motion = Duration::from_secs_f32(MOTION);
@@ -157,6 +169,7 @@ impl Toasts {
         ctx.request_repaint_after(next);
 
         let mut dismissed = Vec::new();
+        let mut acted = false;
         egui::Area::new(egui::Id::unique("koma_toasts"))
             .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -20.0))
             .order(egui::Order::Foreground)
@@ -165,7 +178,9 @@ impl Toasts {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 // El más reciente queda abajo; su hueco crece y empuja al resto.
                 for toast in &self.entries {
-                    if show_toast(ui, toast, toast.presence(now), palette, lang) {
+                    let (close, act) = show_toast(ui, toast, toast.presence(now), palette, lang);
+                    acted |= act;
+                    if close || act {
                         dismissed.push(toast.id);
                     }
                 }
@@ -177,24 +192,26 @@ impl Toasts {
                 ctx.request_repaint();
             }
         }
+        acted
     }
 }
 
-/// Pinta un aviso y devuelve si se pidió cerrarlo.
+/// Pinta un aviso y devuelve si se pidió cerrarlo y si se tocó su botón.
 fn show_toast(
     ui: &mut egui::Ui,
     toast: &Toast,
     presence: f32,
     palette: &Palette,
     lang: Language,
-) -> bool {
+) -> (bool, bool) {
     let galley = ui.painter().layout(
         toast.text.clone(),
         egui::FontId::proportional(12.5),
         palette.text,
         TEXT_WIDTH,
     );
-    let height = galley.size().y.max(20.0) + 20.0;
+    let button = if toast.action.is_some() { 34.0 } else { 0.0 };
+    let height = galley.size().y.max(20.0) + 20.0 + button;
     let (slot, _) = ui.allocate_exact_size(
         egui::vec2(TOAST_WIDTH, (height + TOAST_GAP) * presence),
         Sense::hover(),
@@ -211,7 +228,7 @@ fn show_toast(
         toast.kind.color(palette),
     );
     let text_rect = egui::Align2::LEFT_CENTER.anchor_size(
-        egui::pos2(rect.left() + 28.0, rect.center().y),
+        egui::pos2(rect.left() + 28.0, rect.center().y - button / 2.0),
         galley.size(),
     );
     painter.galley(text_rect.min, galley, palette.text);
@@ -251,7 +268,16 @@ fn show_toast(
     let stroke = Stroke::new(1.5, palette.muted);
     painter.line_segment([cross.left_top(), cross.right_bottom()], stroke);
     painter.line_segment([cross.right_top(), cross.left_bottom()], stroke);
-    close.on_hover_text(hint).clicked()
+    let close = close.on_hover_text(hint).clicked();
+    let act = toast.action.is_some_and(|label| {
+        let button_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.left() + 28.0, rect.bottom() - 38.0),
+            egui::vec2(96.0, 28.0),
+        );
+        ui.put(button_rect, secondary_button(label, palette))
+            .clicked()
+    });
+    (close, act)
 }
 
 #[cfg(test)]

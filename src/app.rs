@@ -101,6 +101,7 @@ struct RemoteSession {
     server: String,
     manga_id: i64,
     manga_title: String,
+    author: Option<String>,
     /// Número de cada capítulo, para anotarlo en AniList al terminarlo.
     numbers: Vec<(i64, f32)>,
 }
@@ -2181,6 +2182,7 @@ impl KomaApp {
             server: open.server.clone(),
             manga_id: open.manga_id,
             manga_title: open.manga_title.clone(),
+            author: open.author.clone(),
             numbers: open
                 .chapters
                 .iter()
@@ -2236,6 +2238,7 @@ impl KomaApp {
                     &remote.server,
                     remote.manga_id,
                     &remote.manga_title,
+                    remote.author.as_deref(),
                     *number,
                 );
             }
@@ -2509,6 +2512,7 @@ impl eframe::App for KomaApp {
             Some(_) => Vec::new(),
             None => self.help.take_keys(&ctx, reading),
         };
+        let typing = self.anilist.choosing().then(|| marks::hold_keys(&ctx));
         self.suwayomi.poll(&ctx);
         self.add_pending_repository(&ctx);
         self.image_cache.poll(&ctx);
@@ -2537,6 +2541,16 @@ impl eframe::App for KomaApp {
         self.poll_downloads(&ctx);
         for error in self.anilist.tick(&ctx) {
             self.toasts.warn(error);
+        }
+        if self.anilist.take_notice() {
+            let lang = self.settings.language;
+            self.toasts.offer(
+                lang.pick(
+                    "AniList: hay series sin vincular.",
+                    "AniList: some series are not linked.",
+                ),
+                lang.pick("Elegir", "Choose"),
+            );
         }
         self.poll_books(&ctx);
         if held.is_none() && self.settings.onboarding_done {
@@ -2602,8 +2616,21 @@ impl eframe::App for KomaApp {
         self.drain_suwayomi_notice();
         self.sync_settings(&ctx);
         self.poll_library_save(&ctx);
-        self.toasts
-            .show(&ctx, &self.palette, self.settings.language);
+        if self
+            .toasts
+            .show(&ctx, &self.palette, self.settings.language)
+        {
+            self.anilist.choose_pending(&ctx);
+        }
+        if let Some(typing) = typing {
+            ctx.input_mut(|input| input.events.extend(typing));
+        }
+        self.anilist.show_picker(
+            &ctx,
+            &mut self.image_cache,
+            &self.palette,
+            self.settings.language,
+        );
         if let Some(place) = self.place() {
             self.history.observe(place);
         }

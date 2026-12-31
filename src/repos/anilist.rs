@@ -5,22 +5,23 @@
 //! shortcut: solo series de Suwayomi (los archivos locales no tienen número de
 //! capítulo); sumar vínculo por ítem local si hace falta.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use eframe::egui::{Context, RichText, Ui};
+use eframe::egui::{Align2, Context, RichText, ScrollArea, Sense, Ui, Window, vec2};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::core::settings::Language;
 use crate::core::storage::{load_json, save_json};
 use crate::core::workers::BgPool;
+use crate::repos::images::RemoteImageCache;
 use crate::ui::theme::Palette;
-use crate::ui::widgets::{quiet_button, secondary_button, section_title, text_input};
+use crate::ui::widgets::{quiet_button, remote_cover, secondary_button, section_title, text_input};
 
 const API: &str = "https://graphql.anilist.co";
 const DEVELOPER_PAGE: &str = "https://anilist.co/settings/developer";
@@ -29,6 +30,17 @@ const DEVELOPER_PAGE: &str = "https://anilist.co/settings/developer";
 const CALLBACK_ADDRESS: &str = "127.0.0.1:7823";
 const CALLBACK_URL: &str = "http://127.0.0.1:7823/callback";
 const CALLBACK_WAIT: Duration = Duration::from_secs(5 * 60);
+/// Tope de la espera entre reintentos sin conexión.
+const RETRY_MAX: Duration = Duration::from_secs(30 * 60);
+/// Cuántas veces más lectores tiene que tener una obra para ganar un empate.
+const POPULARITY_LEAD: u64 = 10;
+/// Palabras que una fuente agrega al título sin cambiar de obra.
+const HARMLESS: [&str; 13] = [
+    "color", "colored", "coloured", "full", "fan", "digital", "official", "edition", "version",
+    "comics", "webtoon", "manhwa", "manhua",
+];
+const FIELDS: &str = "id format popularity chapters synonyms title { romaji english native } \
+     startDate { year } coverImage { medium } staff(perPage: 4) { edges { role node { name { full } } } }";
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -39,6 +51,8 @@ struct Store {
     links: Vec<Link>,
     /// Series que se desvincularon a mano: no se vuelven a vincular solas.
     unlinked: Vec<(String, i64)>,
+    /// Series leídas que todavía no tienen obra.
+    pending: Vec<Pending>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -54,29 +68,64 @@ struct Link {
     sent: u32,
 }
 
-#[derive(Debug)]
+#[derive(Serialize, Deserialize)]
+struct Pending {
+    server: String,
+    manga_id: i64,
+    title: String,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    read: u32,
+    /// Ya se buscó y quedó la duda: no se vuelve a buscar sola.
+    #[serde(default)]
+    asked: bool,
+}
+
+#[derive(Debug, Default)]
 struct Media {
     id: i64,
     title: String,
     year: Option<i64>,
     /// Todos los nombres con los que AniList la conoce.
     names: Vec<String>,
+    authors: Vec<String>,
+    popularity: u64,
+    chapters: Option<u64>,
+    cover: Option<String>,
     novel: bool,
+    one_shot: bool,
 }
 
-/// Serie leída y sin vincular, a la espera de la búsqueda automática.
-struct Wanted {
+/// Por qué no salió un pedido: los dos primeros se reintentan solos.
+#[derive(Debug)]
+enum Failure {
+    Offline,
+    Busy(Duration),
+    Error(String),
+}
+
+impl Failure {
+    fn message(self) -> String {
+        match self {
+            Self::Offline => "AniList: sin conexión.".to_owned(),
+            Self::Busy(wait) => format!(
+                "AniList: demasiados pedidos, probá en {} s.",
+                wait.as_secs()
+            ),
+            Self::Error(message) => message,
+        }
+    }
+}
+
+/// Ventana «Elegir»: candidatas de una serie.
+struct Picker {
+    key: (String, i64),
     title: String,
-    read: u32,
-    searched: bool,
-}
-
-struct Search {
-    server: String,
-    manga_id: i64,
     query: String,
     loading: bool,
     results: Option<Vec<Media>>,
+    problem: Option<String>,
 }
 
 enum Event {
@@ -90,17 +139,17 @@ enum Event {
     Callback(Result<String, &'static str>),
     Found {
         query: String,
-        result: Result<Vec<Media>, String>,
+        result: Result<Vec<Media>, Failure>,
     },
     /// Resultado de buscar sola una serie leída.
     Auto {
         key: (String, i64),
-        result: Result<Vec<Media>, String>,
+        result: Result<Vec<Media>, Failure>,
     },
     Sent {
         media_id: i64,
         progress: u32,
-        result: Result<(), String>,
+        result: Result<(), Failure>,
     },
 }
 
@@ -111,10 +160,17 @@ pub struct AniList {
     pool: BgPool,
     tx: Sender<Event>,
     rx: Receiver<Event>,
-    /// Vínculos con un envío en vuelo.
-    sending: HashSet<i64>,
-    /// Hay algo nuevo que mandar (también lo que quedó de la sesión anterior).
-    dirty: bool,
+    api: String,
+    /// Hay una búsqueda automática o un envío en vuelo: sale de a uno.
+    busy: bool,
+    /// Lo que falló sin remedio en esta sesión, para no insistir.
+    failed_sends: HashSet<i64>,
+    failed_searches: HashSet<(String, i64)>,
+    paused_until: Option<Instant>,
+    offline_tries: u32,
+    /// Hay que avisar, una sola vez por sesión, que quedaron series sin vincular.
+    notify: bool,
+    notified: bool,
     token_input: String,
     connecting: bool,
     /// Hay un hilo esperando la respuesta en `CALLBACK_ADDRESS`.
@@ -123,8 +179,7 @@ pub struct AniList {
     opened: Option<String>,
     /// Por qué falló lo último del acceso. Queda en la tarjeta.
     problem: Option<String>,
-    search: Option<Search>,
-    wanted: HashMap<(String, i64), Wanted>,
+    picker: Option<Picker>,
     errors: Vec<String>,
 }
 
@@ -146,15 +201,20 @@ impl AniList {
             pool: BgPool::new(1, "anilist"),
             tx,
             rx,
-            sending: HashSet::new(),
-            dirty: true,
+            api: API.to_owned(),
+            busy: false,
+            failed_sends: HashSet::new(),
+            failed_searches: HashSet::new(),
+            paused_until: None,
+            offline_tries: 0,
+            notify: false,
+            notified: false,
             token_input: String::new(),
             connecting: false,
             listening: false,
             opened: None,
             problem: None,
-            search: None,
-            wanted: HashMap::new(),
+            picker: None,
             errors,
         }
     }
@@ -179,31 +239,74 @@ impl AniList {
     }
 
     /// Se terminó de leer el capítulo `number`. Nunca baja lo ya anotado. Una
-    /// serie sin vincular se busca sola por su título.
-    pub fn reached(&mut self, server: &str, manga_id: i64, title: &str, number: f32) {
+    /// serie sin vincular queda pendiente y se busca sola por su título.
+    pub fn reached(
+        &mut self,
+        server: &str,
+        manga_id: i64,
+        title: &str,
+        author: Option<&str>,
+        number: f32,
+    ) {
         // AniList cuenta capítulos enteros: el 45.5 no completa el 46.
         let number = number.max(0.0) as u32;
-        let Some(link) = self
+        if let Some(link) = self
             .store
             .links
             .iter_mut()
             .find(|link| link.server == server && link.manga_id == manga_id)
-        else {
-            let key = (server.to_owned(), manga_id);
-            if number > 0 && !self.store.token.is_empty() && !self.store.unlinked.contains(&key) {
-                let wanted = self.wanted.entry(key).or_insert_with(|| Wanted {
-                    title: title.to_owned(),
-                    read: 0,
-                    searched: false,
-                });
-                wanted.read = wanted.read.max(number);
+        {
+            if number > link.read {
+                link.read = number;
+                self.failed_sends.remove(&link.media_id);
+                self.save();
             }
             return;
-        };
-        if number > link.read {
-            link.read = number;
-            self.dirty = true;
-            self.save();
+        }
+        let ignored = self
+            .store
+            .unlinked
+            .iter()
+            .any(|key| key.0 == server && key.1 == manga_id);
+        if number == 0 || self.store.token.is_empty() || ignored {
+            return;
+        }
+        match self
+            .store
+            .pending
+            .iter_mut()
+            .find(|pending| pending.server == server && pending.manga_id == manga_id)
+        {
+            Some(pending) if number > pending.read => pending.read = number,
+            Some(_) => return,
+            None => self.store.pending.push(Pending {
+                server: server.to_owned(),
+                manga_id,
+                title: title.to_owned(),
+                author: author.map(str::to_owned),
+                read: number,
+                asked: false,
+            }),
+        }
+        self.save();
+    }
+
+    /// Hay que ofrecer «Elegir»; lo dice una sola vez.
+    pub fn take_notice(&mut self) -> bool {
+        std::mem::take(&mut self.notify)
+    }
+
+    /// «Elegir» está abierta: las teclas son suyas, no del lector.
+    pub fn choosing(&self) -> bool {
+        self.picker.is_some()
+    }
+
+    /// Abre «Elegir» con la primera serie que quedó en duda.
+    pub fn choose_pending(&mut self, ctx: &Context) {
+        if let Some(pending) = self.store.pending.iter().find(|pending| pending.asked) {
+            let key = (pending.server.clone(), pending.manga_id);
+            let title = pending.title.clone();
+            self.open_picker(ctx, key, title);
         }
     }
 
@@ -220,7 +323,9 @@ impl AniList {
                             self.token_input.clear();
                             self.opened = None;
                             self.problem = None;
-                            self.dirty = true;
+                            self.failed_sends.clear();
+                            self.failed_searches.clear();
+                            self.paused_until = None;
                             self.save();
                         }
                         Err(error) => {
@@ -244,121 +349,197 @@ impl AniList {
                     }
                 }
                 Event::Found { query, result } => {
-                    if let Some(search) = &mut self.search
-                        && search.query == query
+                    if let Some(picker) = &mut self.picker
+                        && picker.query == query
                     {
-                        search.loading = false;
+                        picker.loading = false;
                         match result {
-                            Ok(results) => search.results = Some(results),
-                            Err(error) => self.errors.push(error),
+                            Ok(results) => picker.results = Some(results),
+                            Err(failure) => picker.problem = Some(failure.message()),
                         }
                     }
                 }
-                Event::Auto { key, result } => self.auto_link(key, result),
+                Event::Auto { key, result } => {
+                    self.busy = false;
+                    self.auto_link(key, result);
+                }
                 Event::Sent {
                     media_id,
                     progress,
                     result,
                 } => {
-                    self.sending.remove(&media_id);
+                    self.busy = false;
                     match result {
                         Ok(()) => {
+                            self.offline_tries = 0;
                             for link in &mut self.store.links {
                                 if link.media_id == media_id {
                                     link.sent = link.sent.max(progress);
-                                    // Puede haber avanzado mientras viajaba.
-                                    self.dirty |= link.read > link.sent;
                                 }
                             }
                             self.save();
                         }
-                        // Token vencido o revocado: AniList no da refresh token,
-                        // así que hay que volver a autorizar.
-                        Err(error) if rejected_token(&error) => {
-                            self.store.token.clear();
-                            self.store.user.clear();
-                            self.save();
-                            self.problem = Some(error.clone());
+                        Err(failure) => {
+                            let Some(error) = self.back_off(failure) else {
+                                continue;
+                            };
+                            // Token vencido o revocado: AniList no da refresh
+                            // token, así que hay que volver a autorizar.
+                            if rejected_token(&error) {
+                                self.store.token.clear();
+                                self.store.user.clear();
+                                self.save();
+                                self.problem = Some(error.clone());
+                            } else {
+                                // Se reintenta con el próximo capítulo o al reabrir.
+                                self.failed_sends.insert(media_id);
+                            }
                             self.errors.push(error);
                         }
-                        // Se reintenta con el próximo capítulo o al reabrir Koma.
-                        Err(error) => self.errors.push(error),
                     }
                 }
             }
         }
-        let search: Vec<((String, i64), String)> = self
-            .wanted
-            .iter_mut()
-            .filter_map(|(key, wanted)| {
-                let new = !std::mem::replace(&mut wanted.searched, true);
-                new.then(|| (key.clone(), wanted.title.clone()))
-            })
-            .collect();
-        for (key, title) in search {
-            self.spawn(ctx, move || Event::Auto {
-                result: search_manga(API, &title),
-                key,
-            });
-        }
-        if std::mem::take(&mut self.dirty) && !self.store.token.is_empty() {
-            let pending: Vec<(i64, u32)> = self
-                .store
-                .links
-                .iter()
-                .filter(|link| link.read > link.sent)
-                .map(|link| (link.media_id, link.read))
-                .collect();
-            for (media_id, progress) in pending {
-                if !self.sending.insert(media_id) {
-                    continue;
-                }
-                let token = self.store.token.clone();
-                self.spawn(ctx, move || Event::Sent {
-                    media_id,
-                    progress,
-                    result: send_progress(API, &token, media_id, progress),
-                });
-            }
-        }
+        self.next_job(ctx);
         std::mem::take(&mut self.errors)
     }
 
-    /// Vincula solo si exactamente una obra se llama igual: anotar en la
-    /// equivocada tocaría la lista pública de quien lee.
-    fn auto_link(&mut self, key: (String, i64), result: Result<Vec<Media>, String>) {
-        let Some(wanted) = self.wanted.get(&key) else {
-            return;
-        };
-        if self.link(&key.0, key.1).is_some() || self.store.unlinked.contains(&key) {
+    /// Manda o busca una sola cosa pendiente; sin nada pendiente no hace nada.
+    fn next_job(&mut self, ctx: &Context) {
+        if self.busy || self.store.token.is_empty() {
             return;
         }
+        let send = self
+            .store
+            .links
+            .iter()
+            .find(|link| link.read > link.sent && !self.failed_sends.contains(&link.media_id))
+            .map(|link| (link.media_id, link.read));
+        let search = self
+            .store
+            .pending
+            .iter()
+            .find(|pending| {
+                !pending.asked
+                    && !self
+                        .failed_searches
+                        .contains(&(pending.server.clone(), pending.manga_id))
+            })
+            .map(|pending| {
+                let key = (pending.server.clone(), pending.manga_id);
+                (key, pending.title.clone())
+            });
+        if send.is_none() && search.is_none() {
+            return;
+        }
+        if let Some(until) = self.paused_until {
+            let left = until.saturating_duration_since(Instant::now());
+            if !left.is_zero() {
+                ctx.request_repaint_after(left);
+                return;
+            }
+            self.paused_until = None;
+        }
+        self.busy = true;
+        let api = self.api.clone();
+        if let Some((media_id, progress)) = send {
+            let token = self.store.token.clone();
+            self.spawn(ctx, move || Event::Sent {
+                media_id,
+                progress,
+                result: send_progress(&api, &token, media_id, progress),
+            });
+        } else if let Some((key, title)) = search {
+            self.spawn(ctx, move || Event::Auto {
+                result: search_title(&api, &title),
+                key,
+            });
+        }
+    }
+
+    /// Frena los pedidos si AniList no se pudo alcanzar o pidió una pausa.
+    /// Devuelve el error cuando reintentar no sirve.
+    fn back_off(&mut self, failure: Failure) -> Option<String> {
+        let wait = match failure {
+            Failure::Offline => {
+                let wait = Duration::from_secs(30 << self.offline_tries.min(6));
+                self.offline_tries += 1;
+                wait.min(RETRY_MAX)
+            }
+            Failure::Busy(wait) => wait,
+            Failure::Error(message) => return Some(message),
+        };
+        self.paused_until = Some(Instant::now() + wait);
+        None
+    }
+
+    fn auto_link(&mut self, key: (String, i64), result: Result<Vec<Media>, Failure>) {
         let results = match result {
             Ok(results) => results,
-            Err(error) => return self.errors.push(error),
+            Err(failure) => {
+                if let Some(error) = self.back_off(failure) {
+                    self.errors.push(error);
+                    self.failed_searches.insert(key);
+                }
+                return;
+            }
         };
-        let name = plain(&wanted.title);
-        let mut same = results
-            .iter()
-            .filter(|media| !media.novel && media.names.iter().any(|other| plain(other) == name));
-        match (same.next(), same.next()) {
-            (Some(media), None) if !name.is_empty() => {
-                self.store.links.push(Link {
-                    server: key.0,
-                    manga_id: key.1,
-                    media_id: media.id,
-                    title: media.title.clone(),
-                    read: wanted.read,
-                    sent: 0,
-                });
-                self.dirty = true;
+        self.offline_tries = 0;
+        let Some(pending) = self
+            .store
+            .pending
+            .iter_mut()
+            .find(|pending| pending.server == key.0 && pending.manga_id == key.1)
+        else {
+            return;
+        };
+        match choose(&pending.title, pending.author.as_deref(), &results) {
+            Some(media) => {
+                let (media_id, title) = (media.id, media.title.clone());
+                self.set_link(key, media_id, title);
+            }
+            None => {
+                pending.asked = true;
+                self.notify = !std::mem::replace(&mut self.notified, true);
                 self.save();
             }
-            _ => self.errors.push(format!(
-                "AniList: «{}» no se pudo vincular sola. Vinculala desde el detalle de la serie.",
-                wanted.title
-            )),
         }
+    }
+
+    fn set_link(&mut self, key: (String, i64), media_id: i64, title: String) {
+        let (server, manga_id) = key;
+        let read = self
+            .store
+            .pending
+            .iter()
+            .find(|pending| pending.server == server && pending.manga_id == manga_id)
+            .map_or(0, |pending| pending.read);
+        self.forget(&server, manga_id);
+        self.failed_sends.remove(&media_id);
+        self.store.links.push(Link {
+            server,
+            manga_id,
+            media_id,
+            title,
+            read,
+            sent: 0,
+        });
+        self.save();
+    }
+
+    /// Saca la serie de los vínculos, de lo pendiente y de lo ignorado.
+    fn forget(&mut self, server: &str, manga_id: i64) {
+        let other = |s: &str, id: i64| s != server || id != manga_id;
+        self.store.links.retain(|l| other(&l.server, l.manga_id));
+        self.store.pending.retain(|p| other(&p.server, p.manga_id));
+        self.store.unlinked.retain(|key| other(&key.0, key.1));
+    }
+
+    /// No volver a vincular ni preguntar por esta serie.
+    fn ignore(&mut self, server: &str, manga_id: i64) {
+        self.forget(server, manga_id);
+        self.store.unlinked.push((server.to_owned(), manga_id));
+        self.save();
     }
 
     fn spawn(&self, ctx: &Context, job: impl FnOnce() -> Event + Send + 'static) {
@@ -374,8 +555,9 @@ impl AniList {
     fn connect(&mut self, ctx: &Context, token: String) {
         self.problem = None;
         self.connecting = true;
+        let api = self.api.clone();
         self.spawn(ctx, move || Event::Connected {
-            user: viewer(API, &token),
+            user: viewer(&api, &token),
             token,
         });
     }
@@ -422,8 +604,8 @@ impl AniList {
         let muted = |text: &str| RichText::new(text).color(palette.muted);
         section_title(ui, "AniList", palette);
         ui.label(muted(lang.pick(
-            "Anota en tu lista de AniList hasta qué capítulo leíste las series de Suwayomi. Las que tienen el mismo título se vinculan solas; el resto, desde su detalle. Los archivos locales no se anotan.",
-            "Records on your AniList list how far you have read Suwayomi series. Those with a matching title link by themselves; link the rest from their details page. Local files are not recorded.",
+            "Anota en tu lista de AniList hasta qué capítulo leíste las series de Suwayomi. Si no hay duda de qué obra es, se vinculan solas; si la hay, Koma pregunta. Los archivos locales no se anotan.",
+            "Records on your AniList list how far you have read Suwayomi series. They link by themselves when there is no doubt which work it is; otherwise Koma asks. Local files are not recorded.",
         )));
         if !self.store.token.is_empty() {
             ui.horizontal(|ui| {
@@ -439,6 +621,7 @@ impl AniList {
                     self.save();
                 }
             });
+            self.show_pending(ui, palette, lang);
             return;
         }
 
@@ -574,6 +757,39 @@ impl AniList {
         }
     }
 
+    fn show_pending(&mut self, ui: &mut Ui, palette: &Palette, lang: Language) {
+        if self.store.pending.is_empty() {
+            return;
+        }
+        ui.label(lang.pick("Series sin vincular", "Series not linked"));
+        let (mut pick, mut skip) = (None, None);
+        for pending in &self.store.pending {
+            ui.horizontal(|ui| {
+                ui.label(format!(
+                    "{} ({} {})",
+                    pending.title,
+                    lang.pick("capítulo", "chapter"),
+                    pending.read
+                ));
+                let choose = lang.pick("Elegir", "Choose");
+                if ui.add(secondary_button(choose, palette)).clicked() {
+                    let key = (pending.server.clone(), pending.manga_id);
+                    pick = Some((key, pending.title.clone()));
+                }
+                let never = lang.pick("No vincular", "Do not link");
+                if ui.add(quiet_button(never, palette)).clicked() {
+                    skip = Some((pending.server.clone(), pending.manga_id));
+                }
+            });
+        }
+        if let Some((key, title)) = pick {
+            self.open_picker(ui.ctx(), key, title);
+        }
+        if let Some((server, manga_id)) = skip {
+            self.ignore(&server, manga_id);
+        }
+    }
+
     /// Vínculo de una serie, en su detalle. No dibuja nada sin cuenta conectada.
     pub fn show_link(
         &mut self,
@@ -587,114 +803,251 @@ impl AniList {
         if self.store.token.is_empty() {
             return;
         }
-        if let Some(link) = self.link(server, manga_id) {
-            let label = if link.sent > 0 {
-                format!(
-                    "AniList: {} ({} {})",
-                    link.title,
-                    lang.pick("anotado el capítulo", "recorded chapter"),
-                    link.sent
-                )
-            } else {
-                format!("AniList: {}", link.title)
-            };
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(label).color(palette.muted));
-                let unlink = lang.pick("Desvincular", "Unlink");
-                if ui.add(quiet_button(unlink, palette)).clicked() {
-                    self.store
-                        .links
-                        .retain(|link| !(link.server == server && link.manga_id == manga_id));
-                    self.store.unlinked.push((server.to_owned(), manga_id));
-                    self.save();
-                }
-            });
-            return;
-        }
-
-        let open = self
-            .search
-            .as_ref()
-            .is_some_and(|search| search.server == server && search.manga_id == manga_id);
-        if !open {
-            let link = lang.pick("Vincular con AniList", "Link to AniList");
-            if ui.add(secondary_button(link, palette)).clicked() {
-                self.search = Some(Search {
-                    server: server.to_owned(),
-                    manga_id,
-                    query: title.to_owned(),
-                    loading: false,
-                    results: None,
-                });
-                self.run_search(ui.ctx());
+        let Some(link) = self.link(server, manga_id) else {
+            let label = lang.pick("Vincular con AniList", "Link to AniList");
+            if ui.add(secondary_button(label, palette)).clicked() {
+                let key = (server.to_owned(), manga_id);
+                self.open_picker(ui.ctx(), key, title.to_owned());
             }
             return;
-        }
+        };
+        let label = if link.sent > 0 {
+            format!(
+                "AniList: {} ({} {})",
+                link.title,
+                lang.pick("anotado el capítulo", "recorded chapter"),
+                link.sent
+            )
+        } else {
+            format!("AniList: {}", link.title)
+        };
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new(label).color(palette.muted));
+            let unlink = lang.pick("Desvincular", "Unlink");
+            if ui.add(quiet_button(unlink, palette)).clicked() {
+                self.ignore(server, manga_id);
+            }
+        });
+    }
 
+    fn open_picker(&mut self, ctx: &Context, key: (String, i64), title: String) {
+        self.picker = Some(Picker {
+            key,
+            query: title.clone(),
+            title,
+            loading: false,
+            results: None,
+            problem: None,
+        });
+        self.run_search(ctx);
+    }
+
+    /// Ventana «Elegir»; las portadas se piden solo mientras está abierta.
+    pub fn show_picker(
+        &mut self,
+        ctx: &Context,
+        covers: &mut RemoteImageCache,
+        palette: &Palette,
+        lang: Language,
+    ) {
+        let Some(picker) = &mut self.picker else {
+            return;
+        };
+        let mut open = true;
         let mut search_again = false;
         let mut chosen = None;
-        let mut cancel = false;
-        if let Some(search) = &mut self.search {
-            ui.horizontal(|ui| {
-                ui.add(text_input(&mut search.query, "").desired_width(320.0));
-                let find = lang.pick("Buscar en AniList", "Search AniList");
-                search_again = ui.add(secondary_button(find, palette)).clicked();
-                let close = lang.pick("Cancelar", "Cancel");
-                cancel = ui.add(quiet_button(close, palette)).clicked();
-                if search.loading {
-                    ui.spinner();
+        Window::new(format!("AniList: {}", picker.title))
+            .id(eframe::egui::Id::unique("koma_anilist_picker"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.horizontal(|ui| {
+                    let hint = lang.pick("Título, enlace o ID", "Title, link or ID");
+                    let field = ui.add(text_input(&mut picker.query, hint).desired_width(300.0));
+                    let entered = field.lost_focus()
+                        && ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));
+                    let find = lang.pick("Buscar", "Search");
+                    search_again = ui.add(secondary_button(find, palette)).clicked() || entered;
+                    if picker.loading {
+                        ui.spinner();
+                    }
+                });
+                if let Some(problem) = &picker.problem {
+                    ui.colored_label(palette.error, problem);
                 }
-            });
-            if let Some(results) = &search.results {
+                let Some(results) = &picker.results else {
+                    return;
+                };
                 if results.is_empty() {
                     ui.label(lang.pick(
-                        "Sin resultados. Probá con otro título.",
-                        "No results. Try another title.",
+                        "Sin resultados. Probá con otro título o pegá el enlace de AniList.",
+                        "No results. Try another title or paste the AniList link.",
                     ));
                 }
-                for media in results {
-                    let label = match media.year {
-                        Some(year) => format!("{} ({year})", media.title),
-                        None => media.title.clone(),
-                    };
-                    if ui.add(quiet_button(&label, palette)).clicked() {
-                        chosen = Some((media.id, media.title.clone()));
+                ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                    for media in results {
+                        ui.horizontal(|ui| {
+                            // La portada ya es absoluta: la base no se usa.
+                            let (_, cover) = remote_cover(
+                                ui,
+                                covers,
+                                API,
+                                media.cover.as_deref(),
+                                vec2(46.0, 69.0),
+                                100,
+                                palette,
+                                lang,
+                                &media.title,
+                                Sense::click(),
+                            );
+                            let mut clicked = cover.clicked();
+                            ui.vertical(|ui| {
+                                clicked |= ui.add(quiet_button(&media.title, palette)).clicked();
+                                let detail = describe(media, lang);
+                                ui.label(RichText::new(detail).color(palette.muted));
+                            });
+                            if clicked {
+                                chosen = Some((media.id, media.title.clone()));
+                            }
+                        });
                     }
-                }
-            }
-        }
-        if let Some((media_id, title)) = chosen {
-            self.store
-                .unlinked
-                .retain(|key| !(key.0 == server && key.1 == manga_id));
-            self.store.links.push(Link {
-                server: server.to_owned(),
-                manga_id,
-                media_id,
-                title,
-                read: 0,
-                sent: 0,
+                });
             });
-            self.search = None;
-            self.save();
-        } else if cancel {
-            self.search = None;
+        if let Some((media_id, title)) = chosen {
+            let key = picker.key.clone();
+            self.picker = None;
+            self.set_link(key, media_id, title);
+        } else if !open {
+            self.picker = None;
         } else if search_again {
-            self.run_search(ui.ctx());
+            self.run_search(ctx);
         }
     }
 
     fn run_search(&mut self, ctx: &Context) {
-        let Some(search) = &mut self.search else {
+        let Some(picker) = &mut self.picker else {
             return;
         };
-        search.loading = true;
-        search.results = None;
-        let query = search.query.clone();
+        picker.loading = true;
+        picker.results = None;
+        picker.problem = None;
+        let query = picker.query.clone();
+        let api = self.api.clone();
         self.spawn(ctx, move || Event::Found {
-            result: search_manga(API, &query),
+            result: lookup(&api, &query),
             query,
         });
+    }
+}
+
+/// Año, autores y capítulos de una candidata.
+fn describe(media: &Media, lang: Language) -> String {
+    let mut parts = Vec::new();
+    parts.extend(media.year.map(|year| year.to_string()));
+    if !media.authors.is_empty() {
+        parts.push(media.authors.join(" y "));
+    }
+    parts.extend(
+        media
+            .chapters
+            .map(|count| format!("{count} {}", lang.pick("capítulos", "chapters"))),
+    );
+    parts.join(", ")
+}
+
+/// El título sin paréntesis, corchetes ni coletillas como «Digital Colored».
+/// El booleano dice si todo lo quitado es inocuo: si no, «(Doujinshi)» o
+/// «(2020)» podrían ser otra obra y no alcanza para vincular sola.
+fn cleaned(title: &str) -> (String, bool) {
+    let harmless = |word: &str| HARMLESS.contains(&plain(word).as_str());
+    let (mut kept, mut inside) = (String::new(), String::new());
+    let mut depth = 0u32;
+    for c in title.chars() {
+        match c {
+            '(' | '[' | '{' => {
+                depth += 1;
+                inside.push(' ');
+            }
+            ')' | ']' | '}' => depth = depth.saturating_sub(1),
+            c if depth > 0 => inside.push(c),
+            c => kept.push(c),
+        }
+    }
+    let mut words: Vec<&str> = kept.split_whitespace().collect();
+    let mut tail = words.len();
+    while tail > 1 && (harmless(words[tail - 1]) || plain(words[tail - 1]).is_empty()) {
+        tail -= 1;
+    }
+    let colored =
+        |word: &&str| ["color", "colored", "coloured", "digital"].contains(&plain(word).as_str());
+    if words[tail..].iter().any(colored) {
+        words.truncate(tail);
+    }
+    let safe = inside
+        .split(|c: char| !c.is_alphanumeric())
+        .all(|word| word.is_empty() || harmless(word));
+    let words = words.join(" ");
+    (words.trim_end_matches(['-', ':', ' ']).to_owned(), safe)
+}
+
+/// Palabras del nombre ordenadas: «Oda Eiichirou» y «Eiichirou Oda» coinciden.
+fn name_words(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = name.split_whitespace().map(plain).collect();
+    words.retain(|word| !word.is_empty());
+    words.sort();
+    words
+}
+
+/// La obra a vincular sola, o `None` si queda alguna duda: anotar en la
+/// equivocada tocaría la lista pública de quien lee.
+fn choose<'a>(title: &str, author: Option<&str>, results: &'a [Media]) -> Option<&'a Media> {
+    let (short, safe) = cleaned(title);
+    let mut names = vec![plain(title)];
+    if safe {
+        names.push(plain(&short));
+    }
+    let mut same: Vec<&Media> = names
+        .iter()
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            results
+                .iter()
+                .filter(|m| !m.novel && m.names.iter().any(|other| plain(other) == *name))
+                .collect::<Vec<_>>()
+        })
+        .find(|found| !found.is_empty())?;
+    if same.len() > 1 && same.iter().any(|media| !media.one_shot) {
+        same.retain(|media| !media.one_shot);
+    }
+    if same.len() > 1
+        && let Some(author) = author
+    {
+        let wanted: Vec<Vec<String>> = author
+            .split([',', ';', '&', '/'])
+            .map(name_words)
+            .filter(|words| !words.is_empty())
+            .collect();
+        let by_author: Vec<&Media> = same
+            .iter()
+            .copied()
+            .filter(|m| m.authors.iter().any(|a| wanted.contains(&name_words(a))))
+            .collect();
+        if !by_author.is_empty() {
+            same = by_author;
+        }
+    }
+    same.sort_by_key(|media| std::cmp::Reverse(media.popularity));
+    match same[..] {
+        [only] => Some(only),
+        [first, second, ..]
+            if first.popularity >= second.popularity.max(1).saturating_mul(POPULARITY_LEAD) =>
+        {
+            Some(first)
+        }
+        _ => None,
     }
 }
 
@@ -806,85 +1159,152 @@ fn rejected_token(error: &str) -> bool {
     error.contains("Invalid token") || error.contains("HTTP 401")
 }
 
-fn graphql(api: &str, token: Option<&str>, query: &str, variables: Value) -> Result<Value, String> {
+fn graphql(
+    api: &str,
+    token: Option<&str>,
+    query: &str,
+    variables: Value,
+) -> Result<Value, Failure> {
+    let error = |message: String| Failure::Error(format!("AniList: {message}"));
     let client = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(20))
         .build()
-        .map_err(|error| format!("AniList: {error}"))?;
+        .map_err(|cause| error(cause.to_string()))?;
     let mut request = client
         .post(api)
         .json(&json!({ "query": query, "variables": variables }));
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
-    let response = request
-        .send()
-        .map_err(|error| format!("AniList: {error}"))?;
+    let response = request.send().map_err(|_| Failure::Offline)?;
     let status = response.status();
+    if status.as_u16() == 429 {
+        let seconds = response
+            .headers()
+            .get("retry-after")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(60);
+        return Err(Failure::Busy(Duration::from_secs(seconds)));
+    }
+    if status.is_server_error() {
+        return Err(Failure::Offline);
+    }
     let body: Value = response
         .json()
-        .map_err(|_| format!("AniList: HTTP {status}"))?;
+        .map_err(|_| error(format!("HTTP {status}")))?;
     if let Some(message) = body["errors"][0]["message"].as_str() {
-        return Err(format!("AniList: {message}"));
+        return Err(error(message.to_owned()));
     }
     if !status.is_success() {
-        return Err(format!("AniList: HTTP {status}"));
+        return Err(error(format!("HTTP {status}")));
     }
     Ok(body["data"].clone())
 }
 
 fn viewer(api: &str, token: &str) -> Result<String, String> {
-    let data = graphql(api, Some(token), "query { Viewer { name } }", json!({}))?;
+    let data = graphql(api, Some(token), "query { Viewer { name } }", json!({}))
+        .map_err(Failure::message)?;
     data["Viewer"]["name"]
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| "AniList: respuesta sin usuario".to_owned())
 }
 
-fn search_manga(api: &str, search: &str) -> Result<Vec<Media>, String> {
-    let data = graphql(
-        api,
-        None,
-        "query ($s: String) { Page(perPage: 8) { media(search: $s, type: MANGA) \
-         { id format synonyms title { romaji english native } startDate { year } } } }",
-        json!({ "s": search }),
-    )?;
-    Ok(data["Page"]["media"]
-        .as_array()
-        .into_iter()
-        .flatten()
+fn search_manga(api: &str, search: &str) -> Result<Vec<Media>, Failure> {
+    let query = format!(
+        "query ($s: String) {{ Page(perPage: 20) \
+         {{ media(search: $s, type: MANGA, sort: SEARCH_MATCH) {{ {FIELDS} }} }} }}"
+    );
+    let data = graphql(api, None, &query, json!({ "s": search }))?;
+    Ok(parse_media(&data))
+}
+
+/// Busca con el título tal cual y, si cambia, también con el limpio.
+fn search_title(api: &str, title: &str) -> Result<Vec<Media>, Failure> {
+    let mut results = search_manga(api, title)?;
+    let (short, _) = cleaned(title);
+    if !short.is_empty() && short != title {
+        for media in search_manga(api, &short)? {
+            if results.iter().all(|known| known.id != media.id) {
+                results.push(media);
+            }
+        }
+    }
+    Ok(results)
+}
+
+/// El número de obra, si lo escrito es un ID o un enlace de AniList.
+fn id_in(text: &str) -> Option<i64> {
+    let text = text.trim();
+    match text.split_once("anilist.co/manga/") {
+        Some((_, rest)) => rest.split(['/', '?', '#']).next()?.parse().ok(),
+        None => text.parse().ok(),
+    }
+}
+
+/// Lo que se escribe en «Elegir»: un título, un enlace o un ID.
+fn lookup(api: &str, text: &str) -> Result<Vec<Media>, Failure> {
+    let Some(id) = id_in(text) else {
+        return search_manga(api, text);
+    };
+    let query = format!(
+        "query ($i: Int) {{ Page(perPage: 1) {{ media(id: $i, type: MANGA) {{ {FIELDS} }} }} }}"
+    );
+    let data = graphql(api, None, &query, json!({ "i": id }))?;
+    Ok(parse_media(&data))
+}
+
+fn parse_media(data: &Value) -> Vec<Media> {
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    list(&data["Page"]["media"])
+        .iter()
         .filter_map(|media| {
             let title = media["title"]["romaji"]
                 .as_str()
                 .or_else(|| media["title"]["english"].as_str())?;
+            let names = ["romaji", "english", "native"]
+                .iter()
+                .filter_map(|kind| media["title"][kind].as_str().map(str::to_owned))
+                .chain(
+                    list(&media["synonyms"])
+                        .iter()
+                        .filter_map(|name| name.as_str().map(str::to_owned)),
+                )
+                .collect();
+            let authors = list(&media["staff"]["edges"])
+                .iter()
+                .filter(|edge| {
+                    let role = edge["role"].as_str().unwrap_or_default();
+                    ["Story", "Art", "Original"]
+                        .iter()
+                        .any(|kind| role.starts_with(kind))
+                })
+                .filter_map(|edge| edge["node"]["name"]["full"].as_str().map(str::to_owned))
+                .collect();
+            let chapters = media["chapters"].as_u64();
             Some(Media {
                 id: media["id"].as_i64()?,
                 title: title.to_owned(),
                 year: media["startDate"]["year"].as_i64(),
-                names: ["romaji", "english", "native"]
-                    .iter()
-                    .filter_map(|kind| media["title"][kind].as_str())
-                    .chain(
-                        media["synonyms"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str),
-                    )
-                    .map(str::to_owned)
-                    .collect(),
+                names,
+                authors,
+                popularity: media["popularity"].as_u64().unwrap_or(0),
+                chapters,
+                cover: media["coverImage"]["medium"].as_str().map(str::to_owned),
                 novel: media["format"] == "NOVEL",
+                one_shot: media["format"] == "ONE_SHOT" || chapters == Some(1),
             })
         })
-        .collect())
+        .collect()
 }
 
 /// Sube el progreso solo si supera lo que ya figura en tu lista.
-fn send_progress(api: &str, token: &str, media_id: i64, progress: u32) -> Result<(), String> {
+fn send_progress(api: &str, token: &str, media_id: i64, progress: u32) -> Result<(), Failure> {
     let data = graphql(
         api,
         Some(token),
-        "query ($m: Int) { Media(id: $m) { mediaListEntry { progress status } } }",
+        "query ($m: Int) { Media(id: $m) { chapters mediaListEntry { progress status } } }",
         json!({ "m": media_id }),
     )?;
     let entry = &data["Media"]["mediaListEntry"];
@@ -892,12 +1312,20 @@ fn send_progress(api: &str, token: &str, media_id: i64, progress: u32) -> Result
         return Ok(());
     }
     let mut variables = json!({ "m": media_id, "p": progress });
+    // AniList solo da el total de las obras terminadas.
+    let last = data["Media"]["chapters"]
+        .as_u64()
+        .is_some_and(|total| total > 0 && u64::from(progress) >= total);
     // «Completado» y «releyendo» se respetan.
     if matches!(
         entry["status"].as_str(),
-        None | Some("PLANNING" | "PAUSED" | "DROPPED")
+        None | Some("PLANNING" | "PAUSED" | "DROPPED" | "CURRENT")
     ) {
-        variables["s"] = json!("CURRENT");
+        if last {
+            variables["s"] = json!("COMPLETED");
+        } else if entry["status"] != "CURRENT" {
+            variables["s"] = json!("CURRENT");
+        }
     }
     graphql(
         api,
@@ -940,13 +1368,18 @@ mod tests {
                     }
                     let mut body = vec![0; length];
                     reader.read_exact(&mut body).unwrap();
-                    write!(
-                        reader.get_mut(),
-                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
-                         Connection: close\r\nContent-Length: {}\r\n\r\n{reply}",
-                        reply.len()
-                    )
-                    .unwrap();
+                    // Una respuesta que empieza con «HTTP/» va tal cual.
+                    if reply.starts_with("HTTP/") {
+                        reader.get_mut().write_all(reply.as_bytes()).unwrap();
+                    } else {
+                        write!(
+                            reader.get_mut(),
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                             Connection: close\r\nContent-Length: {}\r\n\r\n{reply}",
+                            reply.len()
+                        )
+                        .unwrap();
+                    }
                     serde_json::from_slice(&body).unwrap()
                 })
                 .collect()
@@ -966,7 +1399,7 @@ mod tests {
         send_progress(&api, "t", 7, 5).unwrap();
         send_progress(&api, "t", 7, 12).unwrap();
         let error = send_progress(&api, "t", 7, 2).unwrap_err();
-        assert_eq!(error, "AniList: Invalid token");
+        assert_eq!(error.message(), "AniList: Invalid token");
 
         let bodies = server.join().unwrap();
         assert_eq!(bodies[2]["variables"], json!({"m":7,"p":12,"s":"CURRENT"}));
@@ -989,7 +1422,7 @@ mod tests {
             .send(Event::Sent {
                 media_id: 7,
                 progress: 1,
-                result: Err("AniList: Invalid token".into()),
+                result: Err(Failure::Error("AniList: Invalid token".into())),
             })
             .unwrap();
         let errors = anilist.tick(&Context::default());
@@ -1028,37 +1461,122 @@ mod tests {
         assert_eq!(server.join().unwrap().as_deref(), Some("a.b.c"));
     }
 
+    fn media(id: i64, name: &str, author: &str, popularity: u64) -> Media {
+        Media {
+            id,
+            title: name.to_owned(),
+            names: vec![name.to_owned()],
+            authors: vec![author.to_owned()],
+            popularity,
+            ..Media::default()
+        }
+    }
+
     #[test]
-    fn an_unlinked_series_links_itself_only_on_a_single_exact_title() {
+    fn the_main_work_wins_and_doubt_asks() {
+        let chosen =
+            |title, author, results: &[Media]| choose(title, author, results).map(|m| m.id);
+        let mut one_shot = media(2, "One Piece", "Quzilax", 226);
+        one_shot.one_shot = true;
+        let mut novel = media(3, "One Piece", "Otra", 900_000);
+        novel.novel = true;
+        let piece = [
+            one_shot,
+            media(1, "ONE PIECE", "Eiichirou Oda", 240_000),
+            novel,
+        ];
+        assert_eq!(chosen("One Piece", None, &piece), Some(1));
+        assert_eq!(chosen("One Piece (Color)", None, &piece), Some(1));
+        assert_eq!(
+            chosen("One Piece - Digital Colored Comics", None, &piece),
+            Some(1)
+        );
+        assert_eq!(chosen("One Piece (Doujinshi)", None, &piece), None);
+
+        let twins = [
+            media(1, "Twin", "Ana Ruiz", 500),
+            media(2, "Twin", "Leo Paz", 400),
+        ];
+        assert_eq!(chosen("Twin", None, &twins), None);
+        assert_eq!(chosen("Twin", Some("Paz Leo"), &twins), Some(2));
+        let famous = [media(1, "Twin", "A", 5000), media(2, "Twin", "B", 400)];
+        assert_eq!(chosen("Twin", None, &famous), Some(1));
+
+        assert_eq!(
+            id_in("https://anilist.co/manga/30013/ONE-PIECE/"),
+            Some(30013)
+        );
+        assert_eq!(id_in(" 30013 "), Some(30013));
+        assert_eq!(id_in("One Piece"), None);
+    }
+
+    #[test]
+    fn a_doubt_is_saved_and_asked_about_once() {
         let dir = std::env::temp_dir().join(format!("koma-anilist-auto-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut anilist = AniList::new(&dir);
         anilist.store.token = "a.b.c".into();
-        let media = |id, name: &str, novel| Media {
-            id,
-            title: name.to_owned(),
-            year: None,
-            names: vec![name.to_owned()],
-            novel,
-        };
-        anilist.reached("s", 1, "Solo Leveling", 12.0);
-        anilist.reached("s", 2, "Berserk", 3.0);
+        anilist.reached("s", 1, "Solo Leveling", None, 12.0);
+        anilist.reached("s", 2, "Twin", None, 3.0);
         anilist.auto_link(
             ("s".into(), 1),
-            Ok(vec![
-                media(7, "SOLO LEVELING!", false),
-                media(8, "Solo Leveling", true),
-                media(9, "Solo Leveling: Ragnarok", false),
-            ]),
+            Ok(vec![media(7, "SOLO LEVELING!", "A", 10)]),
         );
-        anilist.auto_link(
-            ("s".into(), 2),
-            Ok(vec![media(1, "Berserk", false), media(2, "Berserk", false)]),
-        );
+        let twins = || vec![media(1, "Twin", "A", 2), media(2, "Twin", "B", 2)];
+        anilist.auto_link(("s".into(), 2), Ok(twins()));
+        assert!(anilist.take_notice() && !anilist.take_notice());
         let link = anilist.link("s", 1).unwrap();
         assert_eq!((link.media_id, link.read), (7, 12));
-        assert!(anilist.link("s", 2).is_none());
-        assert_eq!(anilist.errors.len(), 1);
+
+        let saved = AniList::new(&dir);
+        let pending = &saved.store.pending;
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].asked && pending[0].read == 3);
+        anilist.set_link(("s".into(), 2), 2, "Twin".into());
+        assert_eq!(anilist.link("s", 2).unwrap().read, 3);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_chapter_waits_for_the_connection_and_the_rate_limit() {
+        let dir = std::env::temp_dir().join(format!("koma-anilist-wait-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut anilist = AniList::new(&dir);
+        anilist.store.token = "a.b.c".into();
+        anilist.set_link(("s".into(), 1), 7, "T".into());
+        anilist.reached("s", 1, "T", None, 5.0);
+        let ctx = Context::default();
+        // Avanza hasta que termine el pedido en vuelo.
+        let settle = |anilist: &mut AniList| {
+            let mut errors = anilist.tick(&ctx);
+            while anilist.busy {
+                thread::sleep(Duration::from_millis(5));
+                errors.extend(anilist.tick(&ctx));
+            }
+            assert!(errors.is_empty(), "{errors:?}");
+        };
+
+        anilist.api = "http://127.0.0.1:1".into();
+        settle(&mut anilist);
+        assert!(anilist.paused_until.is_some());
+
+        let (api, server) = serve(vec![
+            "HTTP/1.1 429 Too Many Requests\r\nRetry-After: 40\r\n\
+             Connection: close\r\nContent-Length: 0\r\n\r\n",
+            r#"{"data":{"Media":{"chapters":5,"mediaListEntry":{"progress":4,"status":"CURRENT"}}}}"#,
+            r#"{"data":{"SaveMediaListEntry":{"progress":5}}}"#,
+        ]);
+        anilist.api = api;
+        anilist.paused_until = None;
+        settle(&mut anilist);
+        let wait = anilist.paused_until.unwrap() - Instant::now();
+        assert!(wait > Duration::from_secs(30) && wait <= Duration::from_secs(40));
+
+        anilist.paused_until = None;
+        settle(&mut anilist);
+        assert_eq!(anilist.link("s", 1).unwrap().sent, 5);
+        let bodies = server.join().unwrap();
+        assert_eq!(bodies[2]["variables"]["s"], "COMPLETED");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -1075,9 +1593,9 @@ mod tests {
             read: 0,
             sent: 0,
         });
-        anilist.reached("s", 1, "T", 45.5);
-        anilist.reached("s", 1, "T", 3.0);
-        anilist.reached("s", 2, "T", 90.0);
+        anilist.reached("s", 1, "T", None, 45.5);
+        anilist.reached("s", 1, "T", None, 3.0);
+        anilist.reached("s", 2, "T", None, 90.0);
         assert_eq!(AniList::new(&dir).link("s", 1).unwrap().read, 45);
         std::fs::remove_dir_all(&dir).unwrap();
     }
