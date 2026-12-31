@@ -1,123 +1,14 @@
 # Koma
 
-Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF), escrito en Rust. Linux y Windows.
-
-[English below](#english)
-
-> Proyecto en desarrollo. Se usa en Linux; para Windows se comprueba que compile, pero todavía no se probó ejecutándolo.
-
-## Qué hace
-
-**Biblioteca local (sin internet ni servidor)**
-- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y `.cbr`, EPUB y PDF.
-- Archivos sueltos con «Abrir archivo», por línea de comandos (`koma tomo.cbz`) o arrastrándolos a la ventana (en Wayland todavía no).
-- Lee `ComicInfo.xml` (en `.cbz`, `.cbr` o carpetas): título, número, autor y si es manga o webtoon.
-- EPUB con índice y letra a elección (sans, serif o fija, tamaño, interlineado y ancho de línea); recuerda el punto exacto donde quedaste.
-- PDF con campo «Página» e índice.
-- Búsqueda por título, orden y categorías propias.
-- Historial y progreso guardado.
-- Copia de seguridad y restauración en un solo archivo.
-
-**Lector**
-- Lectura continua (webtoon) que encadena el capítulo siguiente.
-- Modo paginado para manga: derecha a izquierda, una página, dos páginas o dos páginas con la portada sola (con `O` se alterna entre estas dos), ajuste a lo alto o a lo ancho. Los PDF abren en dos páginas con la portada sola, de izquierda a derecha.
-- Cada serie local abre sola en su modo (un manga, paginado; las tiras largas, continuo) y recuerda el que elijas.
-- Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
-- Controles ocultos mientras leés (`H` los deja fijos): al llevar el mouse arriba aparece la barra para volver y cambiar de capítulo; abajo, un panel con la tira de páginas, el número de página editable, el modo de lectura, el zoom, el resaltador, los filtros, los marcadores y el índice.
-- Recorte de bordes lisos, por serie.
-- Fondo normal, negro, gris o sepia.
-- Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
-- Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
-- Zoom, pantalla completa y velocidad de scroll configurable.
-- AniList: se conecta en **Ajustes** (creás un cliente con la Redirect URL `http://127.0.0.1:7823/callback`, ponés su Client ID y autorizás en el navegador; el Client Secret no se usa), las series de Suwayomi se vinculan solas cuando no hay duda de qué obra es (si la hay, Koma pregunta con portadas; también se puede pegar el enlace de AniList) y Koma anota en tu lista el último capítulo leído; sin conexión, lo manda al volver. Nunca baja lo que ya figura allí.
-- Sincronización del progreso y los marcadores entre computadoras con una carpeta compartida (Syncthing, Dropbox…): se elige en **Ajustes**. Cada cómic se reconoce por su nombre y el de su carpeta contenedora; los PDF y EPUB, con el nombre alcanza.
-- Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
-- Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
-- En los EPUB el mismo botón resalta el texto que arrastrás; la marca sigue en su lugar aunque cambies la letra. Borrador y limpieza por capítulo.
-- Filtros nocturnos con intensidad de 0 a 100 %, y barras del lector apenas translúcidas (u opacas, en Ajustes).
-- Biblioteca en una sola pestaña, con secciones de Libros y de Manhwa/Manga y filtro rápido. Las series que leés en Suwayomi aparecen solas, con su último capítulo y progreso.
-- Atrás y Adelante entre vistas y lecturas (`Alt + ←` / `Alt + →`, o los botones laterales del mouse).
-- Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
-
-**Libros en línea (catálogos OPDS, sin Suwayomi)**
-- Recorrer y buscar en catálogos como Project Gutenberg, textos.info, Internet Archive o el de tu propio Calibre.
-- Ver portada, autor, idioma y resumen, y descargar el EPUB o PDF directo a tu biblioteca.
-
-**En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
-- Explorar y buscar en las fuentes de las extensiones que instales.
-- Seguir series y ver cuántos capítulos nuevos tienen.
-- Elegir grupo de traducción (una sola versión de cada capítulo) y marcar leídos.
-- Descargar capítulos para leerlos sin internet.
-- Administrar extensiones. Koma puede descargar, iniciar y detener el servidor solo.
-
-**Interfaz:** español o inglés, tema claro, oscuro o del sistema, ocho colores de acento. Las fuentes (Literata y Source Sans 3, licencia SIL OFL, en `assets/fonts/`) van dentro del programa.
-
-## Frente a otros programas
-
-| | Koma | Mihon | Kavita | Suwayomi-Server |
-|---|---|---|---|---|
-| Qué es | Aplicación de escritorio | Aplicación para Android | Servidor de lectura propio | Servidor compatible con extensiones de Mihon |
-| Cómo se lee | Ventana nativa, sin navegador | En el teléfono o tablet | Navegador u otras apps | Navegador u otros clientes |
-| Libros locales sin servidor | Sí | Sí | No, necesita su servidor | No, necesita su servidor |
-
-Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
-
-Lo que todavía **no** tiene y otros sí: sincronización con MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
-
-## Instalar y ejecutar
-
-Necesitás [Rust](https://rustup.rs) estable reciente (se desarrolla con 1.100).
-
-En Linux, además: un compilador de C, `pkg-config`, los archivos de desarrollo de OpenSSL, `xdg-desktop-portal` (para elegir carpetas y archivos) y `bsdtar`, del paquete `libarchive`, para los `.cbr` (en Windows 10 o más ya viene).
-
-```bash
-cargo run --release
-```
-
-La primera vez, Koma muestra una bienvenida para elegir idioma, tema, acento, carpeta y, si querés, un repositorio de extensiones: Koma no trae ninguno, pegás la dirección del que uses.
-
-Suwayomi arranca con la app solo cuando hay un repositorio cargado y, si pasan 20 minutos sin Explorar, capítulos en línea ni descargas, Koma cierra el que lanzó (nunca un servidor externo) y lo vuelve a arrancar al entrar a Explorar. Si junto al ejecutable hay una carpeta `suwayomi/` con `Suwayomi-Server.jar` y, opcionalmente, un Java en `jre/`, Koma usa esos; si no, hace falta Java 21 o superior y la primera vez descarga Suwayomi-Server (unos 175 MiB). Los repositorios también se cambian desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
-
-Koma no incluye ni aloja contenido.
-
-## Si querés modificarlo
-
-```text
-src/
-├── main.rs      arranque y ventana
-├── app.rs       navegación, Biblioteca y asistente inicial (Ajustes: settings_view.rs)
-├── core/        modelos, biblioteca, guardado, PDF, búsqueda y copia de seguridad
-├── reader/      el lector (continuo y paginado) y los libros EPUB
-├── explore/     Explorar (manga y libros), detalle de series, novedades y descargas
-├── repos/       Suwayomi (cliente, proceso y extensiones) y catálogos OPDS
-└── ui/          colores, fuentes, menú lateral y piezas de interfaz
-```
-
-- Los textos de la interfaz van en los dos idiomas: `lang.pick("español", "english")`.
-- El hilo de la interfaz nunca espera a la red ni al disco lento: eso va en hilos aparte.
-- Antes de un cambio:
-
-```bash
-cargo fmt --check && cargo clippy --all-targets && cargo test
-```
-
-El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
-
-## Licencia
-
-Koma es software libre bajo [GPL-3.0](LICENSE) (solo la versión 3): podés usarlo, modificarlo y repartirlo, y quien reparta una versión modificada tiene que mostrar su código. Copyright © 2026 Quiettdesu.
-
-Las fuentes de letra de `assets/fonts/` tienen su propia licencia (SIL OFL), incluida en esa carpeta.
-
----
-
-<a id="english"></a>
-
-# Koma (English)
-
 A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written in Rust. Linux and Windows.
 
-> Work in progress. It is used on Linux; the Windows build is compile-checked but has not been run yet.
+[Leer en español](#español)
+
+## Status
+
+Version 0.2.0, in development. There are no published releases or binaries yet: you build it from source. It is used daily on Linux. On Windows it is compiled and tested automatically, but nobody has used it there yet, so expect problems.
+
+Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
 
 ## Features
 
@@ -179,13 +70,54 @@ What it does **not** have yet and others do: MyAnimeList sync (Mihon), multiple 
 
 ## Build and run
 
-You need a recent stable [Rust](https://rustup.rs) (developed with 1.100).
+You need a recent stable [Rust](https://rustup.rs) (1.95 or newer; developed with 1.100) and Git.
 
-On Linux you also need a C compiler, `pkg-config`, the OpenSSL development files and `xdg-desktop-portal` (for the folder and file pickers). CBR files also need `bsdtar`, from the `libarchive` package (Windows 10 and later already ship it).
+### Linux
+
+Install the build tools, OpenSSL, the portal for file dialogs and `bsdtar` (for `.cbr` files):
+
+```bash
+sudo pacman -S --needed base-devel openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk   # Arch
+```
+
+```bash
+sudo apt install build-essential pkg-config libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk   # Debian, Ubuntu
+```
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk   # Fedora
+```
+
+If your desktop already ships its own portal (GNOME, KDE), you don't need the GTK one.
+
+### Windows
+
+1. Install [Git](https://git-scm.com/download/win).
+2. Install Rust with [rustup](https://rustup.rs) and accept the default MSVC toolchain. When it offers to install the Visual Studio Build Tools, accept, with the «Desktop development with C++» workload.
+
+You don't need OpenSSL, and Windows 10 and later already ship `bsdtar`.
+
+### Then, on both
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git
+```
+
+```bash
+cd Koma
+```
 
 ```bash
 cargo run --release
 ```
+
+The first build takes a few minutes.
+
+### Java, only for online series
+
+Local books, comics and OPDS catalogs need nothing else. Reading series online goes through Suwayomi, which needs **Java 21 or newer**: `jre21-openjdk` (Arch), `openjdk-21-jre` (Debian, Ubuntu), `java-latest-openjdk` (Fedora) or [Temurin](https://adoptium.net) (Windows).
+
+## First launch
 
 On first launch Koma walks you through language, theme, accent, reading folder and, if you want, an extension repository: Koma ships none, you paste the address of the one you use.
 
@@ -195,7 +127,17 @@ Koma does not include or host any content.
 
 ## Modifying it
 
-The code map above applies: `app.rs` (navigation, library), `settings_view.rs`, `core/` (models, storage, PDF), `reader/`, `explore/`, `repos/` (Suwayomi and OPDS) and `ui/`.
+```text
+src/
+├── main.rs      startup and window
+├── app.rs       navigation and Library (Settings: settings_view.rs)
+├── onboarding/  the first-launch welcome
+├── core/        models, library, storage, PDF, search and backup
+├── reader/      the reader (continuous and paged) and EPUB books
+├── explore/     Explore (manga and books), series pages, updates and downloads
+├── repos/       Suwayomi (client, process and extensions) and OPDS catalogs
+└── ui/          colors, fonts, side menu and interface pieces
+```
 
 - Every interface string has both languages: `lang.pick("español", "english")`.
 - The UI thread never waits for the network or slow disk work; that runs on other threads.
@@ -207,3 +149,162 @@ The code map above applies: `app.rs` (navigation, library), `settings_view.rs`, 
 Koma is free software under the [GPL-3.0](LICENSE) (version 3 only): you may use, modify and share it, and whoever distributes a modified version has to share its source. Copyright © 2026 Quiettdesu.
 
 The fonts in `assets/fonts/` have their own license (SIL OFL), included in that folder.
+
+---
+
+<a id="español"></a>
+
+# Koma (en español)
+
+Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF), escrito en Rust. Linux y Windows.
+
+## Estado
+
+Versión 0.2.0, en desarrollo. Todavía no hay versiones publicadas ni ejecutables: se compila desde el código. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía nadie lo usó ahí, así que puede haber problemas.
+
+Koma está hecho con la ayuda de Claude, la IA de Anthropic, mediante Claude Code.
+
+## Qué hace
+
+**Biblioteca local (sin internet ni servidor)**
+- Lee carpetas de imágenes (JPG, PNG, WebP), archivos `.cbz` y `.cbr`, EPUB y PDF.
+- Archivos sueltos con «Abrir archivo», por línea de comandos (`koma tomo.cbz`) o arrastrándolos a la ventana (en Wayland todavía no).
+- Lee `ComicInfo.xml` (en `.cbz`, `.cbr` o carpetas): título, número, autor y si es manga o webtoon.
+- EPUB con índice y letra a elección (sans, serif o fija, tamaño, interlineado y ancho de línea); recuerda el punto exacto donde quedaste.
+- PDF con campo «Página» e índice.
+- Búsqueda por título, orden y categorías propias.
+- Historial y progreso guardado.
+- Copia de seguridad y restauración en un solo archivo.
+
+**Lector**
+- Lectura continua (webtoon) que encadena el capítulo siguiente.
+- Modo paginado para manga: derecha a izquierda, una página, dos páginas o dos páginas con la portada sola (con `O` se alterna entre estas dos), ajuste a lo alto o a lo ancho. Los PDF abren en dos páginas con la portada sola, de izquierda a derecha.
+- Cada serie local abre sola en su modo (un manga, paginado; las tiras largas, continuo) y recuerda el que elijas.
+- Al reabrir, la lectura continua vuelve a la misma altura dentro de la página.
+- Controles ocultos mientras leés (`H` los deja fijos): al llevar el mouse arriba aparece la barra para volver y cambiar de capítulo; abajo, un panel con la tira de páginas, el número de página editable, el modo de lectura, el zoom, el resaltador, los filtros, los marcadores y el índice.
+- Recorte de bordes lisos, por serie.
+- Fondo normal, negro, gris o sepia.
+- Filtros nocturnos: atenuado, cálido o invertido (los dibujos conservan su tono).
+- Avance automático, de 2 a 60 segundos por pantalla; también en EPUB.
+- Zoom, pantalla completa y velocidad de scroll configurable.
+- AniList: se conecta en **Ajustes** (creás un cliente con la Redirect URL `http://127.0.0.1:7823/callback`, ponés su Client ID y autorizás en el navegador; el Client Secret no se usa), las series de Suwayomi se vinculan solas cuando no hay duda de qué obra es (si la hay, Koma pregunta con portadas; también se puede pegar el enlace de AniList) y Koma anota en tu lista el último capítulo leído; sin conexión, lo manda al volver. Nunca baja lo que ya figura allí.
+- Sincronización del progreso y los marcadores entre computadoras con una carpeta compartida (Syncthing, Dropbox…): se elige en **Ajustes**. Cada cómic se reconoce por su nombre y el de su carpeta contenedora; los PDF y EPUB, con el nombre alcanza.
+- Marcadores con nota en los libros y cómics de la biblioteca (`D` marca, `L` abre la lista).
+- Resaltador sobre cómics y PDF: botón **Resaltar** en el lector, cuatro colores, tres grosores, opacidad, borrador y limpieza por página o capítulo. Un trazo casi horizontal queda recto. Se guarda en tu biblioteca.
+- En los EPUB el mismo botón resalta el texto que arrastrás; la marca sigue en su lugar aunque cambies la letra. Borrador y limpieza por capítulo.
+- Filtros nocturnos con intensidad de 0 a 100 %, y barras del lector apenas translúcidas (u opacas, en Ajustes).
+- Biblioteca en una sola pestaña, con secciones de Libros y de Manhwa/Manga y filtro rápido. Las series que leés en Suwayomi aparecen solas, con su último capítulo y progreso.
+- Atrás y Adelante entre vistas y lecturas (`Alt + ←` / `Alt + →`, o los botones laterales del mouse).
+- Atajos de teclado para todo lo anterior: `?` abre la ayuda, y ahí mismo se cambian (también desde Ajustes).
+
+**Libros en línea (catálogos OPDS, sin Suwayomi)**
+- Recorrer y buscar en catálogos como Project Gutenberg, textos.info, Internet Archive o el de tu propio Calibre.
+- Ver portada, autor, idioma y resumen, y descargar el EPUB o PDF directo a tu biblioteca.
+
+**En línea, con [Suwayomi](https://github.com/Suwayomi/Suwayomi-Server)**
+- Explorar y buscar en las fuentes de las extensiones que instales.
+- Seguir series y ver cuántos capítulos nuevos tienen.
+- Elegir grupo de traducción (una sola versión de cada capítulo) y marcar leídos.
+- Descargar capítulos para leerlos sin internet.
+- Administrar extensiones. Koma puede descargar, iniciar y detener el servidor solo.
+
+**Interfaz:** español o inglés, tema claro, oscuro o del sistema, ocho colores de acento. Las fuentes (Literata y Source Sans 3, licencia SIL OFL, en `assets/fonts/`) van dentro del programa.
+
+## Frente a otros programas
+
+| | Koma | Mihon | Kavita | Suwayomi-Server |
+|---|---|---|---|---|
+| Qué es | Aplicación de escritorio | Aplicación para Android | Servidor de lectura propio | Servidor compatible con extensiones de Mihon |
+| Cómo se lee | Ventana nativa, sin navegador | En el teléfono o tablet | Navegador u otras apps | Navegador u otros clientes |
+| Libros locales sin servidor | Sí | Sí | No, necesita su servidor | No, necesita su servidor |
+
+Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos sin montar un servidor y junta en una ventana los libros EPUB y PDF, el manga local, los catálogos OPDS y las fuentes de Suwayomi.
+
+Lo que todavía **no** tiene y otros sí: sincronización con MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
+
+## Instalar y ejecutar
+
+Necesitás [Rust](https://rustup.rs) estable reciente (1.95 o superior; se desarrolla con 1.100) y Git.
+
+### Linux
+
+Instalá las herramientas de compilación, OpenSSL, el portal para elegir archivos y `bsdtar` (para los `.cbr`):
+
+```bash
+sudo pacman -S --needed base-devel openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk   # Arch
+```
+
+```bash
+sudo apt install build-essential pkg-config libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk   # Debian, Ubuntu
+```
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk   # Fedora
+```
+
+Si tu escritorio ya trae su propio portal (GNOME, KDE), el de GTK no hace falta.
+
+### Windows
+
+1. Instalá [Git](https://git-scm.com/download/win).
+2. Instalá Rust con [rustup](https://rustup.rs) y dejá la opción por defecto (MSVC). Cuando ofrezca instalar las Visual Studio Build Tools, aceptá, con la carga «Desarrollo para el escritorio con C++».
+
+OpenSSL no hace falta, y Windows 10 o más ya trae `bsdtar`.
+
+### Después, en los dos
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git
+```
+
+```bash
+cd Koma
+```
+
+```bash
+cargo run --release
+```
+
+La primera compilación tarda unos minutos.
+
+### Java, solo para leer en línea
+
+Los libros y cómics locales y los catálogos OPDS no necesitan nada más. Las series en línea pasan por Suwayomi, que pide **Java 21 o superior**: `jre21-openjdk` (Arch), `openjdk-21-jre` (Debian, Ubuntu), `java-latest-openjdk` (Fedora) o [Temurin](https://adoptium.net) (Windows).
+
+## Primera apertura
+
+La primera vez, Koma muestra una bienvenida para elegir idioma, tema, acento, carpeta y, si querés, un repositorio de extensiones: Koma no trae ninguno, pegás la dirección del que uses.
+
+Suwayomi arranca con la app solo cuando hay un repositorio cargado y, si pasan 20 minutos sin Explorar, capítulos en línea ni descargas, Koma cierra el que lanzó (nunca un servidor externo) y lo vuelve a arrancar al entrar a Explorar. Si junto al ejecutable hay una carpeta `suwayomi/` con `Suwayomi-Server.jar` y, opcionalmente, un Java en `jre/`, Koma usa esos; si no, hace falta Java 21 o superior y la primera vez descarga Suwayomi-Server (unos 175 MiB). Los repositorios también se cambian desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
+
+Koma no incluye ni aloja contenido.
+
+## Si querés modificarlo
+
+```text
+src/
+├── main.rs      arranque y ventana
+├── app.rs       navegación y Biblioteca (Ajustes: settings_view.rs)
+├── onboarding/  la bienvenida de la primera apertura
+├── core/        modelos, biblioteca, guardado, PDF, búsqueda y copia de seguridad
+├── reader/      el lector (continuo y paginado) y los libros EPUB
+├── explore/     Explorar (manga y libros), detalle de series, novedades y descargas
+├── repos/       Suwayomi (cliente, proceso y extensiones) y catálogos OPDS
+└── ui/          colores, fuentes, menú lateral y piezas de interfaz
+```
+
+- Los textos de la interfaz van en los dos idiomas: `lang.pick("español", "english")`.
+- El hilo de la interfaz nunca espera a la red ni al disco lento: eso va en hilos aparte.
+- Antes de un cambio:
+
+```bash
+cargo fmt --check && cargo clippy --all-targets && cargo test
+```
+
+El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Licencia
+
+Koma es software libre bajo [GPL-3.0](LICENSE) (solo la versión 3): podés usarlo, modificarlo y repartirlo, y quien reparta una versión modificada tiene que mostrar su código. Copyright © 2026 Quiettdesu.
+
+Las fuentes de letra de `assets/fonts/` tienen su propia licencia (SIL OFL), incluida en esa carpeta.
