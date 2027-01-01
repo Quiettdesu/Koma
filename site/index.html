@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Koma: manga and books in one window</title>
+<meta name="description" content="A free, open source desktop reader for manga, manhwa, novels and textbooks. Written in Rust, for Linux and Windows.">
+<meta name="theme-color" content="#0f0c0a">
+<meta property="og:title" content="Koma: manga and books in one window">
+<meta property="og:description" content="A free, open source desktop reader for manga, manhwa, EPUB and PDF. Written in Rust.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://quiettdesu.github.io/Koma/art/og.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preload" href="fonts/literata.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script>document.documentElement.className='js'</script>
+</head>
+<body>
+<a class="skip" href="#install" data-t="skip">Skip to the install steps</a>
+
+<header class="bar">
+  <a class="brand" href="#top" aria-label="Koma">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#F1E9DC" d="M2 2H7.9V22H2zM9.65 2H20.6L9.65 10.85zM9.65 13.15L20.6 22H9.65z"/><path class="tri" d="M11.1 12L22 3.15V20.85z"/></svg>
+    <span>Koma</span>
+  </a>
+  <nav>
+    <a href="#install" data-t="navInstall">Install</a>
+    <a href="https://github.com/Quiettdesu/Koma">GitHub</a>
+    <button id="lang" type="button" lang="es" aria-label="Ver esta página en español">Español</button>
+  </nav>
+</header>
+
+<main id="top">
+<div class="track" id="track">
+<div class="stage" id="stage">
+  <div class="plane" id="plane">
+
+    <section class="hero" id="hero">
+      <div class="tiles" id="tiles" aria-hidden="true"></div>
+      <div class="title" id="title">
+        <div class="title-in">
+          <svg class="mark" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F1E9DC" d="M2 2H7.9V22H2z"/><path fill="#F1E9DC" d="M9.65 2H20.6L9.65 10.85z"/><path fill="#F1E9DC" d="M9.65 13.15L20.6 22H9.65z"/><path class="tri" d="M11.1 12L22 3.15V20.85z"/></svg>
+          <h1 data-t="h1">Your manga and your books in one window</h1>
+          <p data-t="sub">Koma is a free, open source desktop reader written in Rust, for Linux and Windows.</p>
+          <div class="cta">
+            <a class="btn" href="#install" data-t="ctaInstall">Install Koma</a>
+            <a class="btn ghost" href="https://github.com/Quiettdesu/Koma" data-t="ctaCode">View the code</a>
+          </div>
+        </div>
+      </div>
+      <svg class="lines" id="lines" aria-hidden="true"></svg>
+    </section>
+
+    <section class="panel p-library" id="library">
+      <div class="copy">
+        <h2 data-t="h_library">Everything you read, on one shelf</h2>
+        <p data-t="p_library">Point Koma at a folder. It picks up EPUB, PDF, CBZ, CBR and loose images, and remembers where you stopped in each one.</p>
+      </div>
+      <div class="win" aria-hidden="true">
+        <aside>
+          <b class="wl"><svg viewBox="0 0 24 24"><path fill="#F1E9DC" d="M2 2H7.9V22H2zM9.65 2H20.6L9.65 10.85zM9.65 13.15L20.6 22H9.65z"/><path class="tri" d="M11.1 12L22 3.15V20.85z"/></svg>Koma</b>
+          <span class="on"><svg viewBox="0 0 24 24"><path d="M4 4V20M8.5 4V20M13 6L17.2 4.9L21 18.8L16.8 19.9Z"/></svg><i data-t="uiLibrary">Library</i></span>
+          <span><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5L13.5 13.5L8.5 15.5L10.5 10.5Z"/></svg><i data-t="uiExplore">Explore</i></span>
+          <span><svg viewBox="0 0 24 24"><path d="M4 7H13M17 7H20M4 17H7M11 17H20M15 5V9M9 15V19"/></svg><i data-t="uiSettings">Settings</i></span>
+        </aside>
+        <div class="wb">
+          <h3 data-t="uiLibrary">Library</h3>
+          <h4 data-t="uiKeep">Keep reading</h4>
+          <div class="keep" id="keep"></div>
+          <h4>Manhwa / Manga</h4>
+          <div class="grid" id="grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel p-strip" id="strip">
+      <div class="copy">
+        <h2 data-t="h_strip">Keep going down</h2>
+        <p data-t="p_strip">Manhwa reads as one long strip, and the next chapter is already waiting at the end of this one.</p>
+      </div>
+      <div class="reel" aria-hidden="true"><div class="reel-in" id="reel"></div></div>
+      <div class="rbar" aria-hidden="true"><div class="segs" id="segs"></div><span id="chap">Chapter 1</span></div>
+    </section>
+
+    <section class="panel p-pages" id="pages">
+      <div class="copy">
+        <h2 data-t="h_pages">Two pages, right to left</h2>
+        <p data-t="p_pages">Manga opens the way it was meant to: right to left, one page or two, with the cover on its own if you like.</p>
+      </div>
+      <div class="spread" id="spread" aria-hidden="true"></div>
+    </section>
+
+    <section class="panel p-marks" id="marks">
+      <div class="copy">
+        <h2 data-t="h_marks">Mark what matters</h2>
+        <p data-t="p_marks">Highlight novels, textbooks and even comic panels, in four colors. Try it: drag across the text.</p>
+        <div class="pens" id="pens" role="group"></div>
+      </div>
+      <div class="epub" id="epub"></div>
+    </section>
+
+    <section class="panel p-night" id="night">
+      <div class="moon" aria-hidden="true"></div>
+      <div class="copy">
+        <h2 data-t="h_night">Turn the light down</h2>
+        <p data-t="p_night">Three night filters, as strong as you want. Inverted turns the paper black and leaves every drawing its own color.</p>
+        <div class="seg" id="filters" role="group"></div>
+        <label class="range"><span data-t="strength">Strength</span><input id="strength" type="range" min="0" max="100" value="100"><output id="strengthOut">100 %</output></label>
+      </div>
+      <div class="lit" id="lit" aria-hidden="true"><img alt="" data-art="c6"><img class="inv" alt="" data-art="c6i"><div class="tint"></div></div>
+    </section>
+
+    <section class="panel p-accent" id="accent">
+      <svg class="burst" id="burst" aria-hidden="true" viewBox="-500 -500 1000 1000" preserveAspectRatio="xMidYMid slice"></svg>
+      <svg class="bigk" viewBox="0 0 24 24" aria-hidden="true"><path fill="#F1E9DC" d="M2 2H7.9V22H2z"/><path fill="#F1E9DC" d="M9.65 2H20.6L9.65 10.85z"/><path fill="#F1E9DC" d="M9.65 13.15L20.6 22H9.65z"/><path id="bigtri" class="tri" d="M11.1 12L22 3.15V20.85z"/></svg>
+      <div class="copy">
+        <h2 data-t="h_accent">Make it yours</h2>
+        <p data-t="p_accent">Eight accents, light or dark. Pick one and this page changes too.</p>
+        <div class="swatches" id="swatches" role="group"></div>
+      </div>
+    </section>
+
+    <svg class="order" id="order" aria-hidden="true"></svg>
+  </div>
+
+  <div class="note" id="note"><p data-t="note">In manga, a <em>koma</em> is a single panel. This page has six, and it reads like manga: right to left.</p></div>
+  <nav class="map" id="map"></nav>
+  <div class="wipe" id="wipe" aria-hidden="true"></div>
+</div>
+</div>
+
+<section class="install" id="install" tabindex="-1">
+  <div class="wrap">
+    <div class="lead">
+      <h2 data-t="h_install">Install Koma</h2>
+      <p data-t="p_install">There are no ready-made builds yet, so you compile it from the source. The first time takes a few minutes.</p>
+    </div>
+    <div class="steps">
+      <div class="tabs" id="tabs" role="tablist" aria-label="System"></div>
+      <div id="steps"></div>
+      <noscript><p>The steps are also in the <a href="https://github.com/Quiettdesu/Koma#build-and-run">README</a>.</p></noscript>
+    </div>
+  </div>
+</section>
+
+<section class="more">
+  <div class="wrap two">
+    <div>
+      <h2 data-t="h_has">Also in there</h2>
+      <ul id="has"></ul>
+    </div>
+    <div>
+      <h2 data-t="h_not">Not there yet</h2>
+      <ul id="not"></ul>
+    </div>
+  </div>
+</section>
+
+<section class="join">
+  <div class="wrap">
+    <h2 data-t="h_join">Open to changes</h2>
+    <p data-t="p_join">Koma is GPL-3.0: use it, change it and share it, as long as your version stays open too. There are issues picked out for a first contribution.</p>
+    <div class="cta">
+      <a class="btn" href="https://github.com/Quiettdesu/Koma/issues" data-t="ctaIssues">See the open issues</a>
+      <a class="btn ghost" href="https://github.com/Quiettdesu/Koma/blob/main/CONTRIBUTING.md" data-t="ctaGuide">Read the contributing guide</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p data-t="foot1">Koma doesn’t include or host any content. Online series go through Suwayomi, with the extensions you add.</p>
+    <p data-t="foot2">The interface on this page is a recreation, and its covers and drawings are made up. Koma is made with the help of Claude, Anthropic’s AI.</p>
+  </div>
+</footer>
+
+<script src="texts.js"></script>
+<script src="main.js"></script>
+</body>
+</html>

@@ -1,0 +1,103 @@
+// Todos los textos que cambian de idioma. El inglés de los data-t está en index.html.
+const ES = {
+  skip: 'Ir a los pasos de instalación',
+  navInstall: 'Instalar',
+  h1: 'Tus mangas y tus libros en una sola ventana',
+  sub: 'Koma es un lector de escritorio libre y gratuito, hecho en Rust, para Linux y Windows.',
+  ctaInstall: 'Instalar Koma',
+  ctaCode: 'Ver el código',
+  note: 'En el manga, un <em>koma</em> es una viñeta. Esta página tiene seis y se lee como un manga: de derecha a izquierda.',
+  h_library: 'Todo lo que leés, en un mismo estante',
+  p_library: 'Elegí una carpeta. Koma encuentra los EPUB, PDF, CBZ, CBR y las imágenes sueltas, y recuerda dónde quedaste en cada uno.',
+  uiLibrary: 'Biblioteca', uiExplore: 'Explorar', uiSettings: 'Ajustes', uiKeep: 'Seguir leyendo',
+  h_strip: 'Seguí bajando',
+  p_strip: 'El manhwa se lee como una sola tira, y el capítulo siguiente ya te espera al final de este.',
+  h_pages: 'Dos páginas, de derecha a izquierda',
+  p_pages: 'El manga se abre como fue pensado: de derecha a izquierda, de a una página o de a dos, y con la portada sola si querés.',
+  h_marks: 'Marcá lo que importa',
+  p_marks: 'Resaltá novelas, apuntes y hasta viñetas, en cuatro colores. Probalo: arrastrá sobre el texto.',
+  h_night: 'Bajale la luz',
+  p_night: 'Tres filtros para leer de noche, con la intensidad que quieras. El invertido pone el papel negro y respeta el color de los dibujos.',
+  strength: 'Intensidad',
+  h_accent: 'Hacela tuya',
+  p_accent: 'Ocho acentos, en claro u oscuro. Elegí uno y esta página también cambia.',
+  h_install: 'Instalar Koma',
+  p_install: 'Todavía no hay ejecutables listos: se compila desde el código. La primera vez tarda unos minutos.',
+  h_has: 'También trae',
+  h_not: 'Todavía no tiene',
+  h_join: 'Abierta a cambios',
+  p_join: 'Koma es GPL-3.0: podés usarla, modificarla y compartirla, siempre que tu versión también quede abierta. Hay tareas elegidas para una primera colaboración.',
+  ctaIssues: 'Ver las tareas abiertas',
+  ctaGuide: 'Leer la guía para colaborar',
+  foot1: 'Koma no incluye ni aloja contenido. Las series en línea pasan por Suwayomi, con las extensiones que agregues.',
+  foot2: 'La interfaz de esta página es una recreación, y sus portadas y dibujos son inventados. Koma está hecha con la ayuda de Claude, la IA de Anthropic.',
+};
+
+const UI = {
+  en: {
+    title: 'Koma: manga and books in one window',
+    chapter: 'Chapter', go: 'Continue', copy: 'Copy', copied: 'Copied', pen: 'Highlight in', erase: 'Clear',
+    penNames: ['yellow', 'green', 'blue', 'pink'],
+    filters: ['None', 'Dim', 'Warm', 'Inverted'],
+    accents: ['Amber', 'Orange', 'Sand', 'Indigo', 'Blue', 'Teal', 'Green', 'Pink'],
+    scenes: ['Start', 'Library', 'Long strips', 'Two pages', 'Highlighter', 'Night filters', 'Accents'],
+    mapLabel: 'Panels of this page',
+    book: ['The green table', [
+      'The first night I climbed to the lighthouse, the wind beat on the windows as if it wanted to come in. On the table I found a notebook with green covers, swollen with damp, and a lamp that still held oil.',
+      'Whoever kept this light before me *1wrote everything down: the hour of the tide, the ships that passed*, the color of the sky before each storm.',
+      '*2“The sea never warns you twice,”* said the first page. Below it, a list of names crossed out one by one, all but the last.',
+      'I learned the trade from those notes. One afternoon in April the notebook stopped talking about ships. The pages that followed described *3a light that answered from the horizon*, where there was no island and no harbor.',
+    ]],
+    has: ['Bookmarks with notes', 'Auto-scroll, from 2 to 60 seconds per screen', 'Blank page borders cropped, series by series', 'Free book catalogs (OPDS), such as Project Gutenberg or your own Calibre', 'Progress shared between computers through a synced folder', 'Backup and restore in a single file', 'Shortcuts for everything, and you can change them', 'English and Spanish'],
+    not: ['Ready-made builds to download', 'Search and text copy in PDFs', 'Clickable links inside EPUBs', 'Books with DRM', 'OPDS catalogs that ask for a password', 'A phone or web version'],
+    steps: {
+      pkg: 'Install the packages', rust: 'Install Rust', rustNote: 'Accept the default option, then open a new terminal.',
+      get: 'Download and install Koma', run: 'Open it',
+      portal: 'If you use GNOME or KDE, you can leave out xdg-desktop-portal-gtk.',
+      winGit: 'Install <a href="https://git-scm.com/download/win">Git</a>', winRust: 'Install Rust with <a href="https://rustup.rs">rustup</a>',
+      winRustNote: 'Keep the default MSVC toolchain. When it offers the Visual Studio Build Tools, accept, with “Desktop development with C++”.',
+      winGet: 'Download and open Koma',
+      winWarn: 'Koma compiles and passes its tests on Windows, but nobody has used it there yet. If you try it, tell us how it went in an issue.',
+      java: 'Your own files need nothing else. To read series online you also need Java 21 or newer; the <a href="https://github.com/Quiettdesu/Koma#build-and-run">README</a> has the details.',
+    },
+  },
+  es: {
+    title: 'Koma: mangas y libros en una sola ventana',
+    chapter: 'Capítulo', go: 'Continuar', copy: 'Copiar', copied: 'Copiado', pen: 'Resaltar en', erase: 'Limpiar',
+    penNames: ['amarillo', 'verde', 'azul', 'rosa'],
+    filters: ['Ninguno', 'Atenuado', 'Cálido', 'Invertido'],
+    accents: ['Ámbar', 'Naranja', 'Arena', 'Índigo', 'Azul', 'Turquesa', 'Verde', 'Rosa'],
+    scenes: ['Inicio', 'Biblioteca', 'Tiras largas', 'Dos páginas', 'Resaltador', 'Filtros nocturnos', 'Acentos'],
+    mapLabel: 'Viñetas de esta página',
+    book: ['La mesa verde', [
+      'La primera noche que subí al faro, el viento golpeaba los vidrios como si quisiera entrar. Encontré sobre la mesa un cuaderno de tapas verdes, hinchado por la humedad, y una lámpara que todavía conservaba aceite.',
+      'Quien cuidó esta luz antes que yo *1anotaba todo: la hora de la marea, los barcos que pasaban*, el color del cielo antes de cada tormenta.',
+      '*2«El mar no avisa dos veces»*, había escrito en la primera página. Debajo, una lista de nombres tachados uno por uno, salvo el último.',
+      'Aprendí el oficio leyendo esas notas. Una tarde de abril, el cuaderno dejó de hablar de barcos. Las páginas siguientes describían *3una luz que respondía desde el horizonte*, donde no había ninguna isla ni ningún puerto.',
+    ]],
+    has: ['Marcadores con nota', 'Avance automático, de 2 a 60 segundos por pantalla', 'Recorte de bordes vacíos, serie por serie', 'Catálogos de libros gratis (OPDS), como Project Gutenberg o tu propio Calibre', 'El progreso compartido entre computadoras con una carpeta sincronizada', 'Copia de seguridad en un solo archivo', 'Atajos para todo, y los podés cambiar', 'Español e inglés'],
+    not: ['Ejecutables listos para descargar', 'Búsqueda y copia de texto en los PDF', 'Enlaces que se puedan tocar en los EPUB', 'Libros con DRM', 'Catálogos OPDS que piden contraseña', 'Versión para celular o web'],
+    steps: {
+      pkg: 'Instalá los paquetes', rust: 'Instalá Rust', rustNote: 'Aceptá la opción por defecto y después abrí una terminal nueva.',
+      get: 'Descargá e instalá Koma', run: 'Abrila',
+      portal: 'Si usás GNOME o KDE, podés dejar afuera xdg-desktop-portal-gtk.',
+      winGit: 'Instalá <a href="https://git-scm.com/download/win">Git</a>', winRust: 'Instalá Rust con <a href="https://rustup.rs">rustup</a>',
+      winRustNote: 'Dejá la opción por defecto (MSVC). Cuando ofrezca las Visual Studio Build Tools, aceptá, con «Desarrollo para el escritorio con C++».',
+      winGet: 'Descargá y abrí Koma',
+      winWarn: 'Koma compila y pasa sus pruebas en Windows, pero todavía nadie la usó ahí. Si la probás, contanos en un issue cómo te fue.',
+      java: 'Para tus archivos no hace falta nada más. Para leer series en línea también necesitás Java 21 o superior; el detalle está en el <a href="https://github.com/Quiettdesu/Koma#español">README</a>.',
+    },
+  },
+};
+
+// Comandos de instalación: tienen que decir lo mismo que el README.
+const RUSTUP = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
+const BUILD = 'git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked';
+const SYSTEMS = [
+  ['Arch', 'sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk', 'Arch, CachyOS, EndeavourOS, Manjaro'],
+  ['Debian / Ubuntu', 'sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk', 'Debian, Ubuntu, Linux Mint, Pop!_OS'],
+  ['Fedora', 'sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk', 'Fedora'],
+  ['openSUSE', 'sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk', 'openSUSE Tumbleweed, Leap'],
+  ['Windows', null, 'Windows 10, 11'],
+];
+const WINDOWS = 'git clone https://github.com/Quiettdesu/Koma.git\ncd Koma\ncargo run --release';
