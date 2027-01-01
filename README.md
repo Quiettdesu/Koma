@@ -105,30 +105,81 @@ You need a recent stable [Rust](https://rustup.rs) (1.95 or newer; developed wit
 
 ### Linux
 
-Install the build tools, OpenSSL, the portal for file dialogs and `bsdtar` (for `.cbr` files):
+Four steps. The first build takes a few minutes.
+
+**1. Install the packages** for your distribution (compiler, OpenSSL, the portal for file dialogs and `bsdtar` for `.cbr` files).
+
+Arch, CachyOS, EndeavourOS, Manjaro:
 
 ```bash
-sudo pacman -S --needed base-devel openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk   # Arch
+sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
-```bash
-sudo apt install build-essential pkg-config libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk   # Debian, Ubuntu
-```
+Debian, Ubuntu, Linux Mint, Pop!_OS:
 
 ```bash
-sudo dnf install gcc pkgconf-pkg-config openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk   # Fedora
+sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
+Fedora:
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
+openSUSE (Tumbleweed, Leap):
+
+```bash
+sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
 If your desktop already ships its own portal (GNOME, KDE), you don't need the GTK one.
+
+**2. Install Rust** with [rustup](https://rustup.rs) (the version your distribution packages may be too old), accept the default option and then open a new terminal:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**3. Download and install Koma:**
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked
+```
+
+**4. Run it:**
+
+```bash
+koma
+```
+
+To update, from the `Koma` folder:
+
+```bash
+git pull && cargo install --path . --locked
+```
+
+To uninstall: `cargo uninstall koma`. It does not add an entry to the application menu yet.
+
+#### Java, only for online series
+
+Local books, comics and OPDS catalogs need nothing else. Reading series online goes through Suwayomi, which needs **Java 21 or newer**:
+
+| Distribution | Command |
+|---|---|
+| Arch | `sudo pacman -S jre21-openjdk` |
+| Debian 13, Ubuntu 24.04 or newer | `sudo apt install openjdk-21-jre` |
+| Fedora | `sudo dnf install java-latest-openjdk` |
+| openSUSE | `sudo zypper install java-21-openjdk` |
+
+Debian 12 has no Java 21 in its repositories: install [Temurin](https://adoptium.net) 21 or newer if you want to read online.
 
 ### Windows
 
 1. Install [Git](https://git-scm.com/download/win).
 2. Install Rust with [rustup](https://rustup.rs) and accept the default MSVC toolchain. When it offers to install the Visual Studio Build Tools, accept, with the «Desktop development with C++» workload.
 
-You don't need OpenSSL, and Windows 10 and later already ship `bsdtar`.
-
-### Then, on both
+You don't need OpenSSL, and Windows 10 and later already ship `bsdtar`. To read online, install Java 21 or newer from [Temurin](https://adoptium.net). Then:
 
 ```bash
 git clone https://github.com/Quiettdesu/Koma.git
@@ -143,10 +194,6 @@ cargo run --release
 ```
 
 The first build takes a few minutes.
-
-### Java, only for online series
-
-Local books, comics and OPDS catalogs need nothing else. Reading series online goes through Suwayomi, which needs **Java 21 or newer**: `jre21-openjdk` (Arch), `openjdk-21-jre` (Debian, Ubuntu), `java-latest-openjdk` (Fedora) or [Temurin](https://adoptium.net) (Windows).
 
 ## First launch
 
@@ -263,30 +310,81 @@ Necesitás [Rust](https://rustup.rs) estable reciente (1.95 o superior; se desar
 
 ### Linux
 
-Instalá las herramientas de compilación, OpenSSL, el portal para elegir archivos y `bsdtar` (para los `.cbr`):
+Son cuatro pasos. La primera compilación tarda unos minutos.
+
+**1. Instalá los paquetes** de tu distribución (compilador, OpenSSL, el portal para elegir archivos y `bsdtar` para los `.cbr`).
+
+Arch, CachyOS, EndeavourOS, Manjaro:
 
 ```bash
-sudo pacman -S --needed base-devel openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk   # Arch
+sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
-```bash
-sudo apt install build-essential pkg-config libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk   # Debian, Ubuntu
-```
+Debian, Ubuntu, Linux Mint, Pop!_OS:
 
 ```bash
-sudo dnf install gcc pkgconf-pkg-config openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk   # Fedora
+sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
+Fedora:
+
+```bash
+sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
+```
+
+openSUSE (Tumbleweed, Leap):
+
+```bash
+sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
 ```
 
 Si tu escritorio ya trae su propio portal (GNOME, KDE), el de GTK no hace falta.
+
+**2. Instalá Rust** con [rustup](https://rustup.rs) (el que trae tu distribución puede ser viejo), aceptá la opción por defecto y después abrí una terminal nueva:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+```
+
+**3. Descargá e instalá Koma:**
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked
+```
+
+**4. Abrilo:**
+
+```bash
+koma
+```
+
+Para actualizar, desde la carpeta `Koma`:
+
+```bash
+git pull && cargo install --path . --locked
+```
+
+Para desinstalar: `cargo uninstall koma`. Todavía no agrega un acceso en el menú de aplicaciones.
+
+#### Java, solo para leer en línea
+
+Los libros y cómics locales y los catálogos OPDS no necesitan nada más. Las series en línea pasan por Suwayomi, que pide **Java 21 o superior**:
+
+| Distribución | Comando |
+|---|---|
+| Arch | `sudo pacman -S jre21-openjdk` |
+| Debian 13, Ubuntu 24.04 o más nuevo | `sudo apt install openjdk-21-jre` |
+| Fedora | `sudo dnf install java-latest-openjdk` |
+| openSUSE | `sudo zypper install java-21-openjdk` |
+
+Debian 12 no tiene Java 21 en sus repositorios: si querés leer en línea, instalá [Temurin](https://adoptium.net) 21 o superior.
 
 ### Windows
 
 1. Instalá [Git](https://git-scm.com/download/win).
 2. Instalá Rust con [rustup](https://rustup.rs) y dejá la opción por defecto (MSVC). Cuando ofrezca instalar las Visual Studio Build Tools, aceptá, con la carga «Desarrollo para el escritorio con C++».
 
-OpenSSL no hace falta, y Windows 10 o más ya trae `bsdtar`.
-
-### Después, en los dos
+OpenSSL no hace falta, y Windows 10 o más ya trae `bsdtar`. Para leer en línea, instalá Java 21 o superior desde [Temurin](https://adoptium.net). Después:
 
 ```bash
 git clone https://github.com/Quiettdesu/Koma.git
@@ -301,10 +399,6 @@ cargo run --release
 ```
 
 La primera compilación tarda unos minutos.
-
-### Java, solo para leer en línea
-
-Los libros y cómics locales y los catálogos OPDS no necesitan nada más. Las series en línea pasan por Suwayomi, que pide **Java 21 o superior**: `jre21-openjdk` (Arch), `openjdk-21-jre` (Debian, Ubuntu), `java-latest-openjdk` (Fedora) o [Temurin](https://adoptium.net) (Windows).
 
 ## Primera apertura
 
