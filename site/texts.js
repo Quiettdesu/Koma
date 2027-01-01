@@ -36,7 +36,7 @@ const ES = {
 const UI = {
   en: {
     title: 'Koma: manga and books in one window',
-    chapter: 'Chapter', go: 'Continue', copy: 'Copy', copied: 'Copied', pen: 'Highlight in', erase: 'Clear',
+    chapter: 'Chapter', go: 'Continue', copy: 'Copy', copied: 'Copied', copyFail: 'The browser didn’t let us copy it. It’s already selected: press Ctrl+C.', pen: 'Highlight in', erase: 'Clear',
     penNames: ['yellow', 'green', 'blue', 'pink'],
     filters: ['None', 'Dim', 'Warm', 'Inverted'],
     accents: ['Amber', 'Orange', 'Sand', 'Indigo', 'Blue', 'Teal', 'Green', 'Pink'],
@@ -62,7 +62,7 @@ const UI = {
   },
   es: {
     title: 'Koma: mangas y libros en una sola ventana',
-    chapter: 'Capítulo', go: 'Continuar', copy: 'Copiar', copied: 'Copiado', pen: 'Resaltar en', erase: 'Limpiar',
+    chapter: 'Capítulo', go: 'Continuar', copy: 'Copiar', copied: 'Copiado', copyFail: 'El navegador no dejó copiarlo. Ya está seleccionado: tocá Ctrl+C.', pen: 'Resaltar en', erase: 'Limpiar',
     penNames: ['amarillo', 'verde', 'azul', 'rosa'],
     filters: ['Ninguno', 'Atenuado', 'Cálido', 'Invertido'],
     accents: ['Ámbar', 'Naranja', 'Arena', 'Índigo', 'Azul', 'Turquesa', 'Verde', 'Rosa'],

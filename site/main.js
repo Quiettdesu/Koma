@@ -255,7 +255,7 @@ const setAccent = i => { accent = i; root.style.setProperty('--accent', ACC[i]);
 const swatches = () => { const el = $('#swatches'); el.innerHTML = ui.accents.map((n, i) => `<button type="button" style="--c:${ACC[i]}">${n}</button>`).join(''); [...el.children].forEach((b, i) => b.onclick = () => setAccent(i)); setAccent(accent) };
 
 /* ---------- Instalación ---------- */
-const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'), cmd = c => `<div class="cmd"><code>${esc(c)}</code><button type="button">${ui.copy}</button></div>`;
+const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'), cmd = c => `<div class="cmd"><code>${esc(c)}</code><button type="button">${ui.copy}</button><p class="aviso" role="status"></p></div>`;
 let sys = /Linux|X11/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? 1 : 0;
 function steps() {
   const s = ui.steps, li = (h, b) => `<li><h3>${h}</h3>${b}</li>`, file = name => `<a class="btn" href="${RELEASE}${name}">${name}</a>`;
@@ -268,7 +268,22 @@ function tabs() {
   const pick = (i, f) => { sys = i; [...el.children].forEach((b, j) => { b.setAttribute('aria-selected', j === i); b.tabIndex = j === i ? 0 : -1 }); if (f) el.children[i].focus(); steps() };
   [...el.children].forEach((b, i) => { b.onclick = () => pick(i); b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick((i + d + SYSTEMS.length) % SYSTEMS.length, true) } } });
 }
-$('#steps').addEventListener('click', e => { const b = e.target.closest('.cmd button'); if (!b) return; const code = b.previousElementSibling; navigator.clipboard.writeText(code.textContent).then(() => { b.textContent = ui.copied; b.classList.add('copied'); setTimeout(() => { b.textContent = ui.copy; b.classList.remove('copied') }, 1800) }, () => getSelection().selectAllChildren(code)) });
+// Copia desde un campo oculto, que anda sin permiso; si no puede, prueba con el portapapeles del navegador.
+function copyText(text, back) {
+  const t = document.createElement('textarea'); t.value = text; t.readOnly = true; t.setAttribute('aria-hidden', 'true'); t.style.cssText = 'position:fixed;top:0;left:0;opacity:0;font-size:16px';
+  document.body.append(t); t.focus({ preventScroll: true }); t.setSelectionRange(0, text.length);
+  let ok = false; try { ok = document.execCommand('copy') } catch { }
+  t.remove(); back.focus({ preventScroll: true });
+  return ok ? Promise.resolve() : navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject();
+}
+$('#steps').addEventListener('click', e => {
+  const b = e.target.closest('.cmd button'); if (!b) return;
+  const code = b.previousElementSibling, note = b.nextElementSibling; note.textContent = '';
+  copyText(code.textContent, b).then(() => {
+    b.textContent = ui.copied; b.classList.add('copied'); clearTimeout(b.wait);
+    b.wait = setTimeout(() => { b.textContent = ui.copy; b.classList.remove('copied') }, 1800);
+  }, () => { getSelection().selectAllChildren(code); note.textContent = ui.copyFail });
+});
 
 /* ---------- Idioma ---------- */
 function setArt(r = document) { $$('[data-art]', r).forEach(i => { const s = art(i.dataset.art); if (!i.closest('.hero')) i.fetchPriority = 'low'; if (i.getAttribute('src') !== s) i.src = s }) }
