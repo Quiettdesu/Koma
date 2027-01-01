@@ -8,7 +8,7 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 ## Status
 
-In development. It is used daily on Linux. On Windows it is compiled and tested automatically, but nobody has used it there yet, so expect problems.
+In development. It is used daily on Linux. On Windows it is compiled and tested automatically, but few people have used it there yet, so expect problems.
 
 Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
 
@@ -16,7 +16,7 @@ Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
 
 ### Windows 10 or 11
 
-1. Download [**Koma-Windows.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Windows.exe) and open it. It installs by itself, with no questions and no administrator password.
+1. Download [**Koma.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma.exe) and open it. There is nothing to install: that file is the whole program. Keep it wherever you like.
 2. If Windows shows «Windows protected your PC», choose **More info** and then **Run anyway**. It says that about programs it doesn't know yet, and Koma has no paid signature.
 
 ### Linux
@@ -33,8 +33,8 @@ It works on 64-bit PCs with a distribution from 2022 or newer (Ubuntu 22.04, Deb
 
 ### Update and uninstall
 
-- **Update:** do the same again. Your library stays.
-- **Uninstall:** on Windows, from **Settings > Apps**. On Linux, delete the file `~/.local/bin/koma` (or the AppImage you downloaded).
+- **Update:** on Windows, close Koma and replace `Koma.exe` with the new one. On Linux, do the same again. Your library stays.
+- **Uninstall:** on Windows, delete `Koma.exe`. On Linux, delete `~/.local/bin/koma` (or the AppImage you downloaded). Your library and progress stay in `%APPDATA%\Koma` or `~/.local/share/koma`; delete that folder too if you don't want them.
 
 To read series online you don't install anything else: the first time, Koma downloads what it needs (up to 240 MB).
 
@@ -171,7 +171,7 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 ## Estado
 
-En desarrollo. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía nadie lo usó ahí, así que puede haber problemas.
+En desarrollo. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía poca gente lo usó ahí, así que puede haber problemas.
 
 Koma está hecho con la ayuda de Claude, la IA de Anthropic, mediante Claude Code.
 
@@ -181,7 +181,7 @@ Las animaciones de la interfaz están arriba, en [A look](#a-look): son recreaci
 
 ### Windows 10 u 11
 
-1. Descargá [**Koma-Windows.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Windows.exe) y abrilo. Se instala solo, sin preguntas ni contraseña de administrador.
+1. Descargá [**Koma.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma.exe) y abrilo. No hay nada que instalar: ese archivo es todo el programa. Guardalo donde quieras.
 2. Si Windows muestra «Windows protegió su PC», elegí **Más información** y después **Ejecutar de todas formas**. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.
 
 ### Linux
@@ -198,8 +198,8 @@ Anda en computadoras de 64 bits con una distribución de 2022 o más nueva (Ubun
 
 ### Actualizar y desinstalar
 
-- **Actualizar:** hacé lo mismo otra vez. Tu biblioteca queda.
-- **Desinstalar:** en Windows, desde **Configuración > Aplicaciones**. En Linux, borrá el archivo `~/.local/bin/koma` (o el AppImage que descargaste).
+- **Actualizar:** en Windows, cerrá Koma y reemplazá `Koma.exe` por el nuevo. En Linux, hacé lo mismo otra vez. Tu biblioteca queda.
+- **Desinstalar:** en Windows, borrá `Koma.exe`. En Linux, borrá `~/.local/bin/koma` (o el AppImage que descargaste). Tu biblioteca y tu progreso quedan en `%APPDATA%\Koma` o `~/.local/share/koma`; si no los querés, borrá también esa carpeta.
 
 Para leer series en línea no hay que instalar nada más: la primera vez, Koma descarga lo que necesita (hasta 240 MB).
 

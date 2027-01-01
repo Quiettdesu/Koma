@@ -51,9 +51,9 @@ const UI = {
     has: ['Bookmarks with notes', 'Auto-scroll, from 2 to 60 seconds per screen', 'Blank page borders cropped, series by series', 'Free book catalogs (OPDS), such as Project Gutenberg or your own Calibre', 'Progress shared between computers through a synced folder', 'Backup and restore in a single file', 'Shortcuts for everything, and you can change them', 'English and Spanish'],
     not: ['Search and text copy in PDFs', 'Clickable links inside EPUBs', 'Books with DRM', 'OPDS catalogs that ask for a password', 'A phone or web version'],
     steps: {
-      win: 'Koma-Windows.exe', winGet: 'Download it and open it', winNote: 'It installs by itself, with no questions and no administrator password. For Windows 10 or 11, 64-bit.',
+      win: 'Koma.exe', winGet: 'Download it and open it', winNote: 'There is nothing to install: that file is the whole program. Keep it wherever you like. For Windows 10 or 11, 64-bit.',
       warn: 'If Windows warns you', warnNote: 'If it says «Windows protected your PC», choose <b>More info</b> and then <b>Run anyway</b>. It says that about programs it doesn’t know yet, and Koma has no paid signature.',
-      winWarn: 'Koma compiles and passes its tests on Windows, but nobody has used it there yet. If you try it, tell us how it went in an issue.',
+      winWarn: 'Koma passes its tests on Windows, but few people have used it there yet. If you try it, tell us how it went in an issue.',
       line: 'Paste this into a terminal', lineNote: 'It doesn’t ask for your password, and Koma appears in your application menu.',
       linux: 'Koma-Linux.AppImage', hand: 'Or without a terminal', handNote: 'Download this file, allow it to run as a program in its properties and open it. For 64-bit PCs with a distribution from 2022 or newer.',
       java: 'To read series online you don’t install anything else: the first time, Koma downloads what it needs, up to 240 MB.',
@@ -76,9 +76,9 @@ const UI = {
     has: ['Marcadores con nota', 'Avance automático, de 2 a 60 segundos por pantalla', 'Recorte de bordes vacíos, serie por serie', 'Catálogos de libros gratis (OPDS), como Project Gutenberg o tu propio Calibre', 'El progreso compartido entre computadoras con una carpeta sincronizada', 'Copia de seguridad en un solo archivo', 'Atajos para todo, y los podés cambiar', 'Español e inglés'],
     not: ['Búsqueda y copia de texto en los PDF', 'Enlaces que se puedan tocar en los EPUB', 'Libros con DRM', 'Catálogos OPDS que piden contraseña', 'Versión para celular o web'],
     steps: {
-      win: 'Koma-Windows.exe', winGet: 'Descargala y abrila', winNote: 'Se instala sola, sin preguntas ni contraseña de administrador. Para Windows 10 u 11 de 64 bits.',
+      win: 'Koma.exe', winGet: 'Descargala y abrila', winNote: 'No hay nada que instalar: ese archivo es todo el programa. Guardalo donde quieras. Para Windows 10 u 11 de 64 bits.',
       warn: 'Si Windows te avisa', warnNote: 'Si dice «Windows protegió su PC», elegí <b>Más información</b> y después <b>Ejecutar de todas formas</b>. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.',
-      winWarn: 'Koma compila y pasa sus pruebas en Windows, pero todavía nadie la usó ahí. Si la probás, contanos en un issue cómo te fue.',
+      winWarn: 'Koma pasa sus pruebas en Windows, pero todavía poca gente la usó ahí. Si la probás, contanos en un issue cómo te fue.',
       line: 'Pegá esto en una terminal', lineNote: 'No pide contraseña, y Koma aparece en el menú de aplicaciones.',
       linux: 'Koma-Linux.AppImage', hand: 'O sin terminal', handNote: 'Descargá este archivo, permitile ejecutarse como programa en sus propiedades y abrilo. Para computadoras de 64 bits con una distribución de 2022 o más nueva.',
       java: 'Para leer series en línea no hay que instalar nada más: la primera vez, Koma descarga lo que necesita, hasta 240 MB.',

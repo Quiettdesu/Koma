@@ -1,6 +1,6 @@
 name: Descargas
 
-# Arma y prueba Koma-Windows.exe y Koma-Linux.AppImage.
+# Arma y prueba Koma.exe (el programa suelto), su instalador y Koma-Linux.AppImage.
 # - A mano (Actions > Descargas > Run workflow): quedan adjuntos a esa corrida.
 # - Al subir una etiqueta (v0.3.0): además quedan en un borrador de release.
 #   Publicarlo es decisión de una persona.
@@ -54,6 +54,17 @@ jobs:
         with:
           name: Koma-Windows
           path: descargas/Koma-Windows.exe
+      # Lo que se ofrece para bajar: el programa solo. Las licencias van al lado,
+      # en el mismo release.
+      - name: Separar Koma.exe
+        run: |
+          mkdir programa
+          cp armar/koma.exe programa/Koma.exe
+          cp armar/LICENSE.txt armar/LICENCIAS.txt programa/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Koma-Programa
+          path: programa
 
   probar-windows:
     needs: instalador
@@ -77,6 +88,28 @@ jobs:
           foreach ($file in "$app\koma.exe", $menu) {
             if (Test-Path $file) { throw "Quedó $file" }
           }
+      - uses: actions/download-artifact@v4
+        with:
+          name: Koma-Programa
+          path: programa
+      # El runner no tiene placa de video: se le presta un OpenGL por software.
+      - name: Abrir Koma.exe suelto desde cualquier carpeta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          C:\msys64\usr\bin\pacman.exe -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-mesa
+          $dir = "$env:RUNNER_TEMP\Una carpeta cualquiera"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item programa\Koma.exe, C:\msys64\ucrt64\bin\opengl32.dll $dir
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;C:\msys64\ucrt64\bin"
+          $env:GALLIUM_DRIVER = "llvmpipe"
+          $env:KOMA_MEDIR = "1"
+          $koma = Start-Process "$dir\Koma.exe" -WorkingDirectory $env:SystemRoot -PassThru -RedirectStandardError abrir.log
+          Start-Sleep 15
+          if ($koma.HasExited) { throw "Koma se cerró sola" }
+          Stop-Process $koma
+          Get-Content abrir.log
+          if (!(Select-String -Quiet "primer cuadro" abrir.log)) { throw "Koma no llegó a dibujar" }
 
   linux:
     runs-on: ubuntu-latest
@@ -123,6 +156,8 @@ jobs:
           pattern: Koma-*
           path: descargas
           merge-multiple: true
+      # En el release, que nadie confunda el instalador con el programa.
+      - run: mv descargas/Koma-Windows.exe descargas/Koma-Setup.exe
       - run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
             --title "Koma ${GITHUB_REF_NAME#v}" --notes-file empaquetado/notas.md descargas/*

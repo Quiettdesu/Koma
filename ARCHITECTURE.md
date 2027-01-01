@@ -909,10 +909,17 @@ con el marcador de posición: Suwayomi responde HTTP 500 sin red.
 
 ## Empaquetado
 
-El workflow `descargas.yml` arma dos archivos y los prueba: `Koma-Windows.exe` y
-`Koma-Linux.AppImage`. Con una etiqueta `v*` los deja en un borrador de release.
+El workflow `descargas.yml` arma y prueba lo que se baja: `Koma.exe`,
+`Koma-Linux.AppImage` y el instalador de Windows. Con una etiqueta `v*` los deja en
+un borrador de release, junto con las licencias.
 
-- **Windows:** `empaquetado/windows/koma.nsi` (NSIS, se arma en Linux). Instala en
+- **Windows, `Koma.exe`:** es lo que ofrecen el README y la landing. El programa
+  suelto, sin instalar: anda desde cualquier carpeta y guarda todo en `%APPDATA%\Koma`.
+  Como viaja solo, `LICENSE.txt` y `LICENCIAS.txt` van al lado en el release.
+- **Windows, instalador:** para quien lo quiera en el menú Inicio. Se llama
+  `Koma-Setup.exe` en el release y `Koma-Windows.exe` mientras se arma, y solo lo
+  nombran las notas del release. Es `empaquetado/windows/koma.nsi` (NSIS, se arma en
+  Linux). Instala en
   `%LOCALAPPDATA%\Programs\Koma` sin permisos de administrador. Al desinstalar
   borra `suwayomi/bin` (se vuelve a descargar) y deja lo demás de
   `%APPDATA%\Koma`. `koma.exe` lleva adentro las bibliotecas de Visual C++ y no abre
