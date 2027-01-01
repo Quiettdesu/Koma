@@ -16,7 +16,7 @@ RUNTIME_SHA256=2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d
 echo "== Herramientas"
 sed -i 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
 apt-get update -q >/dev/null
-apt-get install -qy --no-install-recommends dpkg-dev squashfs-tools python3 zlib1g-dev \
+apt-get install -qy --no-install-recommends dpkg-dev autoconf automake libtool squashfs-tools python3 zlib1g-dev \
     libxkbcommon0 libxkbcommon-x11-0 libxcb-xkb1 libx11-xcb1 libxcursor1 libxi6 \
     libxrender1 libxfixes3 libxext6 >/dev/null
 
@@ -32,6 +32,8 @@ echo "== bsdtar, para los .cbr: solo lo que Koma usa"
     cd "$work"
     apt-get source -qq libarchive >/dev/null
     cd libarchive-*/
+    # Si no, make regenera a medias y mezcla dos versiones de libtool.
+    autoreconf -fi >/dev/null
     ./configure -q --disable-shared --disable-bsdcpio --disable-bsdcat --disable-bsdunzip \
         --disable-acl --disable-xattr --without-bz2lib --without-libb2 --without-iconv \
         --without-lz4 --without-zstd --without-lzma --without-cng --without-nettle \
