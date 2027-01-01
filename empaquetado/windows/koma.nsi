@@ -28,6 +28,15 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "GPL-3.0, Quiettdesu"
 
+; El desinstalador nace adentro del instalador. Para firmarlo se arma dos veces:
+; con SACAR se guarda una copia sin firmar; con PONER entra la que volvió firmada.
+!ifdef SACAR_DESINSTALADOR
+  !uninstfinalize 'cp "%1" "${SACAR_DESINSTALADOR}"'
+!endif
+!ifdef PONER_DESINSTALADOR
+  !uninstfinalize 'cp "${PONER_DESINSTALADOR}" "%1"'
+!endif
+
 !define MUI_ICON "..\..\assets\koma.ico"
 !define MUI_UNICON "..\..\assets\koma.ico"
 !define MUI_WELCOMEFINISHPAGE_BITMAP "lateral.bmp"

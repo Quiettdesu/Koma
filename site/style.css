@@ -176,7 +176,7 @@ html:not(.cam) .reel{overflow-y:auto}
 .steps li>*{grid-column:2}
 .steps li>h3{grid-row:1;font-size:1.4em;line-height:1.15}
 .steps .way{display:grid;gap:10px}
-.steps .way+.way{margin-top:34px}
+.steps .way+.way,.steps ol+.way{margin-top:34px}
 .steps .way h3{font-size:1.4em;line-height:1.15}
 .steps .btn{justify-self:start;background:var(--on);color:var(--accent)}
 .steps .btn:hover{background:color-mix(in srgb,var(--on) 84%,var(--accent))}

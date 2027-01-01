@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Artifact configuration «programa» de SignPath: lo que Koma-Windows.exe lleva adentro. -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="koma.exe" product-name="Koma" product-version="${version}">
+      <authenticode-sign description="Koma" description-url="https://github.com/Quiettdesu/Koma" />
+    </pe-file>
+    <pe-file path="desinstalar.exe" product-name="Koma" product-version="${version}">
+      <authenticode-sign description="Koma" description-url="https://github.com/Quiettdesu/Koma" />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

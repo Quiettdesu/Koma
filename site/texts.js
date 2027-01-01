@@ -53,6 +53,7 @@ const UI = {
     steps: {
       win: 'Koma.exe', winGet: 'Download it and open it', winNote: 'There is nothing to install: that file is the whole program. Keep it wherever you like. For Windows 10 or 11, 64-bit.',
       warn: 'If Windows warns you', warnNote: 'If it says «Windows protected your PC», choose <b>More info</b> and then <b>Run anyway</b>. It says that about programs it doesn’t know yet, and Koma has no paid signature.',
+      shell: 'Or install it without that warning', shellNote: 'Open PowerShell from the Start menu and paste this. It doesn’t ask for an administrator password, and Koma appears in the Start menu.',
       winWarn: 'Koma passes its tests on Windows, but few people have used it there yet. If you try it, tell us how it went in an issue.',
       line: 'Paste this into a terminal', lineNote: 'It doesn’t ask for your password, and Koma appears in your application menu.',
       linux: 'Koma-Linux.AppImage', hand: 'Or without a terminal', handNote: 'Download this file, allow it to run as a program in its properties and open it. For 64-bit PCs with a distribution from 2022 or newer.',
@@ -78,6 +79,7 @@ const UI = {
     steps: {
       win: 'Koma.exe', winGet: 'Descargala y abrila', winNote: 'No hay nada que instalar: ese archivo es todo el programa. Guardalo donde quieras. Para Windows 10 u 11 de 64 bits.',
       warn: 'Si Windows te avisa', warnNote: 'Si dice «Windows protegió su PC», elegí <b>Más información</b> y después <b>Ejecutar de todas formas</b>. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.',
+      shell: 'O instalala sin ese aviso', shellNote: 'Abrí PowerShell desde el menú Inicio y pegá esto. No pide contraseña de administrador, y Koma aparece en el menú Inicio.',
       winWarn: 'Koma pasa sus pruebas en Windows, pero todavía poca gente la usó ahí. Si la probás, contanos en un issue cómo te fue.',
       line: 'Pegá esto en una terminal', lineNote: 'No pide contraseña, y Koma aparece en el menú de aplicaciones.',
       linux: 'Koma-Linux.AppImage', hand: 'O sin terminal', handNote: 'Descargá este archivo, permitile ejecutarse como programa en sus propiedades y abrilo. Para computadoras de 64 bits con una distribución de 2022 o más nueva.',
@@ -90,4 +92,5 @@ const UI = {
 const RELEASE = 'https://github.com/Quiettdesu/Koma/releases/latest/download/';
 const INSTALL = 'https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh';
 const LINUX = `(curl -fsSL ${INSTALL} || wget -qO- ${INSTALL}) | sh`;
+const WINDOWS = 'irm https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.ps1 | iex';
 const SYSTEMS = ['Windows', 'Linux'];

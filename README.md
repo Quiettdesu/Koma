@@ -19,6 +19,14 @@ Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
 1. Download [**Koma.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma.exe) and open it. There is nothing to install: that file is the whole program. Keep it wherever you like.
 2. If Windows shows «Windows protected your PC», choose **More info** and then **Run anyway**. It says that about programs it doesn't know yet, and Koma has no paid signature.
 
+Without that warning: open **PowerShell** from the Start menu, paste this and press Enter. It doesn't ask for an administrator password, and Koma appears in the Start menu:
+
+```powershell
+irm https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.ps1 | iex
+```
+
+If Windows 11's **Smart App Control** is on, it may block Koma either way.
+
 ### Linux
 
 Paste this into a terminal. It doesn't ask for your password, and Koma appears in your application menu:
@@ -33,8 +41,8 @@ It works on 64-bit PCs with a distribution from 2022 or newer (Ubuntu 22.04, Deb
 
 ### Update and uninstall
 
-- **Update:** on Windows, close Koma and replace `Koma.exe` with the new one. On Linux, do the same again. Your library stays.
-- **Uninstall:** on Windows, delete `Koma.exe`. On Linux, delete `~/.local/bin/koma` (or the AppImage you downloaded). Your library and progress stay in `%APPDATA%\Koma` or `~/.local/share/koma`; delete that folder too if you don't want them.
+- **Update:** on Windows, close Koma and replace `Koma.exe` with the new one; if you used PowerShell, paste the line again. On Linux, do the same again. Your library stays.
+- **Uninstall:** on Windows, delete `Koma.exe`; if you used PowerShell, remove it from **Settings > Apps**. On Linux, delete `~/.local/bin/koma` (or the AppImage you downloaded). Your library and progress stay in `%APPDATA%\Koma` or `~/.local/share/koma`; delete that folder too if you don't want them.
 
 To read series online you don't install anything else: the first time, Koma downloads what it needs (up to 240 MB).
 
@@ -155,6 +163,10 @@ src/
 - Code comments, commit messages and [ARCHITECTURE.md](ARCHITECTURE.md) are in Spanish.
 - How to take part: [CONTRIBUTING.md](CONTRIBUTING.md). Security problems: [SECURITY.md](SECURITY.md).
 
+## Code signing policy
+
+The Windows files are not signed yet. Who approves what gets signed, how the files are made and what Koma sends over the internet is in the [code signing policy](docs/firma.md).
+
 ## License
 
 Koma is free software under the [GPL-3.0](LICENSE) (version 3 only): you may use, modify and share it, and whoever distributes a modified version has to share its source. Copyright © 2026 Quiettdesu.
@@ -184,6 +196,14 @@ Las animaciones de la interfaz están arriba, en [A look](#a-look): son recreaci
 1. Descargá [**Koma.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma.exe) y abrilo. No hay nada que instalar: ese archivo es todo el programa. Guardalo donde quieras.
 2. Si Windows muestra «Windows protegió su PC», elegí **Más información** y después **Ejecutar de todas formas**. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.
 
+Sin ese aviso: abrí **PowerShell** desde el menú Inicio, pegá esto y tocá Enter. No pide contraseña de administrador, y Koma aparece en el menú Inicio:
+
+```powershell
+irm https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.ps1 | iex
+```
+
+Si tenés activado el **Control inteligente de aplicaciones** de Windows 11, puede bloquear Koma de las dos formas.
+
 ### Linux
 
 Pegá esto en una terminal. No pide contraseña, y Koma aparece en el menú de aplicaciones:
@@ -198,8 +218,8 @@ Anda en computadoras de 64 bits con una distribución de 2022 o más nueva (Ubun
 
 ### Actualizar y desinstalar
 
-- **Actualizar:** en Windows, cerrá Koma y reemplazá `Koma.exe` por el nuevo. En Linux, hacé lo mismo otra vez. Tu biblioteca queda.
-- **Desinstalar:** en Windows, borrá `Koma.exe`. En Linux, borrá `~/.local/bin/koma` (o el AppImage que descargaste). Tu biblioteca y tu progreso quedan en `%APPDATA%\Koma` o `~/.local/share/koma`; si no los querés, borrá también esa carpeta.
+- **Actualizar:** en Windows, cerrá Koma y reemplazá `Koma.exe` por el nuevo; si usaste PowerShell, pegá la línea otra vez. En Linux, hacé lo mismo otra vez. Tu biblioteca queda.
+- **Desinstalar:** en Windows, borrá `Koma.exe`; si usaste PowerShell, quitala desde **Configuración > Aplicaciones**. En Linux, borrá `~/.local/bin/koma` (o el AppImage que descargaste). Tu biblioteca y tu progreso quedan en `%APPDATA%\Koma` o `~/.local/share/koma`; si no los querés, borrá también esa carpeta.
 
 Para leer series en línea no hay que instalar nada más: la primera vez, Koma descarga lo que necesita (hasta 240 MB).
 
@@ -295,6 +315,10 @@ cargo fmt --check && cargo clippy --all-targets && cargo test
 ```
 
 El diseño completo está en [ARCHITECTURE.md](ARCHITECTURE.md). Cómo colaborar: [CONTRIBUTING.md](CONTRIBUTING.md#cómo-colaborar). Problemas de seguridad: [SECURITY.md](SECURITY.md#seguridad).
+
+## Política de firma
+
+Los archivos de Windows todavía no están firmados. Quién aprueba lo que se firma, cómo se arman los archivos y qué manda Koma por internet está en la [política de firma](docs/firma.md#política-de-firma).
 
 ## Licencia
 

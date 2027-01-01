@@ -261,7 +261,7 @@ function steps() {
   const s = ui.steps, li = (h, b) => `<li><h3>${h}</h3>${b}</li>`, file = name => `<a class="btn" href="${RELEASE}${name}">${name}</a>`;
   $('#steps').innerHTML = sys
     ? `<div class="way"><h3>${s.line}</h3><small>${s.lineNote}</small>${cmd(LINUX)}</div><div class="way"><h3>${s.hand}</h3><small>${s.handNote}</small>${file(s.linux)}</div><p class="aside">${s.java}</p>`
-    : `<ol>${li(s.winGet, `<small>${s.winNote}</small>${file(s.win)}`)}${li(s.warn, `<small>${s.warnNote}</small>`)}</ol><p class="aside">${s.winWarn}</p><p class="aside">${s.java}</p>`;
+    : `<ol>${li(s.winGet, `<small>${s.winNote}</small>${file(s.win)}`)}${li(s.warn, `<small>${s.warnNote}</small>`)}</ol><div class="way"><h3>${s.shell}</h3><small>${s.shellNote}</small>${cmd(WINDOWS)}</div><p class="aside">${s.winWarn}</p><p class="aside">${s.java}</p>`;
 }
 function tabs() {
   const el = $('#tabs'); el.innerHTML = SYSTEMS.map((n, i) => `<button type="button" role="tab" aria-controls="steps" aria-selected="${i === sys}" tabindex="${i === sys ? 0 : -1}">${n}</button>`).join('');

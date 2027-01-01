@@ -924,6 +924,7 @@ un borrador de release, junto con las licencias.
   borra `suwayomi/bin` (se vuelve a descargar) y deja lo demás de
   `%APPDATA%\Koma`. `koma.exe` lleva adentro las bibliotecas de Visual C++ y no abre
   consola; por eso los programas de consola se lanzan con `hide_console`.
+  La firma se activa al configurar SignPath (ver [docs/firma.md](docs/firma.md)).
 - **Linux:** `empaquetado/linux/armar.sh` compila en Debian 12 con la feature
   `empaquetado` (OpenSSL adentro) y suma un `bsdtar` mínimo para los `.cbr`.
   `AppRun` agrega Koma al menú y presta las bibliotecas de ventana y teclado que
