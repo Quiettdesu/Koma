@@ -1,6 +1,9 @@
 //! Koma v0.2 — lector nativo y liviano de manhwas, mangas y libros con
 //! integración opcional con Suwayomi.
 
+// En Windows, el programa que se descarga no abre una consola detrás.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod app;
 mod core;
 mod explore;
@@ -54,6 +57,13 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Koma")
+            // El nombre de `empaquetado/linux/koma.desktop`: así el escritorio
+            // le pone su icono a la ventana.
+            .with_app_id("koma")
+            .with_icon(
+                eframe::icon_data::from_png_bytes(include_bytes!("../assets/koma.png"))
+                    .expect("assets/koma.png es un PNG"),
+            )
             // Los botones de ventana los dibuja Koma (`ui::window`).
             .with_decorations(false)
             .with_inner_size([1180.0, 800.0])
@@ -61,9 +71,20 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
 
-    eframe::run_native(
+    let result = eframe::run_native(
         "Koma",
         options,
         Box::new(|cc| Ok(Box::new(app::KomaApp::new(cc)))),
-    )
+    );
+    if let Err(error) = &result {
+        // Abierta con doble clic no hay terminal donde leer el motivo.
+        rfd::MessageDialog::new()
+            .set_level(rfd::MessageLevel::Error)
+            .set_title("Koma")
+            .set_description(format!(
+                "Koma no pudo abrir su ventana. / Koma could not open its window.\n\n{error}"
+            ))
+            .show();
+    }
+    result
 }

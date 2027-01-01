@@ -8,9 +8,37 @@ A desktop reader for manga, manhwa, novels and textbooks (EPUB and PDF), written
 
 ## Status
 
-Version 0.2.0, in development. There are no published releases or binaries yet: you build it from source. It is used daily on Linux. On Windows it is compiled and tested automatically, but nobody has used it there yet, so expect problems.
+In development. It is used daily on Linux. On Windows it is compiled and tested automatically, but nobody has used it there yet, so expect problems.
 
 Koma is made with the help of Claude, Anthropic's AI, through Claude Code.
+
+## Install
+
+### Windows 10 or 11
+
+1. Download [**Koma-Windows.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Windows.exe) and open it. It installs by itself, with no questions and no administrator password.
+2. If Windows shows «Windows protected your PC», choose **More info** and then **Run anyway**. It says that about programs it doesn't know yet, and Koma has no paid signature.
+
+### Linux
+
+Paste this into a terminal. It doesn't ask for your password, and Koma appears in your application menu:
+
+```bash
+(curl -fsSL https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh || wget -qO- https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh) | sh
+```
+
+Without a terminal: download [**Koma-Linux.AppImage**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Linux.AppImage), allow it to run as a program in its **Properties**, and open it. It adds itself to the menu.
+
+It works on 64-bit PCs with a distribution from 2022 or newer (Ubuntu 22.04, Debian 12, Mint 21, Fedora, Arch and the like).
+
+### Update and uninstall
+
+- **Update:** do the same again. Your library stays.
+- **Uninstall:** on Windows, from **Settings > Apps**. On Linux, delete the file `~/.local/bin/koma` (or the AppImage you downloaded).
+
+To read series online you don't install anything else: the first time, Koma downloads what it needs (up to 240 MB).
+
+To build Koma yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#building-koma).
 
 ## A look
 
@@ -99,107 +127,11 @@ Koma's strengths: it is native (no WebView or JavaScript), reads your files with
 
 What it does **not** have yet and others do: MyAnimeList sync (Mihon), multiple users (Kavita), an Android or web version. PDFs have no search, text copy or password support. EPUBs ignore the book's own styles, links can't be clicked and DRM-protected books don't open. OPDS catalogs that need a login don't work yet, and Internet Archive loans and audiobooks can't be opened.
 
-## Build and run
-
-You need a recent stable [Rust](https://rustup.rs) (1.95 or newer; developed with 1.100) and Git.
-
-### Linux
-
-Four steps. The first build takes a few minutes.
-
-**1. Install the packages** for your distribution (compiler, OpenSSL, the portal for file dialogs and `bsdtar` for `.cbr` files).
-
-Arch, CachyOS, EndeavourOS, Manjaro:
-
-```bash
-sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-Debian, Ubuntu, Linux Mint, Pop!_OS:
-
-```bash
-sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-Fedora:
-
-```bash
-sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-openSUSE (Tumbleweed, Leap):
-
-```bash
-sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-If your desktop already ships its own portal (GNOME, KDE), you don't need the GTK one.
-
-**2. Install Rust** with [rustup](https://rustup.rs) (the version your distribution packages may be too old), accept the default option and then open a new terminal:
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-**3. Download and install Koma:**
-
-```bash
-git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked
-```
-
-**4. Run it:**
-
-```bash
-koma
-```
-
-To update, from the `Koma` folder:
-
-```bash
-git pull && cargo install --path . --locked
-```
-
-To uninstall: `cargo uninstall koma`. It does not add an entry to the application menu yet.
-
-#### Java, only for online series
-
-Local books, comics and OPDS catalogs need nothing else. Reading series online goes through Suwayomi, which needs **Java 21 or newer**:
-
-| Distribution | Command |
-|---|---|
-| Arch | `sudo pacman -S jre21-openjdk` |
-| Debian 13, Ubuntu 24.04 or newer | `sudo apt install openjdk-21-jre` |
-| Fedora | `sudo dnf install java-latest-openjdk` |
-| openSUSE | `sudo zypper install java-21-openjdk` |
-
-Debian 12 has no Java 21 in its repositories: install [Temurin](https://adoptium.net) 21 or newer if you want to read online.
-
-### Windows
-
-1. Install [Git](https://git-scm.com/download/win).
-2. Install Rust with [rustup](https://rustup.rs) and accept the default MSVC toolchain. When it offers to install the Visual Studio Build Tools, accept, with the «Desktop development with C++» workload.
-
-You don't need OpenSSL, and Windows 10 and later already ship `bsdtar`. To read online, install Java 21 or newer from [Temurin](https://adoptium.net). Then:
-
-```bash
-git clone https://github.com/Quiettdesu/Koma.git
-```
-
-```bash
-cd Koma
-```
-
-```bash
-cargo run --release
-```
-
-The first build takes a few minutes.
-
 ## First launch
 
 On first launch Koma walks you through language, theme, accent, reading folder and, if you want, an extension repository: Koma ships none, you paste the address of the one you use.
 
-Suwayomi starts with the app only once a repository is loaded and, after 20 minutes with no Explore, online chapters or downloads, Koma closes the one it launched (never an external server) and starts it again when you open Explore. If a `suwayomi/` folder next to the executable holds `Suwayomi-Server.jar` and, optionally, a Java runtime in `jre/`, Koma uses those; otherwise you need Java 21 or newer and Koma downloads Suwayomi-Server on first use (about 175 MiB). Repositories can also be changed in Settings; see [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi) (in Spanish).
+Suwayomi starts with the app only once a repository is loaded and, after 20 minutes with no Explore, online chapters or downloads, Koma closes the one it launched (never an external server) and starts it again when you open Explore. If a `suwayomi/` folder next to the executable holds `Suwayomi-Server.jar` and, optionally, a Java runtime in `jre/`, Koma uses those; otherwise Koma downloads Suwayomi-Server on first use and, if your system has no Java 21 or newer, its own Java as well (up to 240 MB in all). On PCs that are not 64-bit x86 you have to install Java yourself. Repositories can also be changed in Settings; see [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi) (in Spanish).
 
 Koma does not include or host any content.
 
@@ -239,11 +171,39 @@ Lector de escritorio para manga, manhwa, novelas y libros de texto (EPUB y PDF),
 
 ## Estado
 
-Versión 0.2.0, en desarrollo. Todavía no hay versiones publicadas ni ejecutables: se compila desde el código. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía nadie lo usó ahí, así que puede haber problemas.
+En desarrollo. En Linux se usa a diario. En Windows se compila y se prueba automáticamente, pero todavía nadie lo usó ahí, así que puede haber problemas.
 
 Koma está hecho con la ayuda de Claude, la IA de Anthropic, mediante Claude Code.
 
 Las animaciones de la interfaz están arriba, en [A look](#a-look): son recreaciones, no grabaciones, con portadas y dibujos inventados.
+
+## Instalar
+
+### Windows 10 u 11
+
+1. Descargá [**Koma-Windows.exe**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Windows.exe) y abrilo. Se instala solo, sin preguntas ni contraseña de administrador.
+2. Si Windows muestra «Windows protegió su PC», elegí **Más información** y después **Ejecutar de todas formas**. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.
+
+### Linux
+
+Pegá esto en una terminal. No pide contraseña, y Koma aparece en el menú de aplicaciones:
+
+```bash
+(curl -fsSL https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh || wget -qO- https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh) | sh
+```
+
+Sin terminal: descargá [**Koma-Linux.AppImage**](https://github.com/Quiettdesu/Koma/releases/latest/download/Koma-Linux.AppImage), permitile ejecutarse como programa en sus **Propiedades** y abrilo. Se agrega solo al menú.
+
+Anda en computadoras de 64 bits con una distribución de 2022 o más nueva (Ubuntu 22.04, Debian 12, Mint 21, Fedora, Arch y similares).
+
+### Actualizar y desinstalar
+
+- **Actualizar:** hacé lo mismo otra vez. Tu biblioteca queda.
+- **Desinstalar:** en Windows, desde **Configuración > Aplicaciones**. En Linux, borrá el archivo `~/.local/bin/koma` (o el AppImage que descargaste).
+
+Para leer series en línea no hay que instalar nada más: la primera vez, Koma descarga lo que necesita (hasta 240 MB).
+
+Para compilar Koma, mirá [CONTRIBUTING.md](CONTRIBUTING.md#compilar-koma).
 
 ## Qué hace
 
@@ -304,107 +264,11 @@ Las ventajas de Koma: es nativo (sin WebView ni JavaScript), lee tus archivos si
 
 Lo que todavía **no** tiene y otros sí: sincronización con MyAnimeList (Mihon), varios usuarios (Kavita), versión para Android o web. En PDF no hay búsqueda, copia de texto ni apertura con contraseña. En EPUB no se aplican los estilos propios del libro, los enlaces no se pueden tocar y no abre libros con DRM. Los catálogos OPDS con usuario y contraseña todavía no funcionan, y los préstamos y audiolibros de Internet Archive no se pueden abrir.
 
-## Instalar y ejecutar
-
-Necesitás [Rust](https://rustup.rs) estable reciente (1.95 o superior; se desarrolla con 1.100) y Git.
-
-### Linux
-
-Son cuatro pasos. La primera compilación tarda unos minutos.
-
-**1. Instalá los paquetes** de tu distribución (compilador, OpenSSL, el portal para elegir archivos y `bsdtar` para los `.cbr`).
-
-Arch, CachyOS, EndeavourOS, Manjaro:
-
-```bash
-sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-Debian, Ubuntu, Linux Mint, Pop!_OS:
-
-```bash
-sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-Fedora:
-
-```bash
-sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-openSUSE (Tumbleweed, Leap):
-
-```bash
-sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk
-```
-
-Si tu escritorio ya trae su propio portal (GNOME, KDE), el de GTK no hace falta.
-
-**2. Instalá Rust** con [rustup](https://rustup.rs) (el que trae tu distribución puede ser viejo), aceptá la opción por defecto y después abrí una terminal nueva:
-
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
-```
-
-**3. Descargá e instalá Koma:**
-
-```bash
-git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked
-```
-
-**4. Abrilo:**
-
-```bash
-koma
-```
-
-Para actualizar, desde la carpeta `Koma`:
-
-```bash
-git pull && cargo install --path . --locked
-```
-
-Para desinstalar: `cargo uninstall koma`. Todavía no agrega un acceso en el menú de aplicaciones.
-
-#### Java, solo para leer en línea
-
-Los libros y cómics locales y los catálogos OPDS no necesitan nada más. Las series en línea pasan por Suwayomi, que pide **Java 21 o superior**:
-
-| Distribución | Comando |
-|---|---|
-| Arch | `sudo pacman -S jre21-openjdk` |
-| Debian 13, Ubuntu 24.04 o más nuevo | `sudo apt install openjdk-21-jre` |
-| Fedora | `sudo dnf install java-latest-openjdk` |
-| openSUSE | `sudo zypper install java-21-openjdk` |
-
-Debian 12 no tiene Java 21 en sus repositorios: si querés leer en línea, instalá [Temurin](https://adoptium.net) 21 o superior.
-
-### Windows
-
-1. Instalá [Git](https://git-scm.com/download/win).
-2. Instalá Rust con [rustup](https://rustup.rs) y dejá la opción por defecto (MSVC). Cuando ofrezca instalar las Visual Studio Build Tools, aceptá, con la carga «Desarrollo para el escritorio con C++».
-
-OpenSSL no hace falta, y Windows 10 o más ya trae `bsdtar`. Para leer en línea, instalá Java 21 o superior desde [Temurin](https://adoptium.net). Después:
-
-```bash
-git clone https://github.com/Quiettdesu/Koma.git
-```
-
-```bash
-cd Koma
-```
-
-```bash
-cargo run --release
-```
-
-La primera compilación tarda unos minutos.
-
 ## Primera apertura
 
 La primera vez, Koma muestra una bienvenida para elegir idioma, tema, acento, carpeta y, si querés, un repositorio de extensiones: Koma no trae ninguno, pegás la dirección del que uses.
 
-Suwayomi arranca con la app solo cuando hay un repositorio cargado y, si pasan 20 minutos sin Explorar, capítulos en línea ni descargas, Koma cierra el que lanzó (nunca un servidor externo) y lo vuelve a arrancar al entrar a Explorar. Si junto al ejecutable hay una carpeta `suwayomi/` con `Suwayomi-Server.jar` y, opcionalmente, un Java en `jre/`, Koma usa esos; si no, hace falta Java 21 o superior y la primera vez descarga Suwayomi-Server (unos 175 MiB). Los repositorios también se cambian desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
+Suwayomi arranca con la app solo cuando hay un repositorio cargado y, si pasan 20 minutos sin Explorar, capítulos en línea ni descargas, Koma cierra el que lanzó (nunca un servidor externo) y lo vuelve a arrancar al entrar a Explorar. Si junto al ejecutable hay una carpeta `suwayomi/` con `Suwayomi-Server.jar` y, opcionalmente, un Java en `jre/`, Koma usa esos; si no, la primera vez descarga Suwayomi-Server y, si el sistema no tiene Java 21 o superior, también su propio Java (hasta 240 MB en total). En computadoras que no son x86 de 64 bits, Java hay que instalarlo. Los repositorios también se cambian desde Ajustes; los detalles están en [ARCHITECTURE.md](ARCHITECTURE.md#configurar-suwayomi).
 
 Koma no incluye ni aloja contenido.
 

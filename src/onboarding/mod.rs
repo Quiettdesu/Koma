@@ -577,8 +577,8 @@ impl Onboarding {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(lang.pick(
-                    "Leer en línea necesita Java 21 o superior. Podés hacerlo después en Ajustes.",
-                    "Reading online needs Java 21 or later. You can do this later in Settings.",
+                    "La primera vez, Koma descarga lo que hace falta para leer en línea, hasta 240 MB. Podés hacerlo después en Ajustes.",
+                    "The first time, Koma downloads what it needs for reading online, up to 240 MB. You can do this later in Settings.",
                 ))
                 .color(palette.muted),
             );

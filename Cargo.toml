@@ -7,6 +7,10 @@ description = "Lector nativo y liviano de manhwas, mangas y libros con soporte o
 publish = false
 license = "GPL-3.0-only"
 
+[features]
+# Para la descarga de Linux: OpenSSL va adentro y no depende del sistema.
+empaquetado = ["reqwest/native-tls-vendored"]
+
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = [
     "default_fonts",
@@ -46,6 +50,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_JobObjects",
     "Win32_System_Threading",
 ] }
+
+# El icono y los datos de `Koma.exe`.
+[build-dependencies]
+winresource = { version = "0.1", default-features = false }
 
 # Sin esto, decodificar imágenes en `cargo run` es ~20 veces más lento.
 [profile.dev]

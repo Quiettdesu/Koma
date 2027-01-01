@@ -1,0 +1,54 @@
+#!/bin/sh
+# Arranca Koma desde Koma-Linux.AppImage. La primera vez, o si el archivo cambió
+# de lugar, la deja en el menú de aplicaciones. Con --menu hace solo eso.
+here=$(dirname "$(readlink -f "$0")")
+
+add_to_menu() {
+    # Estos caracteres hay que escaparlos en un .desktop: mejor sin acceso que
+    # con uno roto.
+    case $APPIMAGE in *[\"\`\$\\%]*) return 1 ;; esac
+    data=${XDG_DATA_HOME:-$HOME/.local/share}
+    entry=$data/applications/koma.desktop
+    grep -qsxF "TryExec=$APPIMAGE" "$entry" && return
+    icons=$data/icons/hicolor/256x256/apps
+    mkdir -p "$data/applications" "$icons" &&
+        cp "$here/koma.png" "$icons/koma.png" &&
+        {
+            # TryExec: si se borra el archivo, Koma desaparece del menú.
+            grep -v '^Exec=' "$here/koma.desktop"
+            printf 'TryExec=%s\nExec="%s" %%F\n' "$APPIMAGE" "$APPIMAGE"
+        } >"$entry.nuevo" &&
+        mv "$entry.nuevo" "$entry"
+}
+
+if [ -n "${APPIMAGE-}" ] && [ -n "${HOME-}" ]; then
+    add_to_menu 2>/dev/null
+fi
+[ "${1-}" = --menu ] && exit
+
+# Algún escritorio no trae todas las bibliotecas de ventana y teclado: las que
+# falten salen de acá.
+known=$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null)
+missing() {
+    case $known in *"$1 (libc6,x86-64"*) return 1 ;; esac
+}
+libs=
+for lib in "$here"/usr/lib/*.so.*; do
+    if missing "${lib##*/}"; then
+        # Las del sistema, primero.
+        libs=/usr/lib/x86_64-linux-gnu:/usr/lib64:/usr/lib:$here/usr/lib
+        break
+    fi
+done
+# libxkbcommon y libxkbcommon-x11 tienen que ser de la misma versión: o las dos
+# del sistema o las dos de acá. En Wayland la segunda no se usa.
+if [ -z "${WAYLAND_DISPLAY-}" ] && missing libxkbcommon-x11.so.0; then
+    libs=$here/usr/lib/xkb${libs:+:$libs}
+fi
+if [ -n "$libs" ]; then
+    export LD_LIBRARY_PATH="$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+fi
+
+# bsdtar abre los .cbr; si el sistema tiene el suyo, va primero.
+export PATH="$PATH:$here/usr/bin"
+exec "$here/usr/bin/koma" "$@"

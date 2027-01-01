@@ -16,9 +16,27 @@ Thanks for helping. You can write in English or Spanish, in issues and in pull r
 
 Koma includes no content and recommends no source. Pull requests and issues that add extension repositories, sites or links to chapters are not accepted.
 
-## Before sending a pull request
+## Building Koma
 
-Build instructions are in the [README](README.md#build-and-run). Then:
+You need [Rust](https://rustup.rs) 1.95 or newer and these packages:
+
+| System | Packages |
+|---|---|
+| Arch | `sudo pacman -S --needed base-devel git openssl libarchive` |
+| Debian, Ubuntu, Mint | `sudo apt install build-essential pkg-config git libssl-dev libarchive-tools` |
+| Fedora | `sudo dnf install gcc pkgconf-pkg-config git openssl-devel bsdtar` |
+| openSUSE | `sudo zypper install gcc pkgconf-pkg-config git libopenssl-devel bsdtar` |
+| Windows | [Git](https://git-scm.com/download/win) and the Visual Studio Build Tools, with «Desktop development with C++» (rustup offers them) |
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git
+cd Koma
+cargo run --release
+```
+
+The files people download are made by the **Descargas** workflow, from what is in `empaquetado/`.
+
+## Before sending a pull request
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets && cargo test
@@ -61,9 +79,27 @@ Gracias por ayudar. Podés escribir en español o en inglés, en issues y en pul
 
 Koma no incluye contenido ni recomienda fuentes. No se aceptan pull requests ni issues que agreguen repositorios de extensiones, sitios o enlaces a capítulos.
 
-## Antes de mandar un pull request
+## Compilar Koma
 
-Cómo compilar está en el [README](README.md#instalar-y-ejecutar). Después:
+Hacen falta [Rust](https://rustup.rs) 1.95 o más nuevo y estos paquetes:
+
+| Sistema | Paquetes |
+|---|---|
+| Arch | `sudo pacman -S --needed base-devel git openssl libarchive` |
+| Debian, Ubuntu, Mint | `sudo apt install build-essential pkg-config git libssl-dev libarchive-tools` |
+| Fedora | `sudo dnf install gcc pkgconf-pkg-config git openssl-devel bsdtar` |
+| openSUSE | `sudo zypper install gcc pkgconf-pkg-config git libopenssl-devel bsdtar` |
+| Windows | [Git](https://git-scm.com/download/win) y las Visual Studio Build Tools, con «Desarrollo para el escritorio con C++» (las ofrece rustup) |
+
+```bash
+git clone https://github.com/Quiettdesu/Koma.git
+cd Koma
+cargo run --release
+```
+
+Los archivos que se descargan los arma el workflow **Descargas**, con lo que hay en `empaquetado/`.
+
+## Antes de mandar un pull request
 
 ```bash
 cargo fmt --check && cargo clippy --all-targets && cargo test

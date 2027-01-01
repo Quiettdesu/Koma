@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Koma
+GenericName=Manga and book reader
+GenericName[es]=Lector de manga y libros
+Comment=Read manga, manhwa, EPUB and PDF
+Comment[es]=Leé manga, manhwa, EPUB y PDF
+Exec=koma %F
+Icon=koma
+Terminal=false
+Categories=Graphics;Viewer;
+Keywords=manga;manhwa;comic;cbz;cbr;epub;pdf;
+StartupWMClass=koma

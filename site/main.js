@@ -256,15 +256,15 @@ const swatches = () => { const el = $('#swatches'); el.innerHTML = ui.accents.ma
 
 /* ---------- Instalación ---------- */
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;'), cmd = c => `<div class="cmd"><code>${esc(c)}</code><button type="button">${ui.copy}</button></div>`;
-let sys = /Win/i.test(navigator.userAgent) ? 4 : /Ubuntu|Debian/i.test(navigator.userAgent) ? 1 : /Fedora/i.test(navigator.userAgent) ? 2 : 0;
+let sys = /Linux|X11/i.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent) ? 1 : 0;
 function steps() {
-  const s = ui.steps, [, pkg, names] = SYSTEMS[sys], li = (h, b) => `<li><h3>${h}</h3>${b}</li>`;
-  $('#steps').innerHTML = pkg
-    ? `<ol>${li(s.pkg, `<small>${names}. ${s.portal}</small>${cmd(pkg)}`)}${li(s.rust, `<small>${s.rustNote}</small>${cmd(RUSTUP)}`)}${li(s.get, cmd(BUILD))}${li(s.run, cmd('koma'))}</ol><p class="aside">${s.java}</p>`
-    : `<ol>${li(s.winGit, '')}${li(s.winRust, `<small>${s.winRustNote}</small>`)}${li(s.winGet, cmd(WINDOWS))}</ol><p class="aside">${s.winWarn}</p><p class="aside">${s.java}</p>`;
+  const s = ui.steps, li = (h, b) => `<li><h3>${h}</h3>${b}</li>`, file = name => `<a class="btn" href="${RELEASE}${name}">${name}</a>`;
+  $('#steps').innerHTML = sys
+    ? `<div class="way"><h3>${s.line}</h3><small>${s.lineNote}</small>${cmd(LINUX)}</div><div class="way"><h3>${s.hand}</h3><small>${s.handNote}</small>${file(s.linux)}</div><p class="aside">${s.java}</p>`
+    : `<ol>${li(s.winGet, `<small>${s.winNote}</small>${file(s.win)}`)}${li(s.warn, `<small>${s.warnNote}</small>`)}</ol><p class="aside">${s.winWarn}</p><p class="aside">${s.java}</p>`;
 }
 function tabs() {
-  const el = $('#tabs'); el.innerHTML = SYSTEMS.map(([n], i) => `<button type="button" role="tab" aria-controls="steps" aria-selected="${i === sys}" tabindex="${i === sys ? 0 : -1}">${n}</button>`).join('');
+  const el = $('#tabs'); el.innerHTML = SYSTEMS.map((n, i) => `<button type="button" role="tab" aria-controls="steps" aria-selected="${i === sys}" tabindex="${i === sys ? 0 : -1}">${n}</button>`).join('');
   const pick = (i, f) => { sys = i; [...el.children].forEach((b, j) => { b.setAttribute('aria-selected', j === i); b.tabIndex = j === i ? 0 : -1 }); if (f) el.children[i].focus(); steps() };
   [...el.children].forEach((b, i) => { b.onclick = () => pick(i); b.onkeydown = e => { const d = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); pick((i + d + SYSTEMS.length) % SYSTEMS.length, true) } } });
 }

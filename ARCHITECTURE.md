@@ -404,8 +404,7 @@ reintenta cada 30 s; el de `settings.json`, con el próximo cambio o al salir.
   `suwayomi/Suwayomi-Server.jar` junto al ejecutable de Koma y, si no está, el
   JAR oficial administrado por Koma. `suwayomi/jre/bin/java` (`java.exe` en
   Windows), junto al ejecutable, tiene prioridad sobre el Java del sistema.
-  Armar ese paquete es tarea de quien distribuye Koma: todavía no hay
-  instaladores. Los archivos de v0.2 sin estos campos
+  Las descargas de Koma no los traen (ver [Empaquetado](#empaquetado)). Los archivos de v0.2 sin estos campos
   cargan con `auto_start = true` y `executable = ""`.
 - Los archivos de v0.1 (`{"repos":[...]}`) se migran al cargar con la
   configuración Suwayomi por defecto; la lista `repos` se conserva como
@@ -756,8 +755,11 @@ pasa 5 MB.
      puerto está ocupado por algo que no responde, no lanza otro (fallaría con la
      base de datos bloqueada): devuelve un error y, en Linux, nombra el PID que
      escucha y el comando para cerrarlo.
-  2. Si `executable` está vacío, comprueba que exista Java 21+ (`JAVA_HOME` o
-     `java` en `PATH`) y usa el JAR administrado
+  2. Si `executable` está vacío, busca Java 21+ (`JAVA_HOME` o `java` en
+     `PATH`) y, si no hay, descarga el JRE de Eclipse Temurin fijado en
+     `JAVA_VERSION` a `<datos>/suwayomi/bin/jre-<versión>` (solo x86_64;
+     verificado por SHA-256, descomprimido aparte con `tar` y renombrado al
+     final). Después usa el JAR administrado
      `<datos>/suwayomi/bin/Suwayomi-Server.jar`. Si falta o está incompleto,
      descarga la versión fijada **v2.4.2373** desde el release oficial de
      GitHub con timeouts explícitos, límite de tamaño, archivo temporal
@@ -903,12 +905,31 @@ Sin internet: `fetchChapterPages` funciona con capítulos descargados. Si
 base y el detalle lo avisa. Las portadas que no estén en la caché de Koma quedan
 con el marcador de posición: Suwayomi responde HTTP 500 sin red.
 
+## Empaquetado
+
+El workflow `descargas.yml` arma dos archivos y los prueba: `Koma-Windows.exe` y
+`Koma-Linux.AppImage`. Con una etiqueta `v*` los deja en un borrador de release.
+
+- **Windows:** `empaquetado/windows/koma.nsi` (NSIS, se arma en Linux). Instala en
+  `%LOCALAPPDATA%\Programs\Koma` sin permisos de administrador. Al desinstalar
+  borra `suwayomi/bin` (se vuelve a descargar) y deja lo demás de
+  `%APPDATA%\Koma`. `koma.exe` lleva adentro las bibliotecas de Visual C++ y no abre
+  consola; por eso los programas de consola se lanzan con `hide_console`.
+- **Linux:** `empaquetado/linux/armar.sh` compila en Debian 12 con la feature
+  `empaquetado` (OpenSSL adentro) y suma un `bsdtar` mínimo para los `.cbr`.
+  `AppRun` agrega Koma al menú y presta las bibliotecas de ventana y teclado que
+  falten. `instalar.sh` descarga el AppImage a `~/.local/bin/koma`.
+- **Publicar una versión:** subir `version` en `Cargo.toml`, hacer el commit, crear y
+  subir la etiqueta (`git tag v0.3.0 && git push origin v0.3.0`), revisar el borrador
+  y publicarlo. No marcarlo como «pre-release»: los enlaces `releases/latest` lo
+  saltean.
+
 ## Configurar Suwayomi
 
 1. Por defecto Koma arranca y detiene su propio Suwayomi local. La primera vez
    descarga el JAR oficial v2.4.2373 (~175 MiB) en el directorio de datos de
-   Koma, verificando su SHA-256. Requiere Java 21 o superior instalado en el
-   sistema (Koma no descarga Java).
+   Koma, verificando su SHA-256. Si el sistema no
+   tiene Java 21 o superior, descarga también el suyo (~50 MB).
    Tras 20 minutos sin uso, Koma cierra el proceso propio y conserva lo ya
    cargado. Cuentan como uso Explorar, Extensiones, Ajustes → Fuentes, la
    pestaña Descargas, un capítulo en línea abierto y el trabajo en curso; los

@@ -1,0 +1,128 @@
+name: Descargas
+
+# Arma y prueba Koma-Windows.exe y Koma-Linux.AppImage.
+# - A mano (Actions > Descargas > Run workflow): quedan adjuntos a esa corrida.
+# - Al subir una etiqueta (v0.3.0): además quedan en un borrador de release.
+#   Publicarlo es decisión de una persona.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - name: Compilar sin depender de las bibliotecas de Visual C++
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo +stable build --release --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: koma-exe
+          path: target/release/koma.exe
+          retention-days: 1
+
+  instalador:
+    needs: windows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: koma-exe
+          path: armar
+      - name: Armar Koma-Windows.exe
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends nsis
+          rustup toolchain install stable --profile minimal --no-self-update
+          python3 empaquetado/licencias.py armar/LICENCIAS.txt
+          cp LICENSE armar/LICENSE.txt
+          mkdir descargas
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          cd empaquetado/windows
+          makensis -V2 -WX -INPUTCHARSET UTF8 -DVERSION="$version" \
+            -DARCHIVOS="$GITHUB_WORKSPACE/armar" \
+            -DSALIDA="$GITHUB_WORKSPACE/descargas/Koma-Windows.exe" koma.nsi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Koma-Windows
+          path: descargas/Koma-Windows.exe
+
+  probar-windows:
+    needs: instalador
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Koma-Windows
+      - name: Instalar y desinstalar
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $app = "$env:LOCALAPPDATA\Programs\Koma"
+          $menu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Koma.lnk"
+          Start-Process -Wait .\Koma-Windows.exe /S
+          foreach ($file in "$app\koma.exe", "$app\LICENSE.txt", $menu) {
+            if (!(Test-Path $file)) { throw "Falta $file" }
+          }
+          # Con _?= el desinstalador no se copia a otra carpeta y se lo puede esperar.
+          Start-Process -Wait "$app\desinstalar.exe" "/S _?=$app"
+          foreach ($file in "$app\koma.exe", $menu) {
+            if (Test-Path $file) { throw "Quedó $file" }
+          }
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Armar Koma-Linux.AppImage
+        run: docker run --rm -v "$PWD:/koma" -w /koma rust:1-bookworm empaquetado/linux/armar.sh descargas
+      - name: Instalarla con instalar.sh y abrirla
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends fuse3 xvfb xauth libegl1 libgl1-mesa-dri
+          python3 -m http.server -d descargas 8000 &
+          sleep 1
+          KOMA_DESCARGA=http://127.0.0.1:8000 sh instalar.sh
+          test -f ~/.local/share/applications/koma.desktop
+          KOMA_MEDIR=1 timeout 20 xvfb-run -a ~/.local/bin/koma 2>&1 | tee abrir.log || true
+          grep -q "primer cuadro" abrir.log
+      - name: El Java que descarga Koma sigue publicado y es el mismo
+        run: |
+          grep -A1 'releases/download/jdk-' src/repos/process.rs | tr -d ' ",' | grep -v '^--' |
+            paste - - | while read -r url sum; do
+              curl -fsSL -o java "$url"
+              echo "$sum  java" | sha256sum -c
+            done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Koma-Linux
+          path: descargas/
+
+  borrador:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [probar-windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: La etiqueta tiene que coincidir con Cargo.toml
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Koma-*
+          path: descargas
+          merge-multiple: true
+      - run: |
+          gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+            --title "Koma ${GITHUB_REF_NAME#v}" --notes-file empaquetado/notas.md descargas/*

@@ -1,10 +1,11 @@
 //! Ciclo de vida del Suwayomi-Server externo: descarga del JAR oficial,
 //! arranque headless en `127.0.0.1` y terminación cuando Koma se cierra.
 //!
-//! Koma no incrusta Java ni el servidor: descarga una versión fijada del JAR
-//! oficial (verificada por SHA-256) en su directorio de datos si no hay un
-//! JAR/ejecutable configurado, lo ejecuta como proceso hijo y lo termina al
-//! salir. Si ya hay un Suwayomi respondiendo en la URL configurada, Koma no
+//! Koma no incrusta Java ni el servidor: si no hay un JAR/ejecutable
+//! configurado, descarga en su directorio de datos una versión fijada del JAR
+//! oficial y, cuando el sistema no tiene Java 21 o superior, también el de
+//! Eclipse Temurin (verificados por SHA-256). Ejecuta el servidor como proceso
+//! hijo y lo termina al salir. Si ya hay un Suwayomi respondiendo en la URL configurada, Koma no
 //! arranca ni se apropia de ese proceso.
 
 use std::env;
@@ -17,6 +18,7 @@ use std::time::{Duration, Instant};
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 
+use crate::core::hide_console;
 use crate::repos::suwayomi::SuwayomiConfig;
 
 /// Versión de Suwayomi-Server administrada por Koma.
@@ -27,7 +29,28 @@ pub const SUWAYOMI_JAR_SHA256: &str =
     "dd05d523cc785b7acf90c9feac0bc84c53d5fb3af5ab2a33653646e2076e5217";
 pub const SUWAYOMI_JAR_SIZE: u64 = 182_957_524;
 
-/// Límites explícitos de la descarga inicial del JAR.
+/// Java (JRE de Eclipse Temurin) que Koma descarga si el sistema no tiene uno
+/// que sirva. Al cambiar la versión se cambian las dos sumas: figuran como
+/// `.sha256.txt` junto a cada archivo del release.
+const JAVA_VERSION: &str = "21.0.13.1_2";
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+const JAVA_PACKAGE: Option<(&str, &str)> = Some((
+    "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz",
+    "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0",
+));
+#[cfg(all(windows, target_arch = "x86_64"))]
+const JAVA_PACKAGE: Option<(&str, &str)> = Some((
+    "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_windows_hotspot_21.0.13.1_2.zip",
+    "e15ee1e54a5a3b38027a09cedfa87bc3348d7dd3ce50866dd3d9671d7fffc6c1",
+));
+/// En los demás sistemas hay que tener Java instalado.
+#[cfg(not(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(windows, target_arch = "x86_64")
+)))]
+const JAVA_PACKAGE: Option<(&str, &str)> = None;
+
+/// Límites explícitos de las descargas iniciales.
 pub const DOWNLOAD_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const DOWNLOAD_READ_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_DOWNLOAD_BYTES: u64 = 320 * 1024 * 1024;
@@ -177,8 +200,9 @@ fn is_jar_path(path: &Path) -> bool {
 /// Prepara el comando para lanzar Suwayomi según la configuración:
 ///
 /// 1. `executable` vacío: usa el JAR que viene con el programa o, si no hay,
-///    el administrado (lo descarga si falta), con flags headless. El Java que
-///    viene con el programa tiene prioridad sobre el del sistema.
+///    el administrado (lo descarga si falta), con flags headless. Java se busca
+///    en este orden: el que viene con el programa, el del sistema y el que
+///    descarga Koma.
 /// 2. `executable` apunta a un `.jar`: lo lanza con `java` y los mismos flags.
 /// 3. `executable` apunta a otro ejecutable: lo ejecuta tal cual.
 pub fn prepare_command(
@@ -200,7 +224,7 @@ pub fn prepare_command(
             ));
         }
         if is_jar_path(&candidate) {
-            let (java, _) = detect_java()?;
+            let java = ensure_java(suwayomi_dir, progress)?;
             let mut command = build_java_command(&java, &candidate, suwayomi_dir, port);
             configure_stdio(&mut command, suwayomi_dir)?;
             return Ok(command);
@@ -216,7 +240,7 @@ pub fn prepare_command(
         .unwrap_or_default();
     let java = match bundled_java {
         Some(java) => java,
-        None => detect_java()?.0,
+        None => ensure_java(suwayomi_dir, progress)?,
     };
     let jar = match bundled_jar {
         Some(jar) => jar,
@@ -274,8 +298,10 @@ fn build_java_command(java: &Path, jar: &Path, suwayomi_dir: &Path, port: u16) -
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        use windows_sys::Win32::System::Threading::BELOW_NORMAL_PRIORITY_CLASS;
-        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS);
+        use windows_sys::Win32::System::Threading::{
+            BELOW_NORMAL_PRIORITY_CLASS, CREATE_NO_WINDOW,
+        };
+        command.creation_flags(BELOW_NORMAL_PRIORITY_CLASS | CREATE_NO_WINDOW);
     }
     command
 }
@@ -329,7 +355,9 @@ pub fn detect_java() -> Result<(PathBuf, Option<u32>), String> {
 
     let mut failures = Vec::new();
     for candidate in candidates {
-        match Command::new(&candidate)
+        let mut command = Command::new(&candidate);
+        hide_console(&mut command);
+        match command
             .arg("-version")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -367,6 +395,87 @@ pub fn detect_java() -> Result<(PathBuf, Option<u32>), String> {
     ))
 }
 
+/// Un Java 21+ para lanzar Suwayomi: el del sistema o, si no hay uno que
+/// sirva, el que descarga Koma.
+fn ensure_java(suwayomi_dir: &Path, progress: &mut dyn FnMut(String)) -> Result<PathBuf, String> {
+    match (detect_java(), JAVA_PACKAGE) {
+        (Ok((java, _)), _) => Ok(java),
+        (Err(_), Some((url, sha256))) => ensure_managed_java(suwayomi_dir, url, sha256, progress),
+        (Err(error), None) => Err(error),
+    }
+}
+
+/// Descarga y descomprime Java en `bin/jre-<versión>` si todavía no está.
+fn ensure_managed_java(
+    suwayomi_dir: &Path,
+    url: &str,
+    sha256: &str,
+    progress: &mut dyn FnMut(String),
+) -> Result<PathBuf, String> {
+    let bin = suwayomi_dir.join("bin");
+    let home = bin.join(format!("jre-{JAVA_VERSION}"));
+    let inside = Path::new("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
+    let java = home.join(&inside);
+    if java.is_file() {
+        return Ok(java);
+    }
+
+    let archive = bin.join("java.paquete");
+    download_with_progress("Java", url, &archive, sha256, progress)?;
+    progress("Descomprimiendo Java...".to_owned());
+    // Se arma aparte y se renombra al final: nunca queda un Java a medias.
+    let partial = bin.join(".jre.parcial");
+    let _ = fs::remove_dir_all(&partial);
+    let result = unpack(&archive, &partial).and_then(|()| {
+        if !partial.join(&inside).is_file() {
+            return Err("el paquete no trae Java".to_owned());
+        }
+        let _ = fs::remove_dir_all(&home);
+        fs::rename(&partial, &home).map_err(|error| error.to_string())
+    });
+    let _ = fs::remove_file(&archive);
+    if let Err(error) = result {
+        let _ = fs::remove_dir_all(&partial);
+        return Err(format!("No se pudo preparar Java para Suwayomi: {error}"));
+    }
+    remove_old_java(&bin, &home);
+    Ok(java)
+}
+
+/// Borra los Java de versiones anteriores de Koma.
+fn remove_old_java(bin: &Path, current: &Path) {
+    for entry in fs::read_dir(bin).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path != current && entry.file_name().to_string_lossy().starts_with("jre-") {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+/// Descomprime un `.tar.gz` (Linux) o un `.zip` (Windows, cuyo `tar` los abre)
+/// sin la carpeta que lo envuelve.
+fn unpack(archive: &Path, dest: &Path) -> Result<(), String> {
+    fs::create_dir_all(dest).map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    let mut command = crate::core::rar::tar();
+    #[cfg(not(windows))]
+    let mut command = Command::new("tar");
+    let output = command
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .arg("--strip-components=1")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("tar: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+    }
+}
+
 /// Extrae la versión mayor de la salida de `java -version`.
 fn parse_java_major(output: &str) -> Option<u32> {
     let after_quote = output.split('"').nth(1)?;
@@ -397,13 +506,36 @@ pub fn ensure_managed_jar(
         return Ok(jar_path);
     }
 
-    progress("Descargando Suwayomi-Server (primera vez)...".to_owned());
-    let mut last_report = Instant::now() - Duration::from_secs(1);
-    let mut last_percent: i32 = -1;
-    let result = download_verified(
+    download_with_progress(
+        "Suwayomi-Server",
         SUWAYOMI_JAR_URL,
         &jar_path,
         SUWAYOMI_JAR_SHA256,
+        progress,
+    )?;
+
+    if !managed_jar_is_complete(&jar_path) {
+        let _ = fs::remove_file(&jar_path);
+        return Err("El JAR de Suwayomi descargado no tiene el tamaño esperado.".to_owned());
+    }
+    Ok(jar_path)
+}
+
+/// `download_verified` contando el avance como «Descargando <name>... 42 %».
+fn download_with_progress(
+    name: &str,
+    url: &str,
+    dest: &Path,
+    sha256: &str,
+    progress: &mut dyn FnMut(String),
+) -> Result<(), String> {
+    progress(format!("Descargando {name} (primera vez)..."));
+    let mut last_report = Instant::now() - Duration::from_secs(1);
+    let mut last_percent: i32 = -1;
+    download_verified(
+        url,
+        dest,
+        sha256,
         MAX_DOWNLOAD_BYTES,
         &mut |downloaded, total| {
             let now = Instant::now();
@@ -419,23 +551,17 @@ pub fn ensure_managed_jar(
                 Some(percent) => {
                     if percent != last_percent || percent == 100 {
                         last_percent = percent;
-                        progress(format!("Descargando Suwayomi-Server... {percent} %"));
+                        progress(format!("Descargando {name}... {percent} %"));
                     }
                 }
                 None => progress(format!(
-                    "Descargando Suwayomi-Server... {:.1} MiB",
+                    "Descargando {name}... {:.1} MiB",
                     downloaded as f64 / (1024.0 * 1024.0)
                 )),
             }
         },
-    );
-    result?;
-
-    if !managed_jar_is_complete(&jar_path) {
-        let _ = fs::remove_file(&jar_path);
-        return Err("El JAR de Suwayomi descargado no tiene el tamaño esperado.".to_owned());
-    }
-    Ok(jar_path)
+    )
+    .map_err(|error| format!("{name}: {error}"))
 }
 
 /// Descarga una URL a `dest` con límite de tamaño y verificación SHA-256.
@@ -452,25 +578,22 @@ pub fn download_verified(
         .timeout(DOWNLOAD_READ_TIMEOUT)
         .user_agent(concat!("Koma/", env!("CARGO_PKG_VERSION")))
         .build()
-        .map_err(|error| format!("No se pudo inicializar la descarga de Suwayomi: {error}"))?;
+        .map_err(|error| format!("No se pudo inicializar la descarga: {error}"))?;
 
     let response = client
         .get(url)
         .send()
-        .map_err(|error| format!("No se pudo descargar Suwayomi-Server: {error}"))?;
+        .map_err(|error| format!("No se pudo descargar: {error}"))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!(
-            "No se pudo descargar Suwayomi-Server (HTTP {}).",
-            status.as_u16()
-        ));
+        return Err(format!("No se pudo descargar (HTTP {}).", status.as_u16()));
     }
     let total = response.content_length();
     if let Some(total) = total
         && total > max_bytes
     {
         return Err(format!(
-            "El archivo de Suwayomi excede el límite permitido ({} MiB).",
+            "El archivo excede el límite permitido ({} MiB).",
             max_bytes / (1024 * 1024)
         ));
     }
@@ -482,7 +605,7 @@ pub fn download_verified(
     let file_name = dest
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "suwayomi.jar".to_owned());
+        .unwrap_or_else(|| "koma".to_owned());
     let temp_path = dest.with_file_name(format!(".{file_name}.download"));
     let _ = fs::remove_file(&temp_path);
 
@@ -497,24 +620,24 @@ pub fn download_verified(
         loop {
             let read = reader
                 .read(&mut buffer)
-                .map_err(|error| format!("Se interrumpió la descarga de Suwayomi: {error}"))?;
+                .map_err(|error| format!("Se interrumpió la descarga: {error}"))?;
             if read == 0 {
                 break;
             }
             downloaded += read as u64;
             if downloaded > max_bytes {
                 return Err(format!(
-                    "El archivo de Suwayomi excede el límite permitido ({} MiB).",
+                    "El archivo excede el límite permitido ({} MiB).",
                     max_bytes / (1024 * 1024)
                 ));
             }
             hasher.update(&buffer[..read]);
             file.write_all(&buffer[..read])
-                .map_err(|error| format!("No se pudo escribir el JAR de Suwayomi: {error}"))?;
+                .map_err(|error| format!("No se pudo escribir el archivo: {error}"))?;
             progress(downloaded, total);
         }
         file.flush()
-            .map_err(|error| format!("No se pudo escribir el JAR de Suwayomi: {error}"))?;
+            .map_err(|error| format!("No se pudo escribir el archivo: {error}"))?;
         Ok(())
     })();
     drop(file);
@@ -528,16 +651,14 @@ pub fn download_verified(
     let actual: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     if !actual.eq_ignore_ascii_case(expected_sha256) {
         let _ = fs::remove_file(&temp_path);
-        return Err(
-            "El Suwayomi-Server descargado no coincide con la suma SHA-256 esperada; \
+        return Err("Lo descargado no coincide con la suma SHA-256 esperada; \
              se descartó el archivo."
-                .to_owned(),
-        );
+            .to_owned());
     }
 
     if let Err(error) = fs::rename(&temp_path, dest) {
         let _ = fs::remove_file(&temp_path);
-        return Err(format!("No se pudo guardar el JAR de Suwayomi: {error}"));
+        return Err(format!("No se pudo guardar el archivo: {error}"));
     }
     Ok(())
 }
@@ -894,6 +1015,62 @@ mod tests {
                 .join(".Suwayomi-Server.jar.download")
                 .exists()
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Un paquete como los de Temurin: todo dentro de una carpeta.
+    fn java_package(dir: &Path, files: &[&str]) -> Vec<u8> {
+        #[cfg(windows)]
+        {
+            let _ = dir;
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for file in files {
+                let options = zip::write::SimpleFileOptions::default();
+                zip.start_file(format!("jdk-jre/{file}"), options).unwrap();
+                zip.write_all(b"java").unwrap();
+            }
+            zip.finish().unwrap().into_inner()
+        }
+        #[cfg(not(windows))]
+        {
+            for file in files {
+                let path = dir.join("jdk-jre").join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, b"java").unwrap();
+            }
+            let output = Command::new("tar")
+                .args(["-czf", "-", "-C"])
+                .arg(dir)
+                .arg("jdk-jre")
+                .output()
+                .unwrap();
+            fs::remove_dir_all(dir.join("jdk-jre")).unwrap();
+            output.stdout
+        }
+    }
+
+    #[test]
+    fn managed_java_is_downloaded_once_and_replaces_the_old_one() {
+        let dir = std::env::temp_dir().join(format!("koma-java-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let old = dir.join("bin").join("jre-vieja");
+        fs::create_dir_all(&old).unwrap();
+
+        let broken = java_package(&dir, &["leeme.txt"]);
+        let url = spawn_download_server(broken.clone());
+        ensure_managed_java(&dir, &url, &sha256_hex(&broken), &mut |_| {}).unwrap_err();
+        assert!(old.exists());
+
+        let package = java_package(&dir, &["bin/java", "bin/java.exe", "lib/modules"]);
+        let url = spawn_download_server(package.clone());
+        let java = ensure_managed_java(&dir, &url, &sha256_hex(&package), &mut |_| {}).unwrap();
+        assert_eq!(fs::read(&java).unwrap(), b"java");
+        let left: Vec<_> = fs::read_dir(dir.join("bin")).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "sobran archivos: {left:?}");
+
+        // La segunda vez no toca la red.
+        let again = ensure_managed_java(&dir, "http://127.0.0.1:1/", "", &mut |_| {}).unwrap();
+        assert_eq!(again, java);
         fs::remove_dir_all(&dir).unwrap();
     }
 

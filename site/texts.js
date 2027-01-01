@@ -22,7 +22,7 @@ const ES = {
   h_accent: 'Hacela tuya',
   p_accent: 'Ocho acentos, en claro u oscuro. Elegí uno y esta página también cambia.',
   h_install: 'Instalar Koma',
-  p_install: 'Todavía no hay ejecutables listos: se compila desde el código. La primera vez tarda unos minutos.',
+  p_install: 'La descargás y la abrís. Actualizarla es hacer lo mismo otra vez: tu biblioteca queda.',
   h_has: 'También trae',
   h_not: 'Todavía no tiene',
   h_join: 'Abierta a cambios',
@@ -49,16 +49,14 @@ const UI = {
       'I learned the trade from those notes. One afternoon in April the notebook stopped talking about ships. The pages that followed described *3a light that answered from the horizon*, where there was no island and no harbor.',
     ]],
     has: ['Bookmarks with notes', 'Auto-scroll, from 2 to 60 seconds per screen', 'Blank page borders cropped, series by series', 'Free book catalogs (OPDS), such as Project Gutenberg or your own Calibre', 'Progress shared between computers through a synced folder', 'Backup and restore in a single file', 'Shortcuts for everything, and you can change them', 'English and Spanish'],
-    not: ['Ready-made builds to download', 'Search and text copy in PDFs', 'Clickable links inside EPUBs', 'Books with DRM', 'OPDS catalogs that ask for a password', 'A phone or web version'],
+    not: ['Search and text copy in PDFs', 'Clickable links inside EPUBs', 'Books with DRM', 'OPDS catalogs that ask for a password', 'A phone or web version'],
     steps: {
-      pkg: 'Install the packages', rust: 'Install Rust', rustNote: 'Accept the default option, then open a new terminal.',
-      get: 'Download and install Koma', run: 'Open it',
-      portal: 'If you use GNOME or KDE, you can leave out xdg-desktop-portal-gtk.',
-      winGit: 'Install <a href="https://git-scm.com/download/win">Git</a>', winRust: 'Install Rust with <a href="https://rustup.rs">rustup</a>',
-      winRustNote: 'Keep the default MSVC toolchain. When it offers the Visual Studio Build Tools, accept, with “Desktop development with C++”.',
-      winGet: 'Download and open Koma',
+      win: 'Koma-Windows.exe', winGet: 'Download it and open it', winNote: 'It installs by itself, with no questions and no administrator password. For Windows 10 or 11, 64-bit.',
+      warn: 'If Windows warns you', warnNote: 'If it says «Windows protected your PC», choose <b>More info</b> and then <b>Run anyway</b>. It says that about programs it doesn’t know yet, and Koma has no paid signature.',
       winWarn: 'Koma compiles and passes its tests on Windows, but nobody has used it there yet. If you try it, tell us how it went in an issue.',
-      java: 'Your own files need nothing else. To read series online you also need Java 21 or newer; the <a href="https://github.com/Quiettdesu/Koma#build-and-run">README</a> has the details.',
+      line: 'Paste this into a terminal', lineNote: 'It doesn’t ask for your password, and Koma appears in your application menu.',
+      linux: 'Koma-Linux.AppImage', hand: 'Or without a terminal', handNote: 'Download this file, allow it to run as a program in its properties and open it. For 64-bit PCs with a distribution from 2022 or newer.',
+      java: 'To read series online you don’t install anything else: the first time, Koma downloads what it needs, up to 240 MB.',
     },
   },
   es: {
@@ -76,28 +74,20 @@ const UI = {
       'Aprendí el oficio leyendo esas notas. Una tarde de abril, el cuaderno dejó de hablar de barcos. Las páginas siguientes describían *3una luz que respondía desde el horizonte*, donde no había ninguna isla ni ningún puerto.',
     ]],
     has: ['Marcadores con nota', 'Avance automático, de 2 a 60 segundos por pantalla', 'Recorte de bordes vacíos, serie por serie', 'Catálogos de libros gratis (OPDS), como Project Gutenberg o tu propio Calibre', 'El progreso compartido entre computadoras con una carpeta sincronizada', 'Copia de seguridad en un solo archivo', 'Atajos para todo, y los podés cambiar', 'Español e inglés'],
-    not: ['Ejecutables listos para descargar', 'Búsqueda y copia de texto en los PDF', 'Enlaces que se puedan tocar en los EPUB', 'Libros con DRM', 'Catálogos OPDS que piden contraseña', 'Versión para celular o web'],
+    not: ['Búsqueda y copia de texto en los PDF', 'Enlaces que se puedan tocar en los EPUB', 'Libros con DRM', 'Catálogos OPDS que piden contraseña', 'Versión para celular o web'],
     steps: {
-      pkg: 'Instalá los paquetes', rust: 'Instalá Rust', rustNote: 'Aceptá la opción por defecto y después abrí una terminal nueva.',
-      get: 'Descargá e instalá Koma', run: 'Abrila',
-      portal: 'Si usás GNOME o KDE, podés dejar afuera xdg-desktop-portal-gtk.',
-      winGit: 'Instalá <a href="https://git-scm.com/download/win">Git</a>', winRust: 'Instalá Rust con <a href="https://rustup.rs">rustup</a>',
-      winRustNote: 'Dejá la opción por defecto (MSVC). Cuando ofrezca las Visual Studio Build Tools, aceptá, con «Desarrollo para el escritorio con C++».',
-      winGet: 'Descargá y abrí Koma',
+      win: 'Koma-Windows.exe', winGet: 'Descargala y abrila', winNote: 'Se instala sola, sin preguntas ni contraseña de administrador. Para Windows 10 u 11 de 64 bits.',
+      warn: 'Si Windows te avisa', warnNote: 'Si dice «Windows protegió su PC», elegí <b>Más información</b> y después <b>Ejecutar de todas formas</b>. Lo dice de los programas que todavía no conoce, y Koma no tiene una firma paga.',
       winWarn: 'Koma compila y pasa sus pruebas en Windows, pero todavía nadie la usó ahí. Si la probás, contanos en un issue cómo te fue.',
-      java: 'Para tus archivos no hace falta nada más. Para leer series en línea también necesitás Java 21 o superior; el detalle está en el <a href="https://github.com/Quiettdesu/Koma#español">README</a>.',
+      line: 'Pegá esto en una terminal', lineNote: 'No pide contraseña, y Koma aparece en el menú de aplicaciones.',
+      linux: 'Koma-Linux.AppImage', hand: 'O sin terminal', handNote: 'Descargá este archivo, permitile ejecutarse como programa en sus propiedades y abrilo. Para computadoras de 64 bits con una distribución de 2022 o más nueva.',
+      java: 'Para leer series en línea no hay que instalar nada más: la primera vez, Koma descarga lo que necesita, hasta 240 MB.',
     },
   },
 };
 
-// Comandos de instalación: tienen que decir lo mismo que el README.
-const RUSTUP = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
-const BUILD = 'git clone https://github.com/Quiettdesu/Koma.git && cd Koma && cargo install --path . --locked';
-const SYSTEMS = [
-  ['Arch', 'sudo pacman -S --needed base-devel git curl openssl libarchive xdg-desktop-portal xdg-desktop-portal-gtk', 'Arch, CachyOS, EndeavourOS, Manjaro'],
-  ['Debian / Ubuntu', 'sudo apt update && sudo apt install build-essential pkg-config git curl libssl-dev libarchive-tools xdg-desktop-portal xdg-desktop-portal-gtk', 'Debian, Ubuntu, Linux Mint, Pop!_OS'],
-  ['Fedora', 'sudo dnf install gcc pkgconf-pkg-config git curl openssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk', 'Fedora'],
-  ['openSUSE', 'sudo zypper install gcc pkgconf-pkg-config git curl libopenssl-devel bsdtar xdg-desktop-portal xdg-desktop-portal-gtk', 'openSUSE Tumbleweed, Leap'],
-  ['Windows', null, 'Windows 10, 11'],
-];
-const WINDOWS = 'git clone https://github.com/Quiettdesu/Koma.git\ncd Koma\ncargo run --release';
+// Instalación: tiene que decir lo mismo que el README.
+const RELEASE = 'https://github.com/Quiettdesu/Koma/releases/latest/download/';
+const INSTALL = 'https://raw.githubusercontent.com/Quiettdesu/Koma/main/instalar.sh';
+const LINUX = `(curl -fsSL ${INSTALL} || wget -qO- ${INSTALL}) | sh`;
+const SYSTEMS = ['Windows', 'Linux'];

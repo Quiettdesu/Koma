@@ -175,6 +175,11 @@ html:not(.cam) .reel{overflow-y:auto}
 .steps li::before{content:counter(s);font:600 1.5em/1.1 Literata,serif}
 .steps li>*{grid-column:2}
 .steps li>h3{grid-row:1;font-size:1.4em;line-height:1.15}
+.steps .way{display:grid;gap:10px}
+.steps .way+.way{margin-top:34px}
+.steps .way h3{font-size:1.4em;line-height:1.15}
+.steps .btn{justify-self:start}
+.steps .way~.aside{margin-left:0}
 .steps small,.steps .aside{font-size:16px;line-height:1.5;max-width:40em}
 .steps .aside{margin:28px 0 0 2.4em}
 .cmd{position:relative;background:#14100c;color:var(--text);border-radius:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start}

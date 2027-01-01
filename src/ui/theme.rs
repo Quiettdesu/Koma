@@ -7,6 +7,7 @@ use eframe::egui::{
     Visuals,
 };
 
+use crate::core::hide_console;
 use crate::core::settings::{AccentColor, Background, ThemePreference};
 
 /// Radios del estilo «editorial oscuro»: portadas casi rectas, controles 8.
@@ -243,12 +244,11 @@ pub fn reduced_motion() -> bool {
     );
     #[cfg(any(target_os = "linux", windows))]
     {
-        Command::new(program)
-            .args(args)
-            .output()
-            .is_ok_and(|output| {
-                output.status.success() && String::from_utf8_lossy(&output.stdout).contains(off)
-            })
+        let mut command = Command::new(program);
+        hide_console(&mut command);
+        command.args(args).output().is_ok_and(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(off)
+        })
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -337,7 +337,9 @@ fn linux_system_dark() -> Option<bool> {
 
 #[cfg(windows)]
 fn windows_system_dark() -> Option<bool> {
-    let output = Command::new("reg")
+    let mut command = Command::new("reg");
+    hide_console(&mut command);
+    let output = command
         .args([
             "query",
             r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",

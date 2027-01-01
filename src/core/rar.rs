@@ -172,7 +172,7 @@ fn tar() -> Command {
 // shortcut: en Windows los nombres que no son ASCII pueden no coincidir; si
 // pasa, listar y extraer con libarchive enlazada.
 #[cfg(windows)]
-fn tar() -> Command {
+pub fn tar() -> Command {
     use std::os::windows::process::CommandExt;
     let root = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
     let mut command = Command::new(Path::new(&root).join(r"System32\tar.exe"));

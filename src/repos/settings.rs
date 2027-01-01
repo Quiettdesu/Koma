@@ -145,8 +145,8 @@ impl RepoSettings {
             if !suwayomi.status.is_connected() {
                 ui.label(
                     RichText::new(lang.pick(
-                        "Opcional, para leer series en línea (Java 21 o superior). Para pegar un repositorio, iniciá Suwayomi.",
-                        "Optional, for reading series online (Java 21 or later). Start Suwayomi to paste a repository.",
+                        "Opcional, para leer series en línea. La primera vez Koma descarga lo que falte, hasta 240 MB. Para pegar un repositorio, iniciá Suwayomi.",
+                        "Optional, for reading series online. The first time, Koma downloads what is missing, up to 240 MB. Start Suwayomi to paste a repository.",
                     ))
                     .color(palette.muted),
                 );
