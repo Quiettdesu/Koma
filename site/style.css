@@ -187,6 +187,8 @@ html:not(.cam) .reel{overflow-y:auto}
 .cmd code{padding:15px 4px 15px 18px;font:15px/1.6 ui-monospace,'SF Mono',Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .cmd button{min-height:44px;min-width:84px;margin:6px;border:0;border-radius:7px;background:var(--up);cursor:pointer;font-size:15px}
 .cmd button:hover{background:#3A322B}
+.cmd button.copied{background:var(--accent);color:var(--on)}
+.cmd .aviso{grid-column:1/-1;padding:0 18px 14px;font-size:15px}.cmd .aviso:empty{display:none}
 .more{background:var(--paper);color:var(--ink);padding:clamp(64px,11vh,130px) 0}
 .more h2{font-size:clamp(30px,3.4vw,48px);margin-bottom:.7em}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:clamp(40px,7vw,110px)}
@@ -206,7 +208,6 @@ footer .wrap{display:grid;grid-template-columns:1fr 1fr;gap:20px clamp(40px,7vw,
 .map a:hover{background:var(--text)}
 .map a[aria-current]{background:var(--accent)}
 }
-.copied{color:var(--accent)}
 
 /* Viñetas altas: celular */
 @container (max-aspect-ratio:1/1){
