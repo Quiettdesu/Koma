@@ -5,7 +5,7 @@ primer cuadro. Siempre con `cargo build --release`, los mismos archivos y la mis
 ventana, **visible en pantalla**: si queda tapada o fuera de la vista, Wayland no
 la dibuja y los números no sirven.
 
-## Antes de las etapas (2026-12-31, base `46f7c44`)
+## Antes de las etapas (2026-12-31, base `c21f54b`)
 
 Koma con datos aparte, un PDF de 60 páginas A4 y 30 tiras de 800×10000 px
 generados para la prueba. RAM es PSS; la memoria de video es de `nvidia-smi`.
@@ -22,7 +22,7 @@ Es una sola pasada: tomar las diferencias chicas como ruido.
 CPU de Koma al quedar quieta: 0,0 %. Primer cuadro: 106–171 ms (una pasada dio
 723 ms). Binario: 33,1 MiB (34 741 064 bytes).
 
-## Después de las etapas (2026-12-31, `4fc9080`)
+## Después de las etapas (2026-12-31, `bee74b8`)
 
 Una sola pasada corta, con los mismos archivos. La Biblioteca quieta se midió
 a 1 minuto y no a 5.
@@ -46,7 +46,7 @@ La fila de la Biblioteca quieta de las dos tablas no se puede comparar: repetida
 una detrás de otra, con Suwayomi activo, la versión de antes tampoco vuelve a
 dar 79–137 MiB.
 
-| Koma a los 4 min | `46f7c44` | `4fc9080` |
+| Koma a los 4 min | `c21f54b` | `bee74b8` |
 | --- | --- | --- |
 | RAM | 181 MiB | 141 MiB |
 | de eso, propia (`Pss_Anon`) | 70 MiB | 44 MiB |
