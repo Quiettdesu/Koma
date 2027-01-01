@@ -1157,4 +1157,62 @@ mod tests {
         );
         assert_eq!(repo_phase(true, true, true, false, &down), RepoPhase::Done);
     }
+
+    /// Lo que pinta el saludo ya quieto y 60 ms después de mover el mouse a una
+    /// viñeta, y si en ese momento pide otro cuadro.
+    fn hello_with_the_mouse(reduced: bool) -> (Vec<egui::epaint::ClippedShape>, bool) {
+        let ctx = egui::Context::default();
+        let mut onboarding = Onboarding::new(reduced);
+        let mut settings = AppSettings::default();
+        let status = ConnectionStatus::Starting;
+        let mut shapes = Vec::new();
+        let mut moving = false;
+        // La entrada dura 1,5 s y el saludo cambia a los 2,6.
+        for frame in 0..=128 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1180.0, 800.0))),
+                time: Some(f64::from(frame) / 60.0),
+                events: (frame == 125)
+                    .then(|| egui::Event::PointerMoved(pos2(90.0, 250.0)))
+                    .into_iter()
+                    .collect(),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                let view = View {
+                    settings: &mut settings,
+                    palette: Palette::for_mode(true),
+                    status: &status,
+                    startup_detail: None,
+                    added: false,
+                    busy: false,
+                    items: &[],
+                    cover: &mut |_, _, _| {},
+                };
+                onboarding.show(ui, view);
+            });
+            output.textures_delta.clear();
+            if frame == 124 {
+                shapes = output.shapes;
+            } else if frame == 128 {
+                moving = output
+                    .viewport_output
+                    .values()
+                    .any(|viewport| viewport.repaint_delay.is_zero());
+                let before = std::mem::replace(&mut shapes, output.shapes);
+                shapes.retain(|shape| !before.contains(shape));
+            }
+        }
+        (shapes, moving)
+    }
+
+    #[test]
+    fn backdrop_follows_the_mouse_unless_motion_is_reduced() {
+        let (changed, moving) = hello_with_the_mouse(false);
+        assert!(changed.len() > 100, "cambiaron {} formas", changed.len());
+        assert!(moving);
+        let (changed, moving) = hello_with_the_mouse(true);
+        assert!(changed.is_empty(), "cambiaron {} formas", changed.len());
+        assert!(!moving);
+    }
 }

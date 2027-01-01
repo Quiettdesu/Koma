@@ -1,5 +1,5 @@
 //! Atajos del lector que se pueden cambiar. Las flechas, AvPág/RePág, Espacio,
-//! Inicio, Fin, Esc y el zoom son fijos.
+//! Inicio, Fin, Esc, F11 y el zoom son fijos.
 
 use std::collections::BTreeMap;
 
@@ -50,7 +50,7 @@ actions! {
 }
 
 /// Teclas con un uso fijo: no se pueden asignar a otra cosa.
-const RESERVED: [Key; 16] = [
+const RESERVED: [Key; 17] = [
     Key::ArrowUp,
     Key::ArrowDown,
     Key::ArrowLeft,
@@ -61,6 +61,7 @@ const RESERVED: [Key; 16] = [
     Key::End,
     Key::Space,
     Key::Escape,
+    Key::F11,
     Key::Tab,
     Key::Plus,
     Key::Equals,

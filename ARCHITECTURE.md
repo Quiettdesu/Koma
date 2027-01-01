@@ -565,7 +565,9 @@ seguidas dependen de la instancia de Suwayomi y los libros, de sus rutas.
 - Atajos: `J`/`↓` avanzan y `K`/`↑` retroceden un 85 % de la altura visible;
   `F` alterna pantalla completa (`ViewportCommand::Fullscreen`); `Esc` sale de
   pantalla completa; sin pantalla completa, guarda y vuelve a Biblioteca (local)
-  o a Explorar (remoto).
+  o a Explorar (remoto). `F11` es fija y vale en toda la app
+  (`ui::window::fullscreen_key`): lo que se pone con ella sigue al cerrar el
+  lector, lo que se pone con `F` no.
 - Controles (`chrome.rs`): flotan sobre la página, así mostrarlos no mueve el
   texto. `options::Controls` decide: la barra superior aparece con el mouse
   arriba y el panel inferior con el mouse abajo; los dos se ven 3 s al abrir,

@@ -68,7 +68,9 @@ use crate::ui::widgets::{
     remote_cover, reserve_tab_indicator, secondary_button, section, section_title, segmented,
     status_dot, text_input, title_galley,
 };
-use crate::ui::window::{Icon, drag_area, resize_edges, window_buttons};
+use crate::ui::window::{
+    Icon, drag_area, fullscreen, fullscreen_key, resize_edges, window_buttons,
+};
 
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 /// Espera para reintentar un guardado de la biblioteca que falló.
@@ -308,6 +310,9 @@ pub struct KomaApp {
     /// Ítem local cuyo detalle se muestra en Biblioteca.
     local_detail: Option<String>,
     onboarding: Onboarding,
+    /// Pantalla completa pedida con F11 o de antes de abrir el lector: sigue al
+    /// cerrarlo.
+    keep_fullscreen: bool,
     /// Último intento de agregar el repositorio pendiente.
     repo_attempt: Option<Instant>,
     confirm_clear_history: bool,
@@ -439,6 +444,7 @@ impl KomaApp {
             toasts,
             local_detail: None,
             onboarding,
+            keep_fullscreen: false,
             repo_attempt: None,
             confirm_clear_history: false,
             library_query: String::new(),
@@ -776,7 +782,7 @@ impl KomaApp {
             self.reader = None;
             self.reader_remote = None;
             self.book = None;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.leave_reader_fullscreen(ctx);
             self.sync_folder(false);
         }
         self.opening = None;
@@ -812,6 +818,13 @@ impl KomaApp {
         let (back, forward) = ctx.input_mut(history_request);
         if back || forward {
             self.navigate(ctx, forward && !back);
+        }
+    }
+
+    /// Al cerrar el lector, sale de la pantalla completa que se puso en él.
+    fn leave_reader_fullscreen(&self, ctx: &Context) {
+        if !self.keep_fullscreen {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
         }
     }
 
@@ -2136,7 +2149,7 @@ impl KomaApp {
             let was_remote = self.reader_remote.is_some();
             self.reader = None;
             self.reader_remote = None;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.leave_reader_fullscreen(&ctx);
             if !was_remote || std::mem::take(&mut self.reader_from_library) {
                 self.view = View::Library;
             }
@@ -2186,7 +2199,7 @@ impl KomaApp {
         }
         if outcome.back || outcome.failed.is_some() {
             self.book = None;
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.leave_reader_fullscreen(&ctx);
             self.sync_folder(false);
         }
     }
@@ -2315,6 +2328,12 @@ impl eframe::App for KomaApp {
         crate::report_first_frame();
         let ctx = ui.ctx().clone();
         let reading = self.reader.is_some() || self.book.is_some();
+        if ctx.input_mut(fullscreen_key) {
+            self.keep_fullscreen = !fullscreen(&ctx);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.keep_fullscreen));
+        } else if !reading {
+            self.keep_fullscreen = fullscreen(&ctx);
+        }
         let held = self.marks_open.then(|| marks::hold_keys(&ctx));
         let help_keys = match held {
             Some(_) => Vec::new(),

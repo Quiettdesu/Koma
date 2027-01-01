@@ -194,7 +194,7 @@ pub fn sheet(ctx: &Context, id: &str, palette: &Palette) -> egui::Modal {
 }
 
 /// Las que no se cambian.
-fn fixed(lang: Language) -> [(&'static str, &'static str); 5] {
+fn fixed(lang: Language) -> [(&'static str, &'static str); 6] {
     [
         (
             lang.pick("Flechas, Espacio", "Arrows, Space"),
@@ -207,6 +207,10 @@ fn fixed(lang: Language) -> [(&'static str, &'static str); 5] {
         (
             "+  −  0",
             lang.pick("Zoom o tamaño de letra", "Zoom or text size"),
+        ),
+        (
+            "F11",
+            lang.pick("Pantalla completa, en toda la app", "Full screen, anywhere"),
         ),
         ("Esc", lang.pick("Salir", "Exit")),
         ("?", lang.pick("Esta ayuda", "This help")),

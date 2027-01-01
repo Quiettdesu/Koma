@@ -2,8 +2,9 @@
 //! ventana va sin decoraciones del sistema.
 
 use eframe::egui::{
-    self, Color32, Context, CursorIcon, PointerButton, Pos2, Rect, ResizeDirection, Response, Role,
-    Sense, Stroke, StrokeKind, Ui, ViewportCommand, WidgetInfo, pos2, vec2,
+    self, Color32, Context, CursorIcon, Event, InputState, Key, PointerButton, Pos2, Rect,
+    ResizeDirection, Response, Role, Sense, Stroke, StrokeKind, Ui, ViewportCommand, WidgetInfo,
+    pos2, vec2,
 };
 
 use crate::core::settings::Language;
@@ -240,6 +241,39 @@ fn maximized(ctx: &Context) -> bool {
     ctx.input(|input| input.viewport().maximized.unwrap_or(false))
 }
 
+pub fn fullscreen(ctx: &Context) -> bool {
+    ctx.input(|input| input.viewport().fullscreen.unwrap_or(false))
+}
+
+/// F11, que vale en toda la app. Se consume antes que nadie; dejarla apretada
+/// cuenta una sola vez.
+pub fn fullscreen_key(input: &mut InputState) -> bool {
+    let mut asked = false;
+    input.events.retain(|event| match event {
+        Event::Key {
+            key: Key::F11,
+            pressed,
+            repeat,
+            ..
+        } => {
+            asked |= *pressed && !*repeat;
+            false
+        }
+        _ => true,
+    });
+    asked
+}
+
+/// El botón del medio y el doble clic en la barra. En pantalla completa salen
+/// de ella; la ventana vuelve como estaba, maximizada o no.
+fn toggle_size(ctx: &Context) {
+    ctx.send_viewport_cmd(if fullscreen(ctx) {
+        ViewportCommand::Fullscreen(false)
+    } else {
+        ViewportCommand::Maximized(!maximized(ctx))
+    });
+}
+
 /// Cerrar, maximizar y minimizar. La fila que llama va de derecha a izquierda,
 /// así quedan en la esquina.
 pub fn window_buttons(ui: &mut Ui, palette: &Palette, lang: Language) {
@@ -249,14 +283,18 @@ pub fn window_buttons(ui: &mut Ui, palette: &Palette, lang: Language) {
         if icon_button(ui, Icon::Close, lang.pick("Cerrar", "Close"), true, palette).clicked() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
-        let big = maximized(&ctx);
-        let (icon, label) = if big {
+        let (icon, label) = if fullscreen(&ctx) {
+            (
+                Icon::Restore,
+                lang.pick("Salir de pantalla completa", "Exit full screen"),
+            )
+        } else if maximized(&ctx) {
             (Icon::Restore, lang.pick("Restaurar", "Restore"))
         } else {
             (Icon::Maximize, lang.pick("Maximizar", "Maximize"))
         };
         if icon_button(ui, icon, label, true, palette).clicked() {
-            ctx.send_viewport_cmd(ViewportCommand::Maximized(!big));
+            toggle_size(&ctx);
         }
         let label = lang.pick("Minimizar", "Minimize");
         if icon_button(ui, Icon::Minimize, label, true, palette).clicked() {
@@ -273,12 +311,11 @@ pub fn drag_area(ui: &Ui, rect: Rect) {
         ui.scope_id().with("koma_drag"),
         Sense::click_and_drag(),
     );
-    if response.drag_started_by(PointerButton::Primary) {
+    if response.drag_started_by(PointerButton::Primary) && !fullscreen(ui.ctx()) {
         ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
     }
     if response.double_clicked() {
-        let big = maximized(ui.ctx());
-        ui.ctx().send_viewport_cmd(ViewportCommand::Maximized(!big));
+        toggle_size(ui.ctx());
     }
 }
 
@@ -328,6 +365,31 @@ pub fn resize_edges(ctx: &Context) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn f11_counts_once_while_held_and_nobody_else_sees_it() {
+        let ctx = Context::default();
+        let key = |pressed| Event::Key {
+            key: Key::F11,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut asked = Vec::new();
+        for pressed in [true, true, false, true] {
+            let input = egui::RawInput {
+                events: vec![key(pressed)],
+                ..egui::RawInput::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                asked.push(ui.ctx().input_mut(fullscreen_key));
+                assert!(ui.ctx().input(|input| input.events.is_empty()));
+            });
+            output.textures_delta.clear();
+        }
+        assert_eq!(asked, [true, false, false, true]);
+    }
 
     #[test]
     fn only_the_border_resizes_and_corners_win() {

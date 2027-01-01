@@ -7,7 +7,6 @@ use eframe::egui::{
     Visuals,
 };
 
-use crate::core::hide_console;
 use crate::core::settings::{AccentColor, Background, ThemePreference};
 
 /// Radios del estilo «editorial oscuro»: portadas casi rectas, controles 8.
@@ -226,29 +225,27 @@ impl Palette {
 /// Si el escritorio pide menos movimiento: la primera apertura no anima.
 pub fn reduced_motion() -> bool {
     #[cfg(target_os = "linux")]
-    let (program, args, off): (&str, &[&str], &str) = (
-        "gsettings",
-        &["get", "org.gnome.desktop.interface", "enable-animations"],
-        "false",
-    );
-    #[cfg(windows)]
-    let (program, args, off): (&str, &[&str], &str) = (
-        "reg",
-        &[
-            "query",
-            r"HKCU\Control Panel\Desktop\WindowMetrics",
-            "/v",
-            "MinAnimate",
-        ],
-        "REG_SZ    0",
-    );
-    #[cfg(any(target_os = "linux", windows))]
     {
-        let mut command = Command::new(program);
-        hide_console(&mut command);
-        command.args(args).output().is_ok_and(|output| {
-            output.status.success() && String::from_utf8_lossy(&output.stdout).contains(off)
-        })
+        Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "enable-animations"])
+            .output()
+            .is_ok_and(|output| {
+                output.status.success() && String::from_utf8_lossy(&output.stdout).contains("false")
+            })
+    }
+    // «Efectos de animación» de Windows. El `MinAnimate` del registro es otra
+    // cosa: solo la animación de minimizar y maximizar ventanas.
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_GETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let mut on: windows_sys::core::BOOL = 1;
+        // SAFETY: esta consulta escribe un `BOOL` en el puntero recibido.
+        let read = unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0)
+        };
+        read != 0 && on == 0
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
@@ -338,7 +335,7 @@ fn linux_system_dark() -> Option<bool> {
 #[cfg(windows)]
 fn windows_system_dark() -> Option<bool> {
     let mut command = Command::new("reg");
-    hide_console(&mut command);
+    crate::core::hide_console(&mut command);
     let output = command
         .args([
             "query",
@@ -587,5 +584,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Cambia «Efectos de animación» solo en esta sesión de Windows y lo deja
+    /// como estaba.
+    #[cfg(windows)]
+    #[test]
+    fn reduced_motion_follows_the_animation_effects_setting() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SPI_SETCLIENTAREAANIMATION, SystemParametersInfoW,
+        };
+        let set = |on: bool| {
+            // SAFETY: esta acción recibe el valor en el lugar del puntero.
+            unsafe {
+                SystemParametersInfoW(
+                    SPI_SETCLIENTAREAANIMATION,
+                    0,
+                    std::ptr::without_provenance_mut(usize::from(on)),
+                    0,
+                )
+            }
+        };
+        let was_reduced = super::reduced_motion();
+        let seen = [true, false].map(|on| (set(on), super::reduced_motion()));
+        set(!was_reduced);
+        assert!(seen.iter().all(|(done, _)| *done != 0));
+        assert_eq!(seen.map(|(_, reduced)| reduced), [false, true]);
     }
 }
