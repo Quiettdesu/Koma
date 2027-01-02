@@ -888,7 +888,12 @@ mod tests {
             "{message}"
         );
         drop(listener);
-        assert!(busy_port_message(port).is_none());
+        // Un proceso que lance otra prueba hereda el socket hasta que arranca.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while busy_port_message(port).is_some() {
+            assert!(Instant::now() < deadline, "el puerto no se liberó");
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     #[test]
